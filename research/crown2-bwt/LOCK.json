@@ -3,15 +3,15 @@
   "preregistration_commit": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
   "selection_set": {
     "name": "DEV-2 TRINITY",
-    "directory": "/home/ubuntu/ACE_TRINITY_EVO/LAB/DEV2/blocks",
+    "directory": "DEV2/blocks",
     "read_only": true,
     "total_bytes": 41943040,
     "authoritative_lock": {
-      "path": "/home/ubuntu/ACE_TRINITY_EVO/LAB/XQBPB/repo/dev2/LOCK.md",
+      "path": "DEV2/LOCK.md",
       "sha256": "adba22c33dd65bdc30bb59eb7659113f543813cba803d9682f69e2c330350590"
     },
     "blocks_checksum_file": {
-      "path": "/home/ubuntu/ACE_TRINITY_EVO/LAB/DEV2/blocks_sha256.txt",
+      "path": "DEV2/blocks_sha256.txt",
       "sha256": "82173dd593ad5b3468762b7271a26ffe0da8204a4cd2b88f4784815fa349055c"
     },
     "inputs": {

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Publish saved H2.1 logs/inventories, never packets, corpora, ELF or keys.
+"""Package saved H2.1 logs/inventories for PRIVATE yasha-context only.
+
+Yakov's publication rule: the open PR gets tables, forecast/fact, scripts and a
+shared path/size/SHA manifest. This packager's full output is private evidence;
+do not publish it in an open PR. No packets, corpora, ELF or keys are included.
 
 Run only after host timers finish and unchanged analyze.py reports COMPLETE on
 the full private work tree. This script only reads saved bytes; no codec, timer,
@@ -217,7 +221,7 @@ def main():
     write_json(output / 'SOURCE_INVENTORY.json', original['source_inventory'])
     scope = SIGNATURE + '''
 
-Public H2.1 package: saved native stdout/stderr, every attempt/request/result,
+PRIVATE H2.1 package: saved native stdout/stderr, every attempt/request/result,
 load/admission/order records, source and private-file inventories, and the full
 auditor's retained report. No corpus/BWT/packet/ELF bytes are published here.
 
@@ -227,6 +231,8 @@ packet and restored-byte checks require the retained private C4 artifact and
 host work. Inventoried hashes record identity, not public possession of bytes.
 Public logs permit arithmetic/order/load review; no separate public arithmetic
 replayer is included yet. This package does not claim whole-codec performance.
+Keep the full output in private yasha-context. Only tables, forecast/fact,
+scripts and a shared artifact manifest belong in the open PR.
 '''
     (output / 'PUBLICATION_SCOPE.md').write_text(scope, encoding='utf-8')
     publication_files = {p.name: digest(p) for p in sorted(output.iterdir()) if p.is_file()}

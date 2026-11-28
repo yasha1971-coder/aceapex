@@ -6,6 +6,14 @@ The owner-authorized goal and forecasts are in [CALIBRATION.md](CALIBRATION.md).
 The first task commit is `5a3d21d6b9765dc8cf7f00090e135f71a6324b8d` and contains
 only the preregistration. No production ACEAPEX code or format is changed.
 
+H2.1 is complete: **MISS**, best geometric phase ratio 0.797615311 (K=32,
+prefetch on). See [the numerical report](evidence/h21/RESULTS.md) and
+[70-row table](evidence/h21/TABLE.csv). Full logs and inventories are retained
+in private yasha-context at `crown2-bwt/evidence/h21/`; only the table,
+forecast/fact, scripts and identical [artifact manifest](evidence/h21/MANIFEST.json)
+belong in this public PR. The private storage commit is
+`8549dbb819a135e3a212ca103334731d4fc3922b`.
+
 Current implementation is H2.1 only: an independently written packed-Psi inverse
 with K=1/4/8/16/32, optionally prefetching independent next rows. libsais supplies
 only suffix-array construction for our encoder; the inverse is our code.
