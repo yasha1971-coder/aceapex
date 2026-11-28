@@ -345,3 +345,26 @@ Public PR #62 gets curated tables, forecast/fact, source scripts and relative
 path/size/SHA256 manifests only. Full logs/inventories go to private yasha-context
 under crown2-bwt/evidence/h22c/, with the identical safe manifest. Keep PR draft;
 no merge, external post, inverse-BWT tuning or candidate Silesia run here.
+
+## H22c fact — retained-data checkpoint, 2026-11-28 UTC
+
+Sole-file preregistration 488f5dad1ed74c9eeb8c50294256c4f555ce17bb preceded
+source 817538d1b17664595dae0f2e8b8d43fb6f335095 and every H22c build/probe.
+Method controls 44 own / 11 QLFC / 12 explicit ANS PASS; all 35 complete
+representations restore identical BWT and original SHA256. QLFC stays
+12,265,603 B. Best groups256/shift5 is 12,861,691 B (+4.8598344%): BYTE_GATE_MISS,
+534,760 B above the exact admission ceiling 12,326,931 B. No ace-core entropy
+timer ran; conditional speed is NOT EVALUATED, not a measured speed MISS.
+New-family byte15% / joint3% forecasts MISS. Best ratio [1.03,1.12]60% HIT;
+best-by-bytes own instructions/B [120,240]60% HIT; real PMU admission95% HIT.
+All 35 counters available. Best own/QLFC 226.411448/98.024767 instructions/B
+are C4 diagnostics, not ace-core timing. Original H2.2 forecasts stay unchanged.
+
+Owned C4 VM and boot disk deletion confirmed. Allocation 265.54796 seconds /
+0.073763322222222222 VM-hours; partial retained-price estimate US$0.0342339243,
+not an invoice/full network meter. Artifact SHA256:
+ff706e8440c2c8a6de9b0195f1febcd71c42c42197ece3622be120a54ddce8df.
+Full logs/inventories are private yasha-context/crown2-bwt/evidence/h22c/,
+commit b507903a232db0de748197004738bcf48e195de9. Public safe manifest SHA256:
+d3b200a72c65d869df54efa8ae5a7c5c5735770899b8ae65c1871ee14af06a36.
+H2.1 remains MISS; bsc inverse BWT and candidate Silesia were not touched.

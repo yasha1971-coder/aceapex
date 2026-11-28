@@ -132,7 +132,17 @@ canonical existing directory. Frozen hashes, source identities, lock, byte gates
 and timed work stay unchanged. Historical runs use their retained source bytes;
 path configuration does not retrospectively alter any result.
 
-## H22c adaptive binary entropy (preregistered, not yet measured)
+## H22c result
+
+**BYTE_GATE_MISS**: best complete entropy packet total 12,861,691 B versus
+12,265,603 B QLFC (+4.8598344%). All 35 restorations and method controls pass;
+35 real PMU counts are available. No ace-core entropy timing was launched.
+See [table and forecast/fact](evidence/h22c/RESULTS.md),
+[35-row CSV](evidence/h22c/TABLE.csv), [shared manifest](evidence/h22c/MANIFEST.json).
+Full logs/inventories are private yasha-context/crown2-bwt/evidence/h22c/,
+commit b507903a232db0de748197004738bcf48e195de9. VM and boot disk were deleted.
+The best packet ratio and instruction interval forecasts hit; byte/joint forecasts
+missed. Conditional speed was not evaluated. Candidate Silesia remains closed.
 
 H2.1 remains MISS; bsc inverse BWT is unchanged. H22c tests a new own binary
 rANS12 model with per-bit updates, four fixed front-group/update-shift variants,
