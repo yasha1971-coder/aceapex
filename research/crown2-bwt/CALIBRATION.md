@@ -72,3 +72,44 @@ The own inverse negative result is retained. H2.2 requires a new pre-run
 registration before probes. Local `research/crown2-bwt` maps to remote
 `research-crown2-bwt` because the existing remote `research` ref blocks that
 namespace; existing refs are unchanged. The PR stays draft.
+
+## H2.2 registration and fact
+
+The sole-file pre-run calibration commit is
+`678fe32d2ef683d978d724390527381b34bca999`; measured source is
+`fd7b2a132244fe4bf90736e58bf91ce750172b98`. Its frozen source bundle and original
+registration are retained in private yasha-context with the shared manifest.
+This public synopsis does not substitute for that original pre-run record.
+
+Own four-lane adaptive rANS over MTF/RUNA/RUNB, precision 16, previous-chunk
+models, token chunks {4096,16384,65536} and contexts {1,2}. Complete RAW/ANS
+payload selection uses bytes, with RAW winning exact ties. Each entropy packet
+has a common 32-byte frame plus all payload/model/chunk/state bytes; common BWT
+indices are retained separately. These are phase representations, not archives.
+
+Pre-run forecasts: original joint Claude 30% / ChatGPT 15% unchanged. For this
+six-configuration family, ChatGPT assigned 25% to passing the byte gate and 60%
+to passing speed conditional on byte admission, joint 15%. Expected best byte
+ratio 1.03–1.12, not a confidence interval. Exact byte gate:
+`200*sum(own_packet_bytes) <= 201*sum(QLFC_packet_bytes)` over seven DEV-2 pieces.
+If no configuration passes, no ace-core entropy timer starts.
+
+Fact: method PASS (66 own, 11 reference, 18 ANS controls; all 49 representations
+restore BWT and original SHA). Best configuration is chunk 16384/context 1,
+13,601,923 versus 12,265,603 B, ratio **1.108948578**: **BYTE_GATE_MISS**.
+All six fail, and none of the seven individual pieces meets +0.5% in that best
+row. Original joint and 25% byte-gate forecasts missed; conditional speed is not
+evaluated. No ace-core entropy speed was measured. The expected ratio range
+contains the observation; it is not an event probability or confidence claim.
+
+All 49 C4 instruction attempts were UNAVAILABLE at counter setup, after verified
+warmups; no counted repeat ran. The decoded-byte budget is planned, not observed
+counter coverage. No unavailable result is zero. PMU was not enabled in this VM.
+Future C4 instruction attempts will explicitly request ARCHITECTURAL PMU and
+require a real positive hardware-counter control before the instruction grid.
+
+Cloud allocation 0.0704639025 VM-hours, estimated infrastructure plus artifact
+payload egress $0.0441869989, not an invoice/full network meter; own VM/disk were
+deleted. See [H2.2 results](evidence/h22/RESULTS.md), [CSV](evidence/h22/TABLE.csv)
+and [identical private/public manifest](evidence/h22/MANIFEST.json). H2.3 and
+candidate Silesia remain NOT RUN; crown NOT ESTABLISHED.

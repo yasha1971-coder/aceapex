@@ -31,22 +31,30 @@ def sha(path):
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--source-sha',required=True);args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--source-sha',required=True)
+    p.add_argument('--stage',choices=('h21','h22'),default='h21')
+    p.add_argument('--calibration-commit',help='required preregistration ancestor for H22');args=p.parse_args()
     assert re.fullmatch('[0-9a-f]{40}',args.source_sha)
     assert os.uname().nodename=='ace-core'
     os.sched_setaffinity(0,{15});os.nice(15)
     here=Path(__file__).resolve().parent;repo=here.parent.parent
     def git(*a):return subprocess.check_output(['git','-C',str(repo),*a]).decode().strip()
     assert git('rev-parse','HEAD')==args.source_sha and not git('status','--porcelain')
+    if args.stage=='h22':
+        assert args.calibration_commit and re.fullmatch('[0-9a-f]{40}',args.calibration_commit),'H22 requires full calibration commit'
+        subprocess.run(['git','-C',str(repo),'merge-base','--is-ancestor',args.calibration_commit,args.source_sha],check=True)
     token=uuid.uuid4().hex[:20];stamp=dt.datetime.now(dt.timezone.utc).strftime('%m%d%H%M%S')
-    name='crown2-bwt-h21-'+token[:8]+'-'+stamp
+    name='crown2-bwt-'+args.stage+'-'+token[:8]+'-'+stamp
     work=here/'_local'/name;work.mkdir(parents=True,exist_ok=False)
     control=cloud.Controller(name,token,work/'cloud.jsonl')
-    (work/'identity.json').write_text(json.dumps({'name':name,'token':token,'source_sha':args.source_sha},indent=2)+'\n')
+    identity={'name':name,'token':token,'source_sha':args.source_sha}
+    if args.stage=='h22':identity.update(stage='h22',calibration_commit=args.calibration_commit)
+    (work/'identity.json').write_text(json.dumps(identity,indent=2)+'\n')
     source_archive=work/'source.tar'
     with source_archive.open('wb') as f:subprocess.run(['git','-C',str(repo),'archive',args.source_sha,'research/crown2-bwt'],stdout=f,check=True)
     source_dir=Path('/home/ubuntu/ACE_TRINITY_EVO/LAB/DEV2/blocks')
     inputs={'source_sha':args.source_sha,'source_archive_sha256':sha(source_archive),'inputs':{}}
+    if args.stage=='h22':inputs['calibration_commit']=args.calibration_commit
     with tarfile.open(work/'inputs.tar','w') as tar:
         for piece,(size,digest) in INPUTS.items():
             f=source_dir/piece;assert f.is_file() and not f.is_symlink()
@@ -84,6 +92,10 @@ def main():
                           '--scp-flag=-oConnectionAttempts=1'],required)
     created=False;job_status=None;fetched=False
     try:
+        if args.stage=='h22':
+            control.emit('h22_registration_verified',source_sha=args.source_sha,
+                         calibration_commit=args.calibration_commit,
+                         input_manifest_sha256=sha(work/'input-manifest.json'))
         control.create(here/'cloud_startup.sh',args.source_sha,ssh_metadata);created=True
         ready=False
         for attempt in range(40):
@@ -96,7 +108,8 @@ def main():
         for f in [source_archive,work/'inputs.tar',work/'input-manifest.json']:
             scp(f,'ubuntu@'+name+':/work/crown2/'+f.name)
         ssh('mkdir -p /work/crown2/source /work/crown2/inputs && tar -xf /work/crown2/source.tar -C /work/crown2/source && tar -xf /work/crown2/inputs.tar -C /work/crown2/inputs')
-        result=ssh('python3 /work/crown2/source/research/crown2-bwt/cloud_job.py --source-sha '+args.source_sha,required=False,timeout=3600)
+        job='cloud_job.py' if args.stage=='h21' else 'cloud_entropy_job.py'
+        result=ssh('python3 /work/crown2/source/research/crown2-bwt/'+job+' --source-sha '+args.source_sha,required=False,timeout=3600)
         job_status=result.returncode
         scp('ubuntu@'+name+':/work/crown2/artifacts.tar.gz',work/'artifacts.tar.gz')
         fetched=True

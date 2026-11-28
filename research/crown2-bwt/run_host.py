@@ -86,7 +86,14 @@ def emit(work, event, **fields):
     with (Path(work) / 'events.jsonl').open('a', encoding='utf-8') as stream:
         stream.write(json.dumps(row, sort_keys=True) + '\n')
         stream.flush(); os.fsync(stream.fileno())
-    print(json.dumps(row, sort_keys=True), flush=True)
+    if os.environ.get('CROWN2_COMPACT_EVENTS') == '1':
+        visible = {k: v for k, v in row.items() if k in
+                   ('utc', 'event', 'pair', 'cell', 'status', 'reason', 'receipt')}
+        if 'observation' in row:
+            visible['pass_admission'] = row['observation']['pass_admission']
+        print(json.dumps(visible, sort_keys=True), flush=True)
+    else:
+        print(json.dumps(row, sort_keys=True), flush=True)
 
 
 def parent_death(parent=None):
@@ -206,18 +213,22 @@ def admission():
                 cpu=cpu, boundary=edge)
 
 
-def safe_extract(archive, destination):
+def safe_extract(archive, destination, allowed_bin_names=None):
+    allowed_bin_names = (('crown2_probe', 'libcrown2_baseline.so', 'compile_commands.json')
+                         if allowed_bin_names is None else tuple(allowed_bin_names))
+    need(allowed_bin_names and all(re.fullmatch('[a-zA-Z0-9_.-]+', n)
+                                  for n in allowed_bin_names), 'unsafe allowed binary name')
     destination.mkdir(exist_ok=False)
     total, names = 0, set()
     with tarfile.open(archive, 'r:gz') as tar:
         for member in tar:
+            need(len(names) < 10000, 'artifact member count budget exceeded')
             relative = PurePosixPath(member.name)
             need(not relative.is_absolute() and relative.parts and
                  all(p not in ('..', '') for p in relative.parts), 'unsafe archive path')
             need(relative.parts[0] in ('evidence', 'prepared', 'bin'), 'unexpected artifact root')
             if relative.parts[0] == 'bin' and member.isfile():
-                need(len(relative.parts) == 2 and relative.parts[1] in
-                     ('crown2_probe', 'libcrown2_baseline.so', 'compile_commands.json'),
+                need(len(relative.parts) == 2 and relative.parts[1] in allowed_bin_names,
                      'unexpected sibling binary/library in artifact')
             need(member.name not in names and (member.isfile() or member.isdir()),
                  'duplicate/link/device artifact entry')
@@ -225,6 +236,7 @@ def safe_extract(archive, destination):
             target = destination.joinpath(*relative.parts)
             need(target.resolve().is_relative_to(destination.resolve()), 'artifact escaped destination')
             if member.isdir():
+                need(member.size == 0, 'artifact directory carries data')
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             total += member.size
@@ -239,7 +251,8 @@ def safe_extract(archive, destination):
                     block = source.read(min(4 * 1024 * 1024, remaining))
                     need(bool(block), 'short artifact entry')
                     out.write(block); remaining -= len(block)
-            target.chmod(0o755 if relative.parts[0] == 'bin' and target.name == 'crown2_probe' else 0o644)
+            target.chmod(0o755 if relative.parts[0] == 'bin' and
+                         target.name in ('crown2_probe', 'crown2_entropy_probe') else 0o644)
 
 
 def validated_artifacts(archive, work, cloud_sha):
@@ -317,7 +330,7 @@ def parse_tb(path):
 def execute_attempt(cell, folder):
     folder.mkdir(parents=True, exist_ok=False)
     cwd = folder / 'cwd'; cwd.mkdir()
-    record = dict(schema='crown2-h21-host-attempt-v1', cell=cell, status='ERROR',
+    record = dict(schema='crown2-h22-host-attempt-v1' if cell['kind'] == 'entropy' else 'crown2-h21-host-attempt-v1', cell=cell, status='ERROR',
                   command_started=False, command=cell['command'], start_utc=utc())
     try:
         record['admission'] = admission()
@@ -354,6 +367,18 @@ def execute_attempt(cell, folder):
         if cell['kind'] == 'known-answer':
             record['result'] = parse_tb(cwd / 'silesia.ref.tar.tbb')
             record['native_tbb_sha256'] = sha(cwd / 'silesia.ref.tar.tbb')
+        elif cell['kind'] == 'entropy':
+            lines = (folder / 'stdout').read_text().splitlines()
+            need(len(lines) == 1, 'entropy command did not produce exactly one JSON row')
+            row = json.loads(lines[0])
+            need(row['event'] == 'entropy_cell' and row['roundtrip'] is True and
+                 row['bytes'] == cell['bytes'] and row['repeats'] == cell['repeats'] and
+                 row['kind'] == cell['packet_kind'] and row['raw'] is cell['raw_fallback'] and
+                 row['representation_bytes'] == cell['representation_bytes'] and
+                 row['untimed_warmups'] == 1 and type(row['entropy_ns']) is int and
+                 row['entropy_ns'] > 0 and 'instructions' not in row,
+                 'entropy result differs from frozen cell identity')
+            record['result'] = row
         else:
             lines = (folder / 'stdout').read_text().splitlines()
             need(len(lines) == 1, 'phase command did not produce exactly one JSON row')

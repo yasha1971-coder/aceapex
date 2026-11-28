@@ -14,7 +14,7 @@ forecast/fact, scripts and identical [artifact manifest](evidence/h21/MANIFEST.j
 belong in this public PR. The private storage commit is
 `8549dbb819a135e3a212ca103334731d4fc3922b`.
 
-Current implementation is H2.1 only: an independently written packed-Psi inverse
+H2.1 implements an independently written packed-Psi inverse
 with K=1/4/8/16/32, optionally prefetching independent next rows. libsais supplies
 only suffix-array construction for our encoder; the inverse is our code.
 The comparison reference is the unchanged pinned libbsc BWT API isolated in its
@@ -55,3 +55,57 @@ inverse calls, with equal mutable-output preparation before the timer, one
 verified warmup and a fixed decoded-byte repeat budget. SHA and byte checks are
 outside the timer. H2.1 representation bytes must not be labelled compressed
 archive bytes or compared as the final density axis.
+
+## H2.2 result
+
+**BYTE_GATE_MISS**: best complete entropy packet ratio is 1.108948578 versus
+QLFC. See [the table and forecast/fact](evidence/h22/RESULTS.md),
+[49-row CSV](evidence/h22/TABLE.csv) and [shared manifest](evidence/h22/MANIFEST.json).
+No ace-core entropy speed was measured. Full logs/source are retained in private
+yasha-context/crown2-bwt/evidence/h22, commit aa735392b0f29352653b5399e39faaba575c0905.
+For full archived-data verification, use its frozen source bundle at fd7b2a1;
+public LOCK paths are portable identifiers and differ from the operational LOCK.
+
+## H2.2 entropy experiment
+
+`entropy.cpp` implements our adaptive four-lane rANS over MTF/RUNA/RUNB. The six
+configurations and all gates must be registered in CALIBRATION before the first
+H2.2 build/probe. The pinned QLFC_FAST API is a separate reference-only wrapper.
+Own complete RAW/ANS payload selection uses bytes alone, with RAW winning ties.
+
+After the sole-file H2.2 calibration commit and reviewed source commit:
+
+```sh
+python3 research/crown2-bwt/run_cloud.py --stage h22 \
+  --source-sha FULL_SOURCE_COMMIT --calibration-commit H22_CALIBRATION_COMMIT
+```
+
+This C4 SPOT job verifies 66 small own cases, 11 reference cases and 18 explicit
+adaptive-ANS controls, then all 49 DEV-2 representations. Each entropy packet
+must restore the same BWT and original SHA256. It records per-decode user
+instructions with no wall-clock speed ranking. Common `C2EP0001` framing is
+32 bytes plus payload on both sides; it excludes shared BWT indices retained in
+`bwt-metadata.json`. The phase packets are not complete BWT archives.
+
+Pure saved-data audit (directory or streaming private tar, no codec execution):
+
+```sh
+python3 research/crown2-bwt/analyze_entropy_cloud.py \
+  --artifacts PRIVATE_ARTIFACT --output NEW_CLOUD_REPORT
+```
+
+The byte gate uses exact `200*sum(own_packet_bytes) <= 201*sum(QLFC_packet_bytes)`.
+If no configuration passes, record the joint hypothesis's density MISS and run
+no entropy speed timer. Otherwise `run_entropy_host.py` validates the private
+artifact, reuses the retained H2.1 known-answer control without opening Silesia,
+runs seven entropy A/A controls, and pairs only admitted configurations under
+the unchanged OVH lock/admission/load/retry rules. Pass its required artifact,
+fresh work, H2.1 known-answer work, cloud source and calibration SHA arguments.
+All decoding work, model construction and workspace release are timed; output
+preparation, outer integrity and byte comparison are outside both phase timers.
+Phase throughput and cloud instruction counts do not establish a crown.
+
+`make_cloud_cost.py` calculates allocation hours and a componentized price
+estimate from retained lifecycle/transport receipts. It makes no cloud/API call
+and records quote sources and limitations, including unmetered full network
+traffic. A cost estimate is not a billing invoice.

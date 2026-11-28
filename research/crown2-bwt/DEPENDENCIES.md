@@ -7,12 +7,13 @@ ACEAPEX CMake project nor changes any production codec or archive format.
 
 | Dependency | Exact commit | License | Role |
 |---|---|---|---|
-| [libbsc](https://github.com/IlyaGrebnov/libbsc/tree/6542faafd0c235975e77e219c77f8227f770fe91) | `6542faafd0c235975e77e219c77f8227f770fe91` | Apache-2.0 | Unmodified BWT encode/decode reference, including its embedded libsais |
+| [libbsc](https://github.com/IlyaGrebnov/libbsc/tree/6542faafd0c235975e77e219c77f8227f770fe91) | `6542faafd0c235975e77e219c77f8227f770fe91` | Apache-2.0 | Unmodified BWT and QLFC_FAST API references, including its embedded libsais |
 | [libsais 2.12.2](https://github.com/IlyaGrebnov/libsais/tree/b1aa1fde090e00a4e2030b9fb54198698b84e463) | `b1aa1fde090e00a4e2030b9fb54198698b84e463` | Apache-2.0 | Standalone single-thread forward construction for our implementation |
 
 FetchContent downloads those exact commits. No libbsc implementation is copied
-into our source: `baseline.cpp` calls declarations from the pinned public
-`libbsc/bwt/bwt.h` and `libbsc/libbsc.h` headers. Dependency licenses remain in
+into our source: `baseline.cpp` and `baseline_entropy.cpp` call declarations from
+the pinned `libbsc/bwt/bwt.h`, `libbsc/coder/coder.h` and `libbsc/libbsc.h`
+headers. Dependency licenses remain in
 their fetched source trees. No source patch, algorithm replacement, feature
 macro renaming or new embedded dependency is applied to libbsc.
 
@@ -36,19 +37,30 @@ baseline calls use `LIBBSC_FEATURE_NONE`, with no multithreading or large pages.
 Preserve the configure/build logs, compiler version, `compile_commands.json`,
 source pins, binary hashes and all linked shared-library versions in evidence.
 
+The retained TB-LVL-0 adapter maps `bsc 0e0` to coder 3 (`QLFC_FAST`), BWT and
+LZP defaults hash=15/minimum=72, with feature `FASTMODE` (1). In the pinned
+[coder dispatcher](https://github.com/IlyaGrebnov/libbsc/blob/6542faafd0c235975e77e219c77f8227f770fe91/libbsc/coder/coder.cpp)
+and [inverse BWT](https://github.com/IlyaGrebnov/libbsc/blob/6542faafd0c235975e77e219c77f8227f770fe91/libbsc/bwt/bwt.cpp),
+that bit does not change these CPU decoding branches: the relevant optional
+branches use CUDA/multithreading, both absent from this build. It is not the
+`QLFC_FAST` coder identifier. H2.1/H2.2 deliberately isolate raw-piece BWT and
+entropy, without the full archive's LZP/filter pipeline. Their results therefore
+cannot be converted directly into full bsc archive bytes or throughput.
+
 ## Keep the two libsais implementations isolated
 
 libbsc embeds a libsais implementation. Linking it into the same static symbol
 namespace as standalone libsais can silently substitute one implementation for
 the other. To prevent that, the unchanged libbsc static archive is linked only
 inside `libcrown2_baseline.so`. Hidden visibility, `-Bsymbolic`, `--exclude-libs`
-and an export map expose only our `baseline_encode`, `baseline_decode` and
-`baseline_decode_inplace` wrappers. The own core links standalone libsais separately. This research probe
+and an export map expose only our `baseline_encode`, `baseline_decode`,
+`baseline_decode_inplace`, `baseline_entropy_encode` and `baseline_entropy_decode`
+wrappers. The own core links standalone libsais separately. This research probe
 does not require a fully static executable; the historical static TurboBench
 binary remains the independent full-codec known-answer control.
 
 The cloud build must validate that `nm -D --defined-only libcrown2_baseline.so`
-exports the three wrappers (and its version node), with no `libsais*` or `bsc_*`
+exports those five wrappers (and its version node), with no `libsais*` or `bsc_*`
 API exports. Check `readelf -d crown2_probe`: its RPATH/RUNPATH must contain
 `$ORIGIN`. Transfer `crown2_probe` and `libcrown2_baseline.so` together and verify
 both SHA-256 values on ace-core before timings. Do not install or replace a
@@ -82,3 +94,31 @@ The phase API by itself is not an integrity-protected archive decoder: malformed
 metadata is rejected, but an arbitrary BWT-byte mutation can encode another
 valid message. The research archive/probe must supply and verify its independent
 checksum when implementing the corrupt-archive negative control.
+
+## H2.2 entropy scope
+
+Build the distinct `crown2_entropy_probe` target only after the H2.2 registration.
+Its own implementation is `entropy.cpp`: four interleaved adaptive rANS lanes
+over MTF/RUNA/RUNB. Neither that code nor the own inverse calls libbsc. The
+reference wrapper calls the pinned coder API with `QLFC_FAST` and
+`LIBBSC_FEATURE_NONE`; at these input sizes the reference itself has eight
+subblocks, decoded serially with OpenMP disabled.
+
+The reference API has no input/output length arguments. It is used only for
+trusted packets produced by this encoder and bound to the C4 SHA manifest.
+An outer CRC is not a claim that the reference API is safe for malicious input.
+Negative controls mutate the common outer frame without calling QLFC, and
+separately exercise the own decoder with malformed inner data.
+
+The common entropy frame is exactly 32 bytes plus payload on both sides. Its
+mode and n fields already cover reference side information; no extra five-byte
+wrapper is added. Own RAW fallback is selected by complete serialized payload
+size before measurements, with RAW winning exact ties. Report RAW separately
+from rANS. These frames exclude common inverse-BWT indices, which are retained
+in `bwt-metadata.json`; they are entropy representations, not final archives.
+
+Both entropy timers include parsing/models/lookup construction, decoding and
+workspace release inside the complete decoder call. Output allocation and
+outer CRC/byte comparison are outside both phase timers. C4 counts user-space
+instructions around the same calls, with no wall-clock throughput claim.
+No previously measured H2.1 ELF or DSO is overwritten by the H2.2 build.
