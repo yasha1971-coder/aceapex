@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Own-VM-only CROWN-2 cloud controller; never starts a probe or changes IAM.
 
-Run on ace-core as ubuntu. The existing SDK requires CLI-only sudo because its
-parent home directory is not traversable by ubuntu; no permission/IAM is changed.
+Run on the authorized executor. Configure its SDK executable and credentials
+directory with CROWN2_GCLOUD and CROWN2_GCLOUD_CONFIG; no permission/IAM is changed.
 Source/CALIBRATION must be durable before `create`.
 The default ephemeral IPv4 permits SSH/apt; no address is reserved separately.
 Transfers and probe execution are separate from this resource controller.
@@ -23,8 +23,8 @@ import time
 PROJECT = "aceapex-bench"
 ZONE = "europe-west1-b"
 MACHINE = "c4-standard-4"
-GCLOUD = "/home/aeterna/google-cloud-sdk/bin/gcloud"
-CONFIG = "/home/ubuntu/.config/gcloud"
+GCLOUD = os.environ.get("CROWN2_GCLOUD", "gcloud")
+CONFIG = os.environ.get("CROWN2_GCLOUD_CONFIG", str(Path.home() / ".config" / "gcloud"))
 IMAGE_FAMILY = "ubuntu-2204-lts"
 IMAGE_PIN = "ubuntu-2204-jammy-v20261124"
 TTL_SECONDS = 7200

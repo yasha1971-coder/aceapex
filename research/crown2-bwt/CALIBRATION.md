@@ -208,3 +208,19 @@ otherwise SPEED_MISS (also if no eligible row). Show both fixed-batch and origin
 DEV-2 volume aggregates. No phase result establishes a complete-archive crown.
 
 Full block/chain tuning and final Silesia remain NOT RUN at this registration.
+
+## H22b fact — saved-data checkpoint, 2026-11-28
+
+Source c688ace4cd7b47e9696e4696dff826ccecce971e followed the sole-file
+192d4caf3604234329d83508ebf1619736c2d8a5 preregistration. All 63 actual
+representations and controls 88/11/24 passed. QLFC remained 12,265,603 B.
+Best own full entropy packet sum was 13,346,222 B, ratio 1.088101580:
+BYTE_GATE_MISS; no ace-core entropy timer. Byte/joint/range forecasts
+20%/10%/60% missed; conditional speed 50% was not evaluated. Genuine PMU
+admission 95% hit: all 63 instruction cells had real positive counts.
+Best-density own/QLFC 135.100631/98.024767 instructions/B are C4 diagnostics,
+not ace-core speed. H2.1 and original H2.2 forecasts stay unchanged.
+Allocation 0.098334551111111111 VM-hours; partial cost estimate US$0.0564369441.
+Owned VM and boot disk deletion were confirmed. Candidate Silesia remains closed.
+Public evidence is only RESULTS.md, TABLE.csv and the safe shared MANIFEST.json;
+full raw logs/inventories are private yasha-context/crown2-bwt/evidence/h22b/.

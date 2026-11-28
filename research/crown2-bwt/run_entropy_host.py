@@ -246,6 +246,7 @@ def preserved_path(path, work):
 
 
 def validate_known_answer(known_work, current_host, calibration_commit):
+    host.validate_reference_paths()
     known_work = known_work.absolute()
     host.need(known_work.is_dir() and known_work.resolve() == known_work, 'known-answer work is not canonical')
     status_path = preserved_path(known_work / 'status.json', known_work)
@@ -490,9 +491,7 @@ def main():
     if args.artifacts_sha256:
         host.need(host.sha(args.artifacts) == args.artifacts_sha256, 'transport artifact SHA differs')
     work = args.work.absolute()
-    host.need(not work.exists() and work.parent.is_dir() and work.parent.resolve() == work.parent and
-              not work.is_relative_to(Path('/home/ubuntu/ACE_TRINITY_EVO/LAB/DEV2')),
-              'fresh own work directory under canonical existing parent required')
+    host.validate_fresh_work(work)
     git = lambda *a: subprocess.check_output(['git', '-C', str(host.ROOT), *a], text=True).strip()
     source = git('rev-parse', 'HEAD')
     host.need(not git('status', '--porcelain'), 'H2.2 harness must be committed and clean')

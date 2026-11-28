@@ -109,3 +109,25 @@ Phase throughput and cloud instruction counts do not establish a crown.
 estimate from retained lifecycle/transport receipts. It makes no cloud/API call
 and records quote sources and limitations, including unmetered full network
 traffic. A cost estimate is not a billing invoice.
+
+## H22b result and evidence privacy
+
+**BYTE_GATE_MISS**: the rank/run context model's best entropy packet total is
+13,346,222 B versus 12,265,603 B QLFC (+8.8101580%). All 63 restorations passed;
+all 63 C4 instruction cells were available. No ace-core entropy timer ran.
+See [table and forecast/fact](evidence/h22b/RESULTS.md),
+[CSV](evidence/h22b/TABLE.csv) and [shared manifest](evidence/h22b/MANIFEST.json).
+Full logs and inventories are private yasha-context/crown2-bwt/evidence/h22b/,
+commit 02a259f. VM and boot disk were deleted. Final Silesia remains unevaluated.
+
+For every checkpoint, the open PR carries curated tables, forecasts, scripts
+and relative path/size/SHA256 manifests. Full operational logs, inventories and
+host layouts are retained only in private yasha-context. Historical commits may
+retain initial exports; this current-tree cleanup does not rewrite that history.
+
+Host-local paths are configured outside Git: CROWN2_GCLOUD,
+CROWN2_GCLOUD_CONFIG, CROWN2_DEV2_BLOCKS, CROWN2_DEV2_ROOT,
+CROWN2_TURBOBENCH and CROWN2_SILESIA. DEV-2 blocks must be an absolute,
+canonical existing directory. Frozen hashes, source identities, lock, byte gates
+and timed work stay unchanged. Historical runs use their retained source bytes;
+path configuration does not retrospectively alter any result.

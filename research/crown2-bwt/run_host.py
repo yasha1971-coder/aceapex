@@ -28,9 +28,10 @@ ROOT = HERE.parent.parent
 OVH_LOCK = '/run/lock/ovh-bench.lock'
 CAL_FIRST = '5a3d21d6b9765dc8cf7f00090e135f71a6324b8d'
 CLOUD_SOURCE = 'abd6bee1b1feef59ec2d27f829bcb725eef8c74a'
-TB = Path('/home/ubuntu/hw-apex-bench-hw-region-2/.work/tb-lvl-0/bin/turbobench')
+TB = Path(os.environ.get('CROWN2_TURBOBENCH', str(ROOT / 'inputs' / 'turbobench')))
 TB_SHA = '351ea9edf86f3cdaf222bcc54146260e8eea42efaee00ae81a589f0838f4204b'
-SILESIA = Path('/home/ubuntu/hw-apex-bench-hw-region-2/.work/tb-lvl-0/input/silesia.ref.tar')
+SILESIA = Path(os.environ.get('CROWN2_SILESIA', str(ROOT / 'inputs' / 'silesia.ref.tar')))
+DEV2_ROOT = Path(os.environ.get('CROWN2_DEV2_ROOT', str(ROOT / 'inputs' / 'DEV2')))
 SILESIA_SHA = 'a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2'
 SILESIA_N = 211947520
 KNOWN_BYTES = 50266774
@@ -49,6 +50,29 @@ class Blocked(RuntimeError):
 def need(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def validate_fresh_work(work):
+    """Protect canonical source/DEV-2 locations without publishing host layout."""
+    need(work.is_absolute() and not work.exists() and work.parent.is_dir() and
+         work.parent.resolve() == work.parent, 'fresh work requires a canonical existing parent')
+    need(DEV2_ROOT.is_absolute() and DEV2_ROOT.resolve() == DEV2_ROOT,
+         'CROWN2_DEV2_ROOT must be a canonical absolute path')
+    protected = [DEV2_ROOT]
+    configured_blocks = os.environ.get('CROWN2_DEV2_BLOCKS')
+    if configured_blocks:
+        blocks = Path(configured_blocks)
+        need(blocks.is_absolute() and blocks.resolve() == blocks,
+             'CROWN2_DEV2_BLOCKS must be a canonical absolute path')
+        protected.append(blocks)
+    need(work != ROOT and not ROOT.is_relative_to(work) and
+         all(not work.is_relative_to(path) and not path.is_relative_to(work) for path in protected),
+         'work cannot overlap source or protected DEV-2 data')
+
+
+def validate_reference_paths():
+    need(TB.is_absolute() and SILESIA.is_absolute(),
+         'CROWN2_TURBOBENCH and CROWN2_SILESIA must be absolute paths')
 
 
 def utc():
@@ -256,6 +280,7 @@ def safe_extract(archive, destination, allowed_bin_names=None):
 
 
 def validated_artifacts(archive, work, cloud_sha):
+    validate_reference_paths()
     lock = load(HERE / 'LOCK.json')
     inputs = lock['selection_set']['inputs']
     need(set(inputs) == set(PIECES) and sum(v['bytes'] for v in inputs.values()) == 41943040,
@@ -584,10 +609,7 @@ def main():
     if args.artifacts_sha256:
         need(sha(args.artifacts) == args.artifacts_sha256, 'artifact transport SHA mismatch')
     work = args.work.absolute()
-    need(not work.exists() and work.parent.is_dir() and work.parent.resolve() == work.parent,
-         'work must be a fresh path under an existing nonsymlink parent')
-    need(work != ROOT and not work.is_relative_to(Path('/home/ubuntu/ACE_TRINITY_EVO/LAB/DEV2')),
-         'work cannot overwrite source or DEV-2')
+    validate_fresh_work(work)
     git = lambda *a: subprocess.check_output(['git', '-C', str(ROOT), *a], text=True).strip()
     source = git('rev-parse', 'HEAD')
     need(not git('status', '--porcelain'), 'timing harness must be committed and clean')

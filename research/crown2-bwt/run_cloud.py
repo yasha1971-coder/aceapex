@@ -43,16 +43,30 @@ def main():
     if args.stage!='h21':
         assert args.calibration_commit and re.fullmatch('[0-9a-f]{40}',args.calibration_commit),'non-H21 stage requires full calibration commit'
         subprocess.run(['git','-C',str(repo),'merge-base','--is-ancestor',args.calibration_commit,args.source_sha],check=True)
+    configured_blocks=os.environ.get('CROWN2_DEV2_BLOCKS')
+    assert configured_blocks,'CROWN2_DEV2_BLOCKS must name the absolute frozen DEV-2 blocks directory'
+    source_dir=Path(configured_blocks)
+    assert source_dir.is_absolute() and source_dir.is_dir() and source_dir.resolve()==source_dir, \
+        'CROWN2_DEV2_BLOCKS must be an existing canonical absolute directory'
     token=uuid.uuid4().hex[:20];stamp=dt.datetime.now(dt.timezone.utc).strftime('%m%d%H%M%S')
     name='crown2-bwt-'+args.stage+'-'+token[:8]+'-'+stamp
-    work=here/'_local'/name;work.mkdir(parents=True,exist_ok=False)
+    work=here/'_local'/name
+    assert not work.exists() and work.resolve()==work,'cloud work path must be fresh and canonical'
+    assert not work.is_relative_to(source_dir) and not source_dir.is_relative_to(work), \
+        'cloud work must not overlap the frozen DEV-2 blocks directory'
+    if os.environ.get('CROWN2_DEV2_ROOT'):
+        dev2_root=Path(os.environ['CROWN2_DEV2_ROOT'])
+        assert dev2_root.is_absolute() and dev2_root.resolve()==dev2_root and source_dir.is_relative_to(dev2_root), \
+            'CROWN2_DEV2_ROOT must canonically contain CROWN2_DEV2_BLOCKS'
+        assert not work.is_relative_to(dev2_root) and not dev2_root.is_relative_to(work), \
+            'cloud work must not overlap the protected DEV-2 root'
+    work.mkdir(parents=True,exist_ok=False)
     control=cloud.Controller(name,token,work/'cloud.jsonl')
     identity={'name':name,'token':token,'source_sha':args.source_sha}
     if args.stage!='h21':identity.update(stage=args.stage,calibration_commit=args.calibration_commit)
     (work/'identity.json').write_text(json.dumps(identity,indent=2)+'\n')
     source_archive=work/'source.tar'
     with source_archive.open('wb') as f:subprocess.run(['git','-C',str(repo),'archive',args.source_sha,'research/crown2-bwt'],stdout=f,check=True)
-    source_dir=Path('/home/ubuntu/ACE_TRINITY_EVO/LAB/DEV2/blocks')
     inputs={'source_sha':args.source_sha,'source_archive_sha256':sha(source_archive),'inputs':{}}
     if args.stage!='h21':inputs['calibration_commit']=args.calibration_commit
     if args.stage=='h22b':inputs['stage']='h22b'
