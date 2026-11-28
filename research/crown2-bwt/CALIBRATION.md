@@ -224,3 +224,124 @@ Allocation 0.098334551111111111 VM-hours; partial cost estimate US$0.0564369441.
 Owned VM and boot disk deletion were confirmed. Candidate Silesia remains closed.
 Public evidence is only RESULTS.md, TABLE.csv and the safe shared MANIFEST.json;
 full raw logs/inventories are private yasha-context/crown2-bwt/evidence/h22b/.
+
+## H22c preregistration — adaptive binary entropy, before all builds/probes
+
+Yakov's next instruction accepts H2.1 as MISS and leaves bsc's inverse BWT
+unchanged. PR #62 is the working draft. This is a new H2.2 entropy family,
+not a rerun or retuning of H2.1. No inverse-BWT implementation, input, pinned
+dependency or original forecast changes. Selection still uses the seven frozen
+DEV-2 pieces in LOCK.json (41,943,040 B). Candidate Silesia stays closed.
+
+### Mechanism and fixed grid
+
+Own C2ENT003 payload: four balanced contiguous BWT lanes, MTF/RUNA/RUNB,
+65536-token chunks, adaptive binary rANS12. MTF/context/model state persists
+across chunks; only the ANS state resets. No CDF/model tables are serialized.
+Each binary probability starts at p1=2048 out of 4096 and is clamped to
+[1,4095]. For bit1 add ceil((4096-p1)/2^shift); for bit0 subtract
+ceil(p1/2^shift). The encoder records each OLD probability before updating,
+then codes that event stream backwards. The decoder updates forwards per bit.
+
+Exactly four configurations: front_char_groups={16,256}, update_shift={5,7}.
+Groups use MTF[0] before the token: upper nibble or the full byte. RUN type is
+conditioned on group and consecutive RUN stage capped at 7; RUN digit adds
+the preceding RUN digit. NonRUN rank bucket is unary-coded from the previous
+nonRUN bucket; lower rank bits use its binary tree. Models are allocated and
+initialized inside every complete decode and released there. RAW/ANS compares
+complete payload bytes, with RAW on ties. Outer C2E3P001 is 32 bytes for both
+readers. Common BWT indices are recorded separately and are not entropy bytes.
+
+### Numerical model and forecasts
+
+Saved H22b best own/QLFC totals are 13,346,222/12,265,603 B: excess 1,080,619 B.
+Exact admission permits at most floor(201*12,265,603/200)=12,326,931 B.
+This family must remove at least 1,019,291 B, about 94.32% of that excess.
+Removing table lag and serialized CDFs alone does not establish that gain.
+
+Central model assumptions: adaptation removes 0--60% of H22b excess, while
+binary factorization/finite precision may add 0--3% of reference bytes. This
+gives roughly 1.035--1.118 own/QLFC; these are assumptions, not observations.
+The new decoder removes model normalization/sorting but adds 2--15 binary
+events per token. A diagnostic 0.9--1.8 times the prior 135.100631 own
+instructions/B gives roughly 122--243, not an ace-core timing prediction.
+
+New-family ChatGPT forecasts, registered before any H22c build or probe:
+
+| Event | Probability |
+|---|---:|
+| At least one exact aggregate +0.5% byte PASS | 15% |
+| Registered ace-core speed HIT conditional on byte admission | 20% |
+| Joint byte and speed HIT | 3% |
+| Best complete entropy packet ratio in [1.03,1.12] | 60% |
+| Best-by-bytes own instructions/B in [120,240], if fully available | 60% |
+| Genuine positive architectural-PMU admission | 95% |
+
+The original owner-supplied Claude 30% and ChatGPT 15% H2.2 forecasts are
+preserved, not reassigned as forecasts of each new family.
+
+### Method, cloud and exact byte gates
+
+One owned c4-standard-4 SPOT VM in aceapex-bench/europe-west1-b, pinned Ubuntu
+22.04 image, ARCHITECTURAL PMU verified from the actual VM resource, no service
+account/scopes, <=2h DELETE limit, auto-deleting 30-GiB boot disk. Estimated
+attempt budget <=US$2; retain hours/component estimates, then confirm VM/disk
+absence. No build or cloud probe on ace-core; only orchestration there.
+
+First small native method gate: 44 own cases, 11 QLFC cases, 12 explicit ANS
+controls. Require deterministic packets; byte-equal restoration; outer corrupted
+archive/truncation/excess rejection; inner corruptions with refreshed outer CRC;
+strict ANS state/count/length/consumption controls; cross-chunk RUN and rare-rank
+fixtures; actual RAW-tie control. Model selftest must check fixed updates
+110 -> 2106 (shift5) / 2063 (shift7), clamp endpoints and adaptive bit roundtrips.
+Any correctness/method failure stops for diagnosis, with no silent same-day
+retuning or rerun. A build/environment failure is recorded separately.
+
+Then require all 35 actual packet representations to restore identical BWT
+and original input SHA256. QLFC seven-piece total must remain exactly
+12,265,603 B; drift is a method error. Charge all actual complete entropy packet
+bytes. Admit only exact 200*sum(own_bytes)<=201*sum(QLFC_bytes), before rounding.
+If none pass, BYTE_GATE_MISS and no ace-core entropy timer.
+
+PMU admission requires known_answer=true, iterations=1048576,
+checksum=549755289600 and an actual positive integer retired-instruction count;
+exit0 alone is insufficient. If unavailable, skip the entire instruction grid
+with null actual counts/decoded bytes and a separately labelled planned budget.
+If admitted, count full decodes for all 35 representations on C4 CPU0, one
+verified warmup, fixed 64-MiB budget, byte comparison outside the counter.
+Codec/checksum failures take priority over counter failures. C4 counts are
+diagnostic; no cloud wall-clock measurement ranks speed candidates.
+
+### Conditional ace-core judge and history transition
+
+Only byte-admitted configurations proceed. Reuse the unchanged H21 known-answer
+evidence without reading or retiming Silesia. Public history cleanup intentionally
+breaks ancestry to the old harness: reuse therefore requires exact frozen source
+18ee35e35528b8dd476fee6ef654f83463528b12, old calibration
+5a3d21d6b9765dc8cf7f00090e135f71a6324b8d, and old run_host.py SHA256
+e77c9feade4e27bc6eaf634cd1b89c54a93dedf2379100d47fd33d8d11e9e312.
+Its original private Git object, source/status binding, binary SHA, complete
+CLEAN receipts, commands and host identity must all verify. This is an exact
+retained-proof check, not a new known-answer run. For prospective work require
+clean base c06876eeeda95a969ddc68026583448c24541072 -> this sole-file calibration
+commit -> cloud source -> current harness ancestry. No old research ancestry
+is added back to the public branch. Default old-helper behavior stays unchanged.
+
+Seven QLFC A/A controls in three passes must be strictly <5%. Then the unchanged
+OVH flock/admission/boundary/3-attempt LOADED rules apply: CPU0, nice0, one thread,
+RAM inputs, three round-robin passes forward/reverse/rotate-half, alternating
+pair order. Each cell has one verified warmup and a fixed 64-MiB decode budget.
+Full parsing/model setup/allocation/MTF/RLE/ANS/release is timed; equal output
+preparation, outer integrity and byte comparisons stay outside both timers.
+Keep all attempts; do not retake CLEAN cells or use timing to decide load.
+
+Among byte-admitted configurations with every piece ratio>=0.95, maximize the
+exact product of seven QLFC/own ratios of three-pass median times. Ties: complete
+packet bytes, fewer groups, smaller update shift. HIT needs selected product>1;
+otherwise SPEED_MISS, including no eligible row. Show fixed-batch and original
+DEV-2-volume aggregates. These are entropy phases, not a complete-archive crown.
+
+Public PR #62 gets curated tables, forecast/fact, source scripts and relative
+path/size/SHA256 manifests only. Full logs/inventories go to private yasha-context
+under crown2-bwt/evidence/h22c/, with the identical safe manifest. Keep PR draft;
+no merge, external post, inverse-BWT tuning or candidate Silesia run here.
