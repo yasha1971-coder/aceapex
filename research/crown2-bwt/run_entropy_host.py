@@ -245,7 +245,7 @@ def preserved_path(path, work):
     return path
 
 
-def validate_known_answer(known_work, current_host, calibration_commit):
+def validate_known_answer(known_work, current_host, calibration_commit, approved_legacy_source=None):
     host.validate_reference_paths()
     known_work = known_work.absolute()
     host.need(known_work.is_dir() and known_work.resolve() == known_work, 'known-answer work is not canonical')
@@ -262,13 +262,23 @@ def validate_known_answer(known_work, current_host, calibration_commit):
     host.need(re.fullmatch('[0-9a-f]{40}', source) is not None and
               status['identity']['preregistration_commit'] == host.CAL_FIRST,
               'wrong known-answer source registration')
-    subprocess.run(['git', '-C', str(host.ROOT), 'merge-base', '--is-ancestor',
-                    source, calibration_commit], check=True)
+    if approved_legacy_source is None:
+        subprocess.run(['git', '-C', str(host.ROOT), 'merge-base', '--is-ancestor',
+                        source, calibration_commit], check=True)
+    else:
+        host.need(approved_legacy_source == '18ee35e35528b8dd476fee6ef654f83463528b12' and
+                  source == approved_legacy_source and status['identity']['preregistration_commit'] ==
+                  '5a3d21d6b9765dc8cf7f00090e135f71a6324b8d',
+                  'legacy known answer is not the exact approved H21 registration/source')
     old_source = subprocess.check_output(['git', '-C', str(host.ROOT), 'show',
                                           source + ':research/crown2-bwt/run_host.py'])
     host.need(hashlib.sha256(old_source).hexdigest() == status['identity']['run_host_sha256'] and
               host.TB_SHA.encode() in old_source and host.SILESIA_SHA.encode() in old_source,
               'saved known-answer source did not bind expected binary/input SHA')
+    if approved_legacy_source is not None:
+        host.need(hashlib.sha256(old_source).hexdigest() ==
+                  'e77c9feade4e27bc6eaf634cd1b89c54a93dedf2379100d47fd33d8d11e9e312',
+                  'approved legacy H21 controller blob SHA differs')
     known_path = preserved_path(known_work / 'known-answer.json', known_work)
     known = host.load(known_path)
     host.need(known['status'] == 'PASS' and len(known['trials']) in (1, 2) and

@@ -32,7 +32,7 @@ def sha(path):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--source-sha',required=True)
-    p.add_argument('--stage',choices=('h21','h22','h22b'),default='h21')
+    p.add_argument('--stage',choices=('h21','h22','h22b','h22c'),default='h21')
     p.add_argument('--calibration-commit',help='required preregistration ancestor for every non-H21 stage');args=p.parse_args()
     assert re.fullmatch('[0-9a-f]{40}',args.source_sha)
     assert os.uname().nodename=='ace-core'
@@ -69,7 +69,7 @@ def main():
     with source_archive.open('wb') as f:subprocess.run(['git','-C',str(repo),'archive',args.source_sha,'research/crown2-bwt'],stdout=f,check=True)
     inputs={'source_sha':args.source_sha,'source_archive_sha256':sha(source_archive),'inputs':{}}
     if args.stage!='h21':inputs['calibration_commit']=args.calibration_commit
-    if args.stage=='h22b':inputs['stage']='h22b'
+    if args.stage in ('h22b','h22c'):inputs['stage']=args.stage
     with tarfile.open(work/'inputs.tar','w') as tar:
         for piece,(size,digest) in INPUTS.items():
             f=source_dir/piece;assert f.is_file() and not f.is_symlink()
@@ -123,7 +123,8 @@ def main():
         for f in [source_archive,work/'inputs.tar',work/'input-manifest.json']:
             scp(f,'ubuntu@'+name+':/work/crown2/'+f.name)
         ssh('mkdir -p /work/crown2/source /work/crown2/inputs && tar -xf /work/crown2/source.tar -C /work/crown2/source && tar -xf /work/crown2/inputs.tar -C /work/crown2/inputs')
-        job={'h21':'cloud_job.py','h22':'cloud_entropy_job.py','h22b':'cloud_entropy_v2_job.py'}[args.stage]
+        job={'h21':'cloud_job.py','h22':'cloud_entropy_job.py','h22b':'cloud_entropy_v2_job.py',
+             'h22c':'cloud_entropy_v3_job.py'}[args.stage]
         result=ssh('python3 /work/crown2/source/research/crown2-bwt/'+job+' --source-sha '+args.source_sha,required=False,timeout=3600)
         job_status=result.returncode
         scp('ubuntu@'+name+':/work/crown2/artifacts.tar.gz',work/'artifacts.tar.gz')

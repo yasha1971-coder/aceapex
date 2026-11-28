@@ -131,3 +131,34 @@ CROWN2_TURBOBENCH and CROWN2_SILESIA. DEV-2 blocks must be an absolute,
 canonical existing directory. Frozen hashes, source identities, lock, byte gates
 and timed work stay unchanged. Historical runs use their retained source bytes;
 path configuration does not retrospectively alter any result.
+
+## H22c adaptive binary entropy (preregistered, not yet measured)
+
+H2.1 remains MISS; bsc inverse BWT is unchanged. H22c tests a new own binary
+rANS12 model with per-bit updates, four fixed front-group/update-shift variants,
+and no transmitted CDFs. Sole-file preregistration:
+488f5dad1ed74c9eeb8c50294256c4f555ce17bb, before any H22c build/probe.
+Byte admission 15%; conditional ace-core speed HIT 20%; joint event 3%.
+
+After the reviewed source commit, C4 SPOT-only bytes/roundtrips/instructions:
+
+```sh
+python3 research/crown2-bwt/run_cloud.py --stage h22c \
+  --source-sha FULL_SOURCE_SHA --calibration-commit 488f5dad1ed74c9eeb8c50294256c4f555ce17bb
+```
+
+Host-local environment supplies the existing SDK and frozen DEV-2 paths.
+Native method gate requires 44 own / 11 QLFC / 12 ANS controls plus the model
+known answers and RAW-tie control. Saved-data audit validates all 35 actual
+representations; exact QLFC total remains 12,265,603 B. If no configuration
+passes `200*own<=201*QLFC`, no ace-core entropy timing is launched.
+
+`analyze_entropy_v3_cloud.py` audits retained data without codec execution.
+`run_entropy_v3_host.py` conditionally runs only byte-admitted configurations,
+reusing the SHA-bound H21 known answer without reopening Silesia. Public history
+cleanup is handled through exact frozen-source proof rather than old ancestry;
+new calibration/cloud/harness ancestry remains mandatory. All timing still
+requires the unchanged OVH lock, quiet admission, CPU0 and nice0.
+
+Full H22c logs/inventories remain private; only curated tables, forecast/fact
+and the shared relative path/size/SHA256 manifest enter draft PR #62.

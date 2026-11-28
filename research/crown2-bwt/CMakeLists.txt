@@ -130,6 +130,17 @@ set_target_properties(crown2_entropy_v2_probe PROPERTIES
     INSTALL_RPATH "$ORIGIN"
     BUILD_WITH_INSTALL_RPATH TRUE)
 
+# H2.2c changes the model mechanism. Its binary stays excluded from all default
+# builds until a distinct preregistration and explicit cloud build/run.
+add_executable(crown2_entropy_v3_probe EXCLUDE_FROM_ALL entropy_v3_probe.cpp entropy_v3.cpp)
+target_compile_features(crown2_entropy_v3_probe PRIVATE cxx_std_20)
+target_link_libraries(crown2_entropy_v3_probe PRIVATE crown2_core crown2_baseline)
+set_target_properties(crown2_entropy_v3_probe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    BUILD_RPATH "$ORIGIN"
+    INSTALL_RPATH "$ORIGIN"
+    BUILD_WITH_INSTALL_RPATH TRUE)
+
 message(STATUS "CROWN-2 libbsc pin: 6542faafd0c235975e77e219c77f8227f770fe91")
 message(STATUS "CROWN-2 standalone libsais pin: b1aa1fde090e00a4e2030b9fb54198698b84e463")
 message(STATUS "CROWN-2 flags: Release, -O3 -DNDEBUG -march=x86-64-v3; OpenMP/CUDA/native/LTO OFF")
