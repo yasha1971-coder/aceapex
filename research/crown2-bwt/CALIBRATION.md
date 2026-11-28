@@ -113,3 +113,98 @@ payload egress $0.0441869989, not an invoice/full network meter; own VM/disk wer
 deleted. See [H2.2 results](evidence/h22/RESULTS.md), [CSV](evidence/h22/TABLE.csv)
 and [identical private/public manifest](evidence/h22/MANIFEST.json). H2.3 and
 candidate Silesia remain NOT RUN; crown NOT ESTABLISHED.
+
+## H2.2b — preregistration before build/probe
+
+This section is committed alone before any H22b code is built or executed.
+Source preparation and static reviews have occurred; no H22b measurement exists.
+H21 and the first H22 family's MISS results and original forecasts stay unchanged.
+
+Decision: whether a richer, independently written entropy model can close the
+first family's +10.8948578% byte gap while retaining a path to faster decoding.
+DEV-2 inputs, forward BWT, four lanes, QLFC_FAST pin and 32-byte outer framing
+stay unchanged. Candidate Silesia is still closed. No libbsc model/code is copied.
+
+New own payload magic C2ENT002. Grid is exactly 8 configurations:
+token_chunk={16384,65536}, contexts={16,32}, prior_tokens={0,64}.
+The context combines the previous non-run MTF rank bucket floor(log2(rank))
+(eight buckets) with consecutive RUN-digit stage (two or four capped stages).
+Context, MTF and pending RLE state cross chunk boundaries. Local models use the
+previous decoded chunk; empty history directly uses the transmitted global model.
+
+For prior=64, token weight is previous_count*65536 + global_frequency*64;
+ESC weight is max(1,global_ESC_frequency*64). Prior=0 uses raw previous counts
+and ESC weight one. Normalize positive weights deterministically to 65536 by
+reserve-one/largest-remainder, ties symbol ID. All global models are serialized
+and charged. A 256-entry coarse hint and sorted active CDF intervals replace the
+65536-entry decode lookup; the exact 16-bit probability precision is unchanged.
+All normalization, hint construction, parsing, MTF/RLE, allocation and release
+belong to the full entropy decode. Complete RAW/ANS selection remains byte-only,
+ties RAW. RAW rows are identified separately.
+
+### New forecasts, before probes
+
+Only ChatGPT supplies this new-family forecast; the original Claude probabilities
+are not reused as a new forecast. At least one byte-admitted configuration:
+20%. Passing registered speed conditional on that event: 50%; joint H22b HIT: 10%.
+Best packet ratio in [1.02,1.08]: 60%. This range follows the explicit model
+assumption that richer context removes 30–80% of the first family's excess:
+the observed excess 1,336,320 B would become roughly +2.18…7.63%. That reduction
+is an assumption to test, not a measured fact. ARCHITECTURAL PMU positive control
+returning a genuine positive count: 95%.
+
+### Method and byte gates
+
+One new c4-standard-4 SPOT VM in aceapex-bench, europe-west1-b, pinned Ubuntu
+22.04 image, no service account/scopes, <=2h DELETE limit, auto-deleting 30-GiB
+boot disk, estimated <=US$2 for this attempt. Explicitly request ARCHITECTURAL
+PMU and verify advancedMachineFeatures.performanceMonitoringUnit before probes.
+PMU has no additional charge per the official GCP documentation. Keep owner-token
+checks and preserve receipts before deleting only this VM; confirm disk/VM absence.
+
+Counters require a CPU0 positive control with actual integer instructions>0,
+known_answer=true, iterations=1048576 and checksum=549755289600. Exit 0 alone
+does not pass. Missing/zero/unsupported/read/setup counters are UNAVAILABLE;
+do not launch the instruction grid if admission fails. Such cells are SKIPPED
+with null actual decoded bytes/counts and separately labelled planned budget.
+Checksum/codec failure is a method failure, not counter unavailability.
+
+Small method gate: 88 own cases, 11 reference cases, 24 explicit ANS controls;
+deterministic encodes; outer corruption/truncation/excess-length rejection and
+inner invalid-prior/CDF/state/RAW-tail controls after refreshed outer CRC.
+ESC coverage is required under prior=0. Prior=64 supports every globally seen
+valid token and therefore does not need ESC on encoder-produced data. Cross-chunk
+RLE and empty-history fallback controls remain. Any codec gate failure stops for
+diagnosis; do not silently retune or rerun a method failure that day.
+
+Then all 63 actual DEV-2 packets must restore identical BWT and original SHA.
+The QLFC seven-piece total must remain exactly 12,265,603 B; otherwise stop for
+reference/input/build drift. Charge every actual packet/payload/model byte.
+Byte admission is exact 200*sum(own_packet_bytes)<=201*sum(QLFC_packet_bytes),
+before rounding. If none pass, BYTE_GATE_MISS and no ace-core entropy timer.
+No raw logs, environment inventories, corpora, packets or ELF enter the open PR;
+logs/source checkpoints go to private yasha-context with a shared safe manifest.
+
+If PMU admission passes, count complete entropy decodes for all 63 packets:
+CPU0, one verified warmup, fixed 64-MiB budget (8 or 16 whole-piece repeats),
+byte equality outside the counter. Counter failures remain null with diagnostics;
+decoder failure is fatal. C4 counts are diagnostic and are not speed measurements.
+
+### Conditional ace-core speed stage
+
+Only byte-admitted configurations proceed. Reuse the completed H21 known-answer
+evidence, verifying source/binary and host identity without opening Silesia again.
+Seven QLFC A/A controls, three passes, strict <5%, precede main pairs.
+CPU0, nice0, one thread, RAM inputs and the unchanged OVH flock/load rules apply.
+Three round-robin passes forward/reverse/rotate-half, alternating pair order;
+each cell one verified warmup and fixed 64 MiB. Full decoder work is timed;
+output preparation, outer integrity and byte comparison are outside both timers.
+Keep every attempt and CLEAN cell; retake only LOADED cells, at most three.
+
+Among byte-admitted configurations with no piece ratio<0.95, maximize the exact
+product of seven QLFC/own ratios of three-pass median times. Ties: total packet
+bytes, smaller chunk, fewer contexts, lower prior. HIT needs selected product>1;
+otherwise SPEED_MISS (also if no eligible row). Show both fixed-batch and original
+DEV-2 volume aggregates. No phase result establishes a complete-archive crown.
+
+Full block/chain tuning and final Silesia remain NOT RUN at this registration.
