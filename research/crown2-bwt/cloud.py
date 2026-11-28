@@ -28,6 +28,7 @@ CONFIG = "/home/ubuntu/.config/gcloud"
 IMAGE_FAMILY = "ubuntu-2204-lts"
 IMAGE_PIN = "ubuntu-2204-jammy-v20261124"
 TTL_SECONDS = 7200
+PMU = "ARCHITECTURAL"
 PRICE = {
     "compute_usd_per_hour": "0.078375",
     "region": "europe-west1",
@@ -36,6 +37,10 @@ PRICE = {
     "retrieved_utc": "2026-11-28T17:44:53.667489Z",
     "source_html_sha256": "9e4cb1f82f0f1ab7e72de57102f5e9a6b70287361967a51621176ad6297793d6",
     "kind": "public-list-price estimate, not actual invoice",
+    "performance_monitoring_unit": PMU,
+    "pmu_additional_usd_per_hour": "0",
+    "pmu_price_source": "https://docs.cloud.google.com/compute/docs/pmu-overview#pricing",
+    "pmu_price_verified_utc_date": "2026-11-28",
     "extras_included": False,
     "extras": ["IOPS/throughput above included disk baseline", "network transfer", "tax"],
     "disk_usd_per_gib_hour": "0.000120548",
@@ -58,7 +63,8 @@ PRICE = {
                                     "evidence": "evidence/h21/cloud-cost-estimate.json"},
 }
 VM_FIELDS = ("id,name,status,zone,machineType,creationTimestamp,labels,scheduling,"
-             "disks,networkInterfaces,lastStartTimestamp,lastStopTimestamp,serviceAccounts")
+             "disks,networkInterfaces,lastStartTimestamp,lastStopTimestamp,serviceAccounts,"
+             "advancedMachineFeatures")
 DISK_FIELDS = "id,name,zone,type,sizeGb,users,status,creationTimestamp,sourceImage,provisionedIops,provisionedThroughput"
 
 
@@ -159,6 +165,11 @@ class Controller:
         self.boot(vm, disk)
         if vm.get("serviceAccounts"):
             raise ValueError("the probe VM must not have a service account")
+        # GCE PMU is disabled by default. Requesting the flag is insufficient:
+        # retain and validate the actual API field before any probe admission.
+        # A separate native positive-counter control is still required.
+        if vm.get("advancedMachineFeatures", {}).get("performanceMonitoringUnit") != PMU:
+            raise ValueError("VM must report ARCHITECTURAL performanceMonitoringUnit before probes")
         schedule = vm.get("scheduling", {})
         duration = schedule.get("maxRunDuration", {})
         seconds = int(duration.get("seconds", 0)) if isinstance(duration, dict) else 0
@@ -194,7 +205,8 @@ class Controller:
                 "boot_disk_provisioned_throughput": disk.get("provisionedThroughput"),
                 "boot_image": disk.get("sourceImage"), "image_family": IMAGE_FAMILY,
                 **self.cost(vm["creationTimestamp"]),
-                "labels": vm.get("labels"), "scheduling": vm.get("scheduling")}
+                "labels": vm.get("labels"), "scheduling": vm.get("scheduling"),
+                "advancedMachineFeatures": vm.get("advancedMachineFeatures")}
 
     def last_creation(self):
         if self.log.exists():
@@ -238,6 +250,7 @@ class Controller:
         try:
             self.run(["compute", "instances", "create", self.name, "--zone=" + ZONE,
                       "--machine-type=" + MACHINE, "--provisioning-model=SPOT",
+                      "--performance-monitoring-unit=" + PMU.lower(),
                       "--instance-termination-action=DELETE", "--max-run-duration=2h",
                       "--maintenance-policy=TERMINATE", "--no-restart-on-failure",
                   "--no-service-account", "--no-scopes",
