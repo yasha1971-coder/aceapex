@@ -476,3 +476,26 @@ entropy). Only configurations with exact total own<=1.005*bsc proceed to paired
 whole-decoder timing on ace-core under the unchanged OVH lock/load rules.
 No old entropy-only timing result is reused as whole-decoder speed. Keep PR #62
 draft; no merge or outward post. The accepted refs/pull/61/head is left alone.
+
+## H23-S0 fact — 2026-11-29 UTC
+
+Source 9feb26cbf3005cb7f341bc8079ccf0a32af783f5 followed sole-file calibration
+ff15aeb168e54c5b2ca9e3201474c51169349886. Independent saved-data audit PASS.
+Full bsc DEV-2 archives sum to 12,266,900 B; diagnostic minimum transformed
+buffers sum to 32,930,272/41,943,040 B. The future encoder must choose by complete
+archive bytes, not this diagnostic. Reference-only bsc Silesia is exactly
+50,266,774 B, packet SHA 6f199df44dbe38a5b81b8da5c0eb277eb1d3e2dc8c6740bf66baae0aa565ecff.
+All 40 BWT, 39 preprocessing attempts, 3 strict bsc and 1 store controls PASS; skips
+are counted. E8/dictionary known answers and negative controls PASS.
+All four S0 forecasts HIT: transform interval 75%, bsc interval 65%, known 99%,
+method 95%. No own archive candidate, main H23 build/probe or speed ran.
+
+Owned VM and boot disk absence confirmed. Allocation 190.35927 seconds /
+0.052877575 VM-hours; retained-price partial estimate US$0.02428414136410578,
+not an invoice/full network meter. Artifact SHA256:
+d4c8b0aeae2644a59c6a8693503c0af7dd3544df3295978c6759d852777c9e70.
+Full logs/inventories private yasha-context/crown2-bwt/evidence/h23-s0/,
+commit 5f873613a5fbbd406421b5ac9e7751b35dd02162. Public/private safe manifest SHA:
+701021476913b0671924b68b6ddba7eb04dcd957be5a16005019b9c0b2185e68.
+H23_REFERENCE_LOCK.json pins the seven complete baseline packet sizes/SHAs
+for drift checks in the separately preregistered main H23 step.

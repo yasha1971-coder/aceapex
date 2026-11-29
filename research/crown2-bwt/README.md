@@ -188,3 +188,10 @@ sets CROWN2_SILESIA for the fixed bsc known answer. Full logs/artifacts stay
 private. A later separate main H23 forecast will use these baseline facts before
 any main candidate build/probe. Archive selection compares full stored bytes
 across the three exclusive filters, not the transformed-buffer length.
+
+H23-S0 fact: full bsc DEV-2 total **12,266,900 B**; minimum transformed-length
+sum 32,930,272 B is diagnostic only. All method/roundtrip controls pass; fixed
+reference-only Silesia is exactly 50,266,774 B. See
+[evidence/h23-s0/RESULTS.md](evidence/h23-s0/RESULTS.md), TABLE.csv and MANIFEST.json.
+Full logs are private context commit 5f873613a5fbbd406421b5ac9e7751b35dd02162.
+VM and disk were deleted; no own candidate or speed measurement ran in S0.
