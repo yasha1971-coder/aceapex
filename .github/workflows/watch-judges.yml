@@ -53,6 +53,7 @@ jobs:
         NOTE = "This issue is written by a bot for the maintainer; to report a problem, open a new issue."
         MARK_A, MARK_B = "<!-- watch-state", "-->"
         D_TOL = 0.10        # TB-TABLE: |D / D_ref - 1| above this is significant; D_ref moves only when a notice is sent
+        TB_DIR, TB_VIEW = "turbobench_", "benchmark_DMBs.md"   # TB-TABLE pages (WATCH-2, 29.11): turbobench_/bench_<platform>/
         SEEN_MAX = 1000     # EXT: URLs remembered (merged, oldest dropped)
         PULSE_DAYS = 30     # no comment for this long -> one "still running" comment
 
@@ -131,30 +132,56 @@ jobs:
 
         # ------------------------------------------------------------------ 2 TB-TABLE
         def item_tb():
-            md = raw("repos/powturbo/TurboBench/contents/benchmark.md?ref=master")
-            secs = re.split(r"\n(?=## Platform)", md)[1:]
-            if not secs: raise RuntimeError("benchmark.md: no '## Platform' section")
-            out = {}
-            for sec in secs:
-                plat = sec.splitlines()[0].split(":", 1)[1].strip()
-                for ti, tab in enumerate(re.split(r"\n(?=#### )", sec)[1:]):
+            # WATCH-2 (29.11.2026): benchmark.md was removed from TurboBench master (scripts/bench_views.py, 50e48a0); the
+            # published tables are one page per platform folder, turbobench_/bench_<platform>/benchmark_<view>.md. The view
+            # read here is benchmark_DMBs.md (sorted by decompression, our main metric); turbobench_/micro_DMBs.md (the
+            # micro set) is read too. A layout or format this parser does not recognise is an item error (the item keeps
+            # its last value and sends no notice), never a notice. Keys stay those of benchmark.md: "<platform> #<n>",
+            # n counting the platform's tables in folder order (bench_linux-x86-64 #1, bench_linux-x86-64_2 #2).
+            ls = gh(f"repos/powturbo/TurboBench/contents/{TB_DIR}?ref=master")
+            if not isinstance(ls, list): raise RuntimeError(f"{TB_DIR}/: not a folder (TurboBench layout changed?)")
+            dirs = sorted(e["name"] for e in ls if e.get("type") == "dir" and e["name"].startswith("bench_"))
+            if not dirs: raise RuntimeError(f"{TB_DIR}/: no bench_<platform> folder (TurboBench layout changed?)")
+            pages = [(d, f"{TB_DIR}/{d}/{TB_VIEW}") for d in dirs] + [("micro", f"{TB_DIR}/micro_DMBs.md")]
+            out, count = {}, {}
+            for d, path in pages:
+                md = raw(f"repos/powturbo/TurboBench/contents/{path}?ref=master")
+                plat = d
+                if d != "micro":
+                    secs = re.split(r"\n(?=## Platform)", md)[1:]
+                    if len(secs) != 1: raise RuntimeError(f"{path}: {len(secs)} '## Platform' sections, expected 1")
+                    plat = secs[0].splitlines()[0].split(":", 1)[1].strip(); md = secs[0]
+                tabs = re.split(r"\n(?=#### )", md)[1:]
+                if not tabs: raise RuntimeError(f"{path}: no '#### ' table")
+                for tab in tabs:
+                    hdr = next((l for l in tab.splitlines() if l.startswith("|") and "MB/s" in l), None)
+                    if not hdr: raise RuntimeError(f"{path}: no header row")
+                    cols = [re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", c).replace("*", "").strip() for c in hdr.split("|")[1:-1]]
+                    idx = {}
+                    for want, names in (("ratio", ("ratio%", "ratio")), ("C", ("C MB/s",)), ("D", ("D MB/s",)), ("rank", ("Rank",)), ("name", ("Name",))):
+                        k = next((cols.index(n) for n in names if n in cols), None)
+                        if k is None: raise RuntimeError(f"{path}: header {cols}: no column {names}")
+                        idx[want] = k
+                    if "**D MB/s**" not in hdr: raise RuntimeError(f"{path}: not the decompression-sorted view (D MB/s not bold)")
                     rows = []
                     for l in tab.splitlines():
                         if re.match(r"\|\d+\|", l):
                             c = [cell(v) for v in l.split("|")[1:-1]]
-                            if len(c) >= 6:
-                                rows.append({"name": norm(c[5]), "ratio": c[1], "C": fl(c[2]), "D": fl(c[3]), "rank": c[4]})
-                    key = f"{plat} #{ti + 1}"
+                            if len(c) == len(cols):
+                                rows.append({"name": norm(c[idx["name"]]), "ratio": c[idx["ratio"]], "C": fl(c[idx["C"]]), "D": fl(c[idx["D"]]), "rank": c[idx["rank"]]})
+                    count[plat] = count.get(plat, 0) + 1
+                    key = f"{plat} #{count[plat]}"
+                    if not rows: raise RuntimeError(f"{path}: table {key} has no rows")
                     bad = [r["name"] for r in rows if r["name"] != "memcpy" and not NAME.fullmatch(r["name"])]
                     if bad:
-                        raise RuntimeError(f"benchmark.md: table {key}: {len(bad)} names not '<codec> <level>' (broken markup?), e.g. {bad[:3]}")
+                        raise RuntimeError(f"{path}: table {key}: {len(bad)} names not '<codec> <level>' (broken markup?), e.g. {bad[:3]}")
                     if not any(r["name"] == "memcpy" for r in rows):
-                        raise RuntimeError(f"benchmark.md: table {key} has no memcpy row (broken markup?)")
+                        raise RuntimeError(f"{path}: table {key} has no memcpy row (broken markup?)")
                     ace = [r for r in rows if r["name"].startswith("aceapex")]
                     if not ace: continue
                     oth = [r for r in rows if not r["name"].startswith("aceapex") and r["name"] != "memcpy" and r["D"]]
                     out[key] = {"aceapex": ace, "best_other": max(oth, key=lambda r: r["D"]) if oth else None,
-                                "memcpy": next(r for r in rows if r["name"] == "memcpy")}
+                                "memcpy": next(r for r in rows if r["name"] == "memcpy"), "page": path}
             return out
 
         def tb_notices(old, new, ref):
