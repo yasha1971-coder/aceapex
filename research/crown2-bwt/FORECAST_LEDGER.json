@@ -4,12 +4,12 @@
     "Do not count repeated unchanged forecasts in later CAL summaries or result reports as new forecasts.",
     "The initial H2.2 joint15% is the same event restated in concrete-family registration678fe32, not a second independent prediction.",
     "A conditional forecast whose prerequisite failed is NOT_EVALUATED, with y=null, and excluded from Brier.",
-    "Main H23 outcomes and the three-week crown event remain PENDING, y=null, excluded from Brier.",
+    "Unresolved time horizons such as the three-week Crown event stay PENDING and exclude Brier scoring.",
     "A failed byte prerequisite resolves its joint byte+speed event as MISS, while leaving conditional speed NOT_EVALUATED.",
     "Method/PMU/range forecasts are included when explicitly probabilistic, without selecting only research successes.",
     "Correlated events are retained as separately registered events; this descriptive mean is not an independence or confidence claim."
   ],
-  "cutoff": "H23 independent host audit b577b9c, retained data only; original three-week Crown event remains pending",
+  "cutoff": "H24 final retained audit; original three-week Crown event remains pending",
   "events": [
     {
       "brier_numerator_over_10000": 400,
@@ -449,6 +449,70 @@
       "source_path": "research/crown2-bwt/CALIBRATION.md",
       "status": "RESOLVED_MISS",
       "y": 0
+    },
+    {
+      "brier_numerator_over_10000": 625,
+      "condition": null,
+      "event": "H24 at least one QF4/QF6 choice fits a strict-byte DEV-2 portfolio",
+      "fact": {
+        "adopted": true,
+        "evidence": "research/crown2-bwt/evidence/h24/RESULTS.md"
+      },
+      "id": "h24_novel_byte_hit",
+      "p": 0.75,
+      "p_percent": 75,
+      "source_commit": "5e20c16b59c0612a13d8496e43625a199ee3926a",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 3600,
+      "condition": "h24_novel_byte_hit",
+      "event": "H24 selected distinct portfolio confirms >=5% whole-reader gain versus rebuilt QF",
+      "fact": {
+        "adopted": true,
+        "evidence": "research/crown2-bwt/evidence/h24/RESULTS.md"
+      },
+      "id": "h24_conditional_speed_hit",
+      "p": 0.4,
+      "p_percent": 40,
+      "source_commit": "5e20c16b59c0612a13d8496e43625a199ee3926a",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 4900,
+      "condition": null,
+      "event": "H24 admits a new entropy choice and confirms >=5% whole-reader gain versus rebuilt QF",
+      "fact": {
+        "adopted": true,
+        "evidence": "research/crown2-bwt/evidence/h24/RESULTS.md"
+      },
+      "id": "h24_joint_hit",
+      "p": 0.3,
+      "p_percent": 30,
+      "source_commit": "5e20c16b59c0612a13d8496e43625a199ee3926a",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 4900,
+      "condition": "h24_conditional_speed_hit",
+      "event": "H24 selected portfolio sustains >=5% whole-reader gain versus exact H23 QF executable",
+      "fact": {
+        "adopted": true,
+        "evidence": "research/crown2-bwt/evidence/h24/RESULTS.md"
+      },
+      "id": "h24_legacy_confirm_hit",
+      "p": 0.3,
+      "p_percent": 30,
+      "source_commit": "d50433b134c8b3d3789381bd533233329fd97ab5",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
     }
   ],
   "owner_claude_separate": {
@@ -525,35 +589,37 @@
     "h22": "678fe32d2ef683d978d724390527381b34bca999",
     "h22b": "192d4caf3604234329d83508ebf1619736c2d8a5",
     "h22c": "488f5dad1ed74c9eeb8c50294256c4f555ce17bb",
+    "h24": "5e20c16b59c0612a13d8496e43625a199ee3926a",
+    "h24_legacy": "d50433b134c8b3d3789381bd533233329fd97ab5",
     "initial": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
     "main": "2adc227bf3381ffc6f48a1bdfc6f341c5c5625eb",
     "s0": "ff15aeb168e54c5b2ca9e3201474c51169349886"
   },
-  "status": "FINAL_THROUGH_H23_WITH_CROWN_PENDING",
+  "status": "FINAL_THROUGH_H24_WITH_CROWN_PENDING",
   "summary": {
-    "brier_mean_decimal": "0.084185714286",
+    "brier_mean_decimal": "0.126816000000",
     "brier_mean_exact": {
-      "denominator": 70000,
-      "numerator": 5893
+      "denominator": 31250,
+      "numerator": 3963
     },
-    "brier_sum_decimal": "1.7679",
+    "brier_sum_decimal": "3.17040000",
     "brier_sum_exact": {
-      "denominator": 10000,
-      "numerator": 17679
+      "denominator": 1250,
+      "numerator": 3963
     },
-    "cadence_note": "The first20 unique probability events were registered by S0 (16 evaluable). After main H23,21 are evaluable. Dependent component/joint events are retained as originally forecast; this is a small correlated ledger, not a general calibration guarantee.",
-    "hit_events": 10,
+    "cadence_note": "First 20 events were registered by H23 S0. H24 adds related component/joint and conditional legacy events.",
+    "hit_events": 14,
     "miss_events": 11,
     "not_evaluated_events": 3,
     "pending_events": 1,
     "recorded_through_s0": 20,
-    "resolved_events": 21,
+    "resolved_events": 25,
     "resolved_through_s0": 16,
-    "unique_probabilistic_chatgpt_events": 25
+    "unique_probabilistic_chatgpt_events": 29
   },
   "unscored_numeric_expectations": [
     {
-      "event": "expected geometric-mean phase speedup 0.75–1.20x",
+      "event": "expected geometric-mean phase speedup 0.75\u20131.20x",
       "fact": "0.797615311 is within range",
       "note": "20% belongs to the >=1.5x HIT event, not to this expected range.",
       "p": null,
@@ -561,7 +627,7 @@
       "status": "UNSCORED_NO_PROBABILITY"
     },
     {
-      "event": "Expected best byte ratio is 1.03–1.12",
+      "event": "Expected best byte ratio is 1.03\u20131.12",
       "fact": "1.108948578 is within range",
       "note": "Registration explicitly says forecast range, not confidence interval.",
       "p": null,
