@@ -368,3 +368,111 @@ Full logs/inventories are private yasha-context/crown2-bwt/evidence/h22c/,
 commit b507903a232db0de748197004738bcf48e195de9. Public safe manifest SHA256:
 d3b200a72c65d869df54efa8ae5a7c5c5735770899b8ae65c1871ee14af06a36.
 H2.1 remains MISS; bsc inverse BWT and candidate Silesia were not touched.
+
+## H23-S0 preregistration — full baseline and preprocessing calibration
+
+Yakov authorizes H2.3: reduce the BWT input with the dictionary/E8-E9 transforms
+from evolve-fast TRINITY; use libsais for both BWT directions; compare own
+256/5 entropy and a clean own future-frequency-class idea. The Claude automatic
+minus-15-percentage-point rule is removed. New ChatGPT probabilities below are
+direct estimates, not discounted owner forecasts. H2.1 remains MISS; no new own
+inverse-BWT work is authorized or performed.
+
+Consumer/decision: Yakov, CROWN-2. Establish the correct complete bsc 0e0 DEV-2
+baseline and reversible preprocessing before forecasting complete own archives.
+This S0 run does not select an own entropy variant or measure speed. The main
+H23 archive/density/speed forecast will be committed separately AFTER S0 and
+BEFORE any main H23 candidate build/probe. Confirmed negative H21/H22 families
+remain recorded; no replay of their CLEAN measurements is needed.
+
+Anchors checked: CALIBRATION H21/H22/H22b/H22c and their saved tables; ROADMAP
+and project rules; live dev 9931ad0 and working draft PR #62 head 1630e2f.
+The pinned source is yasha1971-coder/xqbpb at
+95c51e9915b988eb472aa362c191e7abd2c88349, fast/evolve_fast.cpp rev14,
+MIT fast/LICENSE (copyright 2026 yasha1971-coder). Its DEV-2 LOCK/checksum
+hashes and all seven piece SHAs equal our LOCK. Use the adaptive in-band
+dictionary defaults DX_SCHEME=3, DMAX=8192, THR=16, HYB=1; no trained fixed
+dictionary. Pin source/license hashes in PREPROCESS_SOURCES.md.
+
+Upstream considers three exclusive alternatives: plain, E8/E9, dictionary.
+Keep that grid; do not introduce an unregistered combined transform. The
+dictionary gets one charged in-band subtype byte for its absent-byte/escape
+grammars. Adapt the unsafe source parser with canonical bounded varints,
+bounded word IDs/lengths and exact restored length/consumption. Dictionary
+not-applicable is explicitly false with an empty error, distinct from a real
+format/allocation failure; only that case may be skipped. Inputs and usable
+transformed outputs must be strictly smaller than 2^24 bytes for the existing
+256/5 entropy interface. An expanded output beyond that bound is inapplicable,
+not silently truncated. Final archive selection will compare complete bytes,
+not the shortest transformed buffer.
+
+### S0 numerical model and forecasts, before any S0 build/probe
+
+Saved matching-DEV-2 TRINITY records give dictionary lengths text_en 4,789,758,
+text_src 6,034,304, xml 2,268,648 B; other historically selected modes were plain
+or size-preserving E8/E9. That yields 34,064,230 B versus 41,943,040 B, -18.78%,
+before our additional subtype bytes. Those were evolve-fast entropy choices,
+not predictions of BWT/full-archive winners. With possible further dictionary
+applicability and adaptation differences, forecast diagnostic sum of the minimum
+usable transformed lengths in [30,000,000,36,000,000] B: 75%. This diagnostic
+must never stand in for the later minimum-full-archive selector.
+
+No saved complete bsc DEV-2 baseline exists. Prior bare-BWT QLFC packets sum to
+12,265,603 B; bsc 0e0 additionally uses LZP15/72. A deliberately broad model
+allows about 0--43% reduction plus full headers: complete seven-piece bsc total
+in [7,000,000,12,500,000] B, probability 65%. This range is an assumption to
+calibrate, not a method-validity condition. The fixed reference-only Silesia
+known answer must be exactly 50,266,774 B, probability 99%; mismatch invalidates
+the baseline/method and stops before main H23. All reversibility controls PASS:
+95%. No speed forecast is inferred from transformed length or cloud clocks.
+
+### Frozen full reference and method
+
+DEV-2: the same seven frozen 4/8-MiB pieces, each one complete block. Full bsc
+reference calls exactly bsc_compress(in,out,n,15,72,BWT=1,QLFC_FAST=3,FASTMODE=1)
+and bsc_decompress(...,FASTMODE=1), pinned libbsc 6542faa and TurboBench4aa97c8.
+Charge the actual 28-byte bsc header and every byte returned; a single TB block
+has no additional chunk prefix. On the seven pieces require a positive return;
+LIBBSC_NOT_COMPRESSIBLE is a recorded STOP, not an implicit store fallback.
+Explicit bsc_store is allowed only as a separately labelled small raw control.
+Validate bsc_block_info, full packet length and expected output bound before
+decompress. The full reference's internal checksums are retained.
+
+Reference-only Silesia input remains 211,947,520 B, SHA256
+a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2.
+It is used ONLY for the fixed bsc known-answer bytes/roundtrip, never for an own
+candidate, transform selection, entropy tuning or speed in this cloud step.
+Candidate Silesia remains closed. Keep its reference packet/SHA receipt;
+the large restored control can be hashed and excluded from transport.
+
+Small controls precede corpus work: deterministic double encodes; tiny known
+inputs; E8/E9 known operand conversion and exact size; dictionary applicability,
+malformed dictionary and length rejection; libsais roundtrip and invalid index
+metadata; full bsc corruption rejection and explicit raw-store roundtrip.
+No new target links the old crown2_core/own inverse. Use pinned standalone
+libsais b1aa1fd public bwt_aux/unbwt_aux, fs=0, freq=NULL; inverse workspace
+(n+1) int32 is inside the decoder. Fixed sampling r is the smallest power of
+two >=ceil(n/8), minimum2; <=8 indices, all charged once in the future archive.
+Provenance names its Apache-2.0 WITH LLVM-exception license accurately.
+
+On DEV-2 retain all full bsc packets and restored SHA proofs, all usable
+preprocessing outputs and roundtrips, all skipped-mode reasons, transform
+lengths, source/binary/input hashes and commands. No own entropy compression,
+no instructions/speed ranking and no wall-clock performance claims in S0.
+Any correctness/method/known-answer failure stops for diagnosis; no silent
+same-day retuning/retest. Build/environment failures are identified separately.
+
+One owned c4-standard-4 SPOT VM in aceapex-bench/europe-west1-b, pinned Ubuntu
+22.04, no service account/scopes, <=2h DELETE limit, auto-deleting 30-GiB boot
+disk, attempt estimate <=US$2. Source and this sole-file calibration commit
+must be durable first. Preserve artifacts before deletion, record hours and
+quoted-price estimates, and confirm VM/disk absence. Cloud only; ace-core only
+orchestrates. Full logs/inventories remain private in
+yasha-context/crown2-bwt/evidence/h23-s0/ with a shared safe public manifest.
+
+If S0 PASS, register the main H23 complete-format forecast and exact full-byte
+selector, then probe DEV-2 own archives (256/5 and own future-frequency-class
+entropy). Only configurations with exact total own<=1.005*bsc proceed to paired
+whole-decoder timing on ace-core under the unchanged OVH lock/load rules.
+No old entropy-only timing result is reused as whole-decoder speed. Keep PR #62
+draft; no merge or outward post. The accepted refs/pull/61/head is left alone.
