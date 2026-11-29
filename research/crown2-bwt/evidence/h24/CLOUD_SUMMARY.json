@@ -1,0 +1,270 @@
+{
+  "artifact_sha256": "90eccdaee4b44c66ff2db65c7cb2acca95353e45bcf349bf668be41943e37a5a",
+  "available_instruction_cells": 35,
+  "byte_gate": "PASS",
+  "calibration_commit": "5e20c16b59c0612a13d8496e43625a199ee3926a",
+  "comparisons": [
+    {
+      "instruction_coverage_complete": true,
+      "own_instructions_per_byte": {
+        "denominator": "117440512",
+        "numerator": "30472629331"
+      },
+      "own_original_volume_instructions_per_byte": {
+        "denominator": "671088640",
+        "numerator": "174764088251"
+      },
+      "own_over_reference": {
+        "denominator": "3066725",
+        "numerator": "3105812"
+      },
+      "own_packet_bytes": 12423248,
+      "reference_instructions_per_byte": {
+        "denominator": "117440512",
+        "numerator": "15856194899"
+      },
+      "reference_original_volume_instructions_per_byte": {
+        "denominator": "671088640",
+        "numerator": "89334898381"
+      },
+      "reference_packet_bytes": 12266900,
+      "stem": "own-v3",
+      "within_plus_0_5_percent_total_packet_bytes": false
+    },
+    {
+      "instruction_coverage_complete": true,
+      "own_instructions_per_byte": {
+        "denominator": "469762048",
+        "numerator": "105695032041"
+      },
+      "own_original_volume_instructions_per_byte": {
+        "denominator": "335544320",
+        "numerator": "73644314697"
+      },
+      "own_over_reference": {
+        "denominator": "12266900",
+        "numerator": "11955053"
+      },
+      "own_packet_bytes": 11955053,
+      "reference_instructions_per_byte": {
+        "denominator": "117440512",
+        "numerator": "15856194899"
+      },
+      "reference_original_volume_instructions_per_byte": {
+        "denominator": "671088640",
+        "numerator": "89334898381"
+      },
+      "reference_packet_bytes": 12266900,
+      "stem": "own-qf",
+      "within_plus_0_5_percent_total_packet_bytes": true
+    },
+    {
+      "instruction_coverage_complete": true,
+      "own_instructions_per_byte": {
+        "denominator": "234881024",
+        "numerator": "49173076297"
+      },
+      "own_original_volume_instructions_per_byte": {
+        "denominator": "671088640",
+        "numerator": "136904086289"
+      },
+      "own_over_reference": {
+        "denominator": "6133450",
+        "numerator": "5990151"
+      },
+      "own_packet_bytes": 11980302,
+      "reference_instructions_per_byte": {
+        "denominator": "117440512",
+        "numerator": "15856194899"
+      },
+      "reference_original_volume_instructions_per_byte": {
+        "denominator": "671088640",
+        "numerator": "89334898381"
+      },
+      "reference_packet_bytes": 12266900,
+      "stem": "own-qf4",
+      "within_plus_0_5_percent_total_packet_bytes": true
+    },
+    {
+      "instruction_coverage_complete": true,
+      "own_instructions_per_byte": {
+        "denominator": "58720256",
+        "numerator": "12414505427"
+      },
+      "own_original_volume_instructions_per_byte": {
+        "denominator": "167772160",
+        "numerator": "34373792537"
+      },
+      "own_over_reference": {
+        "denominator": "12266900",
+        "numerator": "11955683"
+      },
+      "own_packet_bytes": 11955683,
+      "reference_instructions_per_byte": {
+        "denominator": "117440512",
+        "numerator": "15856194899"
+      },
+      "reference_original_volume_instructions_per_byte": {
+        "denominator": "671088640",
+        "numerator": "89334898381"
+      },
+      "reference_packet_bytes": 12266900,
+      "stem": "own-qf6",
+      "within_plus_0_5_percent_total_packet_bytes": true
+    }
+  ],
+  "feasible_options": [
+    {
+      "minimum_portfolio_bytes": 12028442,
+      "piece": "d2_text_en",
+      "stem": "own-v3"
+    },
+    {
+      "minimum_portfolio_bytes": 11950042,
+      "piece": "d2_text_en",
+      "stem": "own-qf"
+    },
+    {
+      "minimum_portfolio_bytes": 11948831,
+      "piece": "d2_text_en",
+      "stem": "own-qf4"
+    },
+    {
+      "minimum_portfolio_bytes": 11947465,
+      "piece": "d2_text_en",
+      "stem": "own-qf6"
+    },
+    {
+      "minimum_portfolio_bytes": 11989347,
+      "piece": "d2_text_src",
+      "stem": "own-v3"
+    },
+    {
+      "minimum_portfolio_bytes": 11949036,
+      "piece": "d2_text_src",
+      "stem": "own-qf"
+    },
+    {
+      "minimum_portfolio_bytes": 11949954,
+      "piece": "d2_text_src",
+      "stem": "own-qf4"
+    },
+    {
+      "minimum_portfolio_bytes": 11947465,
+      "piece": "d2_text_src",
+      "stem": "own-qf6"
+    },
+    {
+      "minimum_portfolio_bytes": 12118532,
+      "piece": "d2_x86",
+      "stem": "own-v3"
+    },
+    {
+      "minimum_portfolio_bytes": 11950090,
+      "piece": "d2_x86",
+      "stem": "own-qf"
+    },
+    {
+      "minimum_portfolio_bytes": 11947465,
+      "piece": "d2_x86",
+      "stem": "own-qf4"
+    },
+    {
+      "minimum_portfolio_bytes": 11948006,
+      "piece": "d2_x86",
+      "stem": "own-qf6"
+    },
+    {
+      "minimum_portfolio_bytes": 11949561,
+      "piece": "d2_table_sdf",
+      "stem": "own-v3"
+    },
+    {
+      "minimum_portfolio_bytes": 11947465,
+      "piece": "d2_table_sdf",
+      "stem": "own-qf"
+    },
+    {
+      "minimum_portfolio_bytes": 11947796,
+      "piece": "d2_table_sdf",
+      "stem": "own-qf4"
+    },
+    {
+      "minimum_portfolio_bytes": 11947515,
+      "piece": "d2_table_sdf",
+      "stem": "own-qf6"
+    },
+    {
+      "minimum_portfolio_bytes": 11992535,
+      "piece": "d2_table_db",
+      "stem": "own-v3"
+    },
+    {
+      "minimum_portfolio_bytes": 11948280,
+      "piece": "d2_table_db",
+      "stem": "own-qf"
+    },
+    {
+      "minimum_portfolio_bytes": 11950387,
+      "piece": "d2_table_db",
+      "stem": "own-qf4"
+    },
+    {
+      "minimum_portfolio_bytes": 11947465,
+      "piece": "d2_table_db",
+      "stem": "own-qf6"
+    },
+    {
+      "minimum_portfolio_bytes": 12064193,
+      "piece": "d2_image",
+      "stem": "own-v3"
+    },
+    {
+      "minimum_portfolio_bytes": 11947465,
+      "piece": "d2_image",
+      "stem": "own-qf"
+    },
+    {
+      "minimum_portfolio_bytes": 11971465,
+      "piece": "d2_image",
+      "stem": "own-qf4"
+    },
+    {
+      "minimum_portfolio_bytes": 11955085,
+      "piece": "d2_image",
+      "stem": "own-qf6"
+    },
+    {
+      "minimum_portfolio_bytes": 11965428,
+      "piece": "d2_xml",
+      "stem": "own-v3"
+    },
+    {
+      "minimum_portfolio_bytes": 11947465,
+      "piece": "d2_xml",
+      "stem": "own-qf"
+    },
+    {
+      "minimum_portfolio_bytes": 11949194,
+      "piece": "d2_xml",
+      "stem": "own-qf4"
+    },
+    {
+      "minimum_portfolio_bytes": 11947472,
+      "piece": "d2_xml",
+      "stem": "own-qf6"
+    }
+  ],
+  "lifecycle": {
+    "allocation_window_hours": "0.20463951583333333333333333333333333333333333333333",
+    "allocation_window_seconds": "736.702257",
+    "boot_disk_absent": true,
+    "vm_absent": true
+  },
+  "method_gate": "PASS",
+  "minimum_portfolio_bytes": 11947465,
+  "novel_feasible": true,
+  "partial_cost_estimate_usd": "0.052461745477182318025716145833333333333333333333333",
+  "source_sha": "b277abdcd43512a770853b8906cabe7f62fc9ea8",
+  "strict_portfolio_cap": 12266900
+}
