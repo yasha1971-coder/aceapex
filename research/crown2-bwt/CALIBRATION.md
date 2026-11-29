@@ -355,8 +355,8 @@ representations restore identical BWT and original SHA256. QLFC stays
 12,265,603 B. Best groups256/shift5 is 12,861,691 B (+4.8598344%): BYTE_GATE_MISS,
 534,760 B above the exact admission ceiling 12,326,931 B. No ace-core entropy
 timer ran; conditional speed is NOT EVALUATED, not a measured speed MISS.
-New-family byte15% / joint3% forecasts MISS. Best ratio [1.03,1.12]60% HIT;
-best-by-bytes own instructions/B [120,240]60% HIT; real PMU admission95% HIT.
+New-family byte15% / joint3% forecasts MISS. Best ratio [1.03,1.12] at 60% HIT;
+best-by-bytes own instructions/B [120,240] at 60% HIT; real PMU admission95% HIT.
 All 35 counters available. Best own/QLFC 226.411448/98.024767 instructions/B
 are C4 diagnostics, not ace-core timing. Original H2.2 forecasts stay unchanged.
 
@@ -678,3 +678,51 @@ Full cloud logs private yasha-context/crown2-bwt/evidence/h23/,
 commit 69cb81e919de57d16dbe0f0ecc7b3c80016bf5e8. Cloud-stage shared manifest SHA
 bd4a967d9d15f1e706e237e9d2ea160a6de619eac8b3fd88c603f2bb14eedc30.
 No own Silesia candidate ran. This checkpoint precedes any H23 host timer.
+
+## H23 final fact — independent ace-core judge, 2026-11-29 UTC
+
+QF full archives 11,955,053 B versus bsc 12,266,900 B: BYTE_PASS (-2.5421826%).
+V3 full 12,423,248 B: byteMISS (+1.2745518%), never timed. On ace-core EPYC 4344P,
+CPU0/nice0/one thread/RAM, three paired passes, QF geometric own/bsc throughput
+(t_bsc/t_own)=0.577137517; minimum 0.512854254: SPEED_MISS. Both product>1 and
+all-piece>=0.95 conditions fail. Original-volume own/bsc 48.993012/86.735387 MB/s;
+seven equal 64-MiB batches 49.598060/88.619748 MB/s. This establishes no Silesia
+crown. No own Silesia candidate was run.
+
+A/A maximum 2.596767% (<5%), all 42 pairs and 84 selected timed commands verified
+CLEAN; 0 LOADED/WAITING/ERROR, 0 timed retakes. Actual external OVH flock records,
+start/end load and observational other-core deltas, exact source/input/binary/
+packet/native stdout bindings were independently checked. Legacy H21 known answer
+was reused through fixed 18ee/5a/e77 proof, not retimed. Host source 63487df;
+cloud source 41c9dea; pre-run main CAL 2adc227. Auditor b577b9c COMPLETE agrees with
+controller. Its initial aa1a7f0 ERROR from rejecting the collector's PID0 ancestry
+sentinel is retained; only the read-only format check changed, with no new timers
+or changes to foreign-positive PID/load/score criteria.
+
+Forecasts: byte admission 60% HIT; best-byte interval [10.7M,13.0M] at 65% HIT;
+conditional speed 20% MISS; joint 12% MISS; diagnostic geometric interval
+[0.70,1.15] at 60% MISS. Actual selected BWT input 38,344,191 B is only 8.580325%
+smaller, outside the speed model's 10--21.49% assumption. Only text_en selected
+dictionary; x86 selected E8/E9; other five selected Plain. x86 saves 366,937 B of the
+net 311,847 B archive saving; other pieces collectively add 55,090 B. Whole-reader
+measurements do not identify a single causal phase; no decomposition is claimed.
+
+All host/raw/failed-and-corrected analysis evidence is private context
+commit 5773de294ae0385068a6e0248bb347dcb44ad736, crown2-bwt/evidence/h23/.
+Shared manifest SHA256 368350d521d56ac49eb41d9f42de81e05bca2791f2b44b4c8991a66226f53088.
+Both owned cloud VMs/disks absent; combined S0+main allocation 0.130905943611111111h,
+partial retained-price estimate US$0.05097939396025268, not an invoice/full meter.
+H2.1 MISS and old forecasts remain unchanged; main H23 target uses libsais both
+ways and never links the old own inverse.
+
+## CROWN-2 probability ledger cadence through H23
+
+The first 20 unique ChatGPT probability events were registered by S0; 16 had
+outcomes then (8 HIT / 8 MISS), Brier 1071/16000=0.0669375. Through main H23 there
+are 25 registered, 21 resolved (10 HIT / 11 MISS), 3 conditional NOT_EVALUATED and 1
+original three-week Crown event PENDING. Exact resolved Brier sum 17679/10000,
+mean 5893/70000=0.084185714286. FORECAST_LEDGER.json records sources, probabilities,
+outcomes and deduplication. Ranges without probability are not scored; the
+restated original H22 joint 15% is counted once. Related events are dependent;
+this small ledger is not a general calibration guarantee. Claude's owner-supplied
+forecasts are separate and unchanged; no automatic minus-15-p.p. adjustment.

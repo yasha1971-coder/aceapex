@@ -228,3 +228,20 @@ restorations and 42 physical candidate/skip bindings pass. Only QF proceeds to t
 registered ace-core whole-decoder judge; speed remains NOT RUN at this checkpoint.
 See [evidence/h23/RESULTS.md](evidence/h23/RESULTS.md). Full cloud logs are private
 context commit 69cb81e. VM and disk were deleted; no own Silesia candidate ran.
+
+## H23 final result
+
+**BYTE_PASS / SPEED_MISS**. Own QF full archives 11,955,053 B versus full bsc
+12,266,900 B (-2.5422%). On ace-core EPYC 4344P, CPU0/one thread/RAM/three paired
+passes, geometric own/bsc throughput 0.577137517, minimum 0.512854254.
+Original-volume own/bsc 48.993012/86.735387 MB/s. A/A 2.596767%; 84 CLEAN commands,
+no timed retakes. V3 byte FAIL was not timed. No own Silesia candidate or crown.
+
+The independent [complete report](evidence/h23/RESULTS.md),
+[per-piece table](evidence/h23/TABLE.csv) and [safe manifest](evidence/h23/MANIFEST.json)
+are public; raw logs/inventories and both auditor outputs are private yasha-context,
+commit 5773de294ae0385068a6e0248bb347dcb44ad736. The PID0 format-check correction
+in the read-only auditor changed no measurements or registered thresholds.
+[FORECAST_LEDGER.json](FORECAST_LEDGER.json) records 25 forecasts, 21 resolved,
+Brier 0.084185714286. The bsc/lib and all original inputs remain pinned.
+Keep PR #62 draft; no production format/default or merge is part of this work.

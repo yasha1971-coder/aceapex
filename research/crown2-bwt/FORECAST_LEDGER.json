@@ -1,0 +1,572 @@
+{
+  "counting_rules": [
+    "Use only an explicitly attached probability; numeric expectations/thresholds without an event probability are unscored.",
+    "Do not count repeated unchanged forecasts in later CAL summaries or result reports as new forecasts.",
+    "The initial H2.2 joint15% is the same event restated in concrete-family registration678fe32, not a second independent prediction.",
+    "A conditional forecast whose prerequisite failed is NOT_EVALUATED, with y=null, and excluded from Brier.",
+    "Main H23 outcomes and the three-week crown event remain PENDING, y=null, excluded from Brier.",
+    "A failed byte prerequisite resolves its joint byte+speed event as MISS, while leaving conditional speed NOT_EVALUATED.",
+    "Method/PMU/range forecasts are included when explicitly probabilistic, without selecting only research successes.",
+    "Correlated events are retained as separately registered events; this descriptive mean is not an independence or confidence claim."
+  ],
+  "cutoff": "H23 independent host audit b577b9c, retained data only; original three-week Crown event remains pending",
+  "events": [
+    {
+      "brier_numerator_over_10000": 400,
+      "condition": null,
+      "criterion_note": "Registered HIT also requires every piece >=0.95; both conditions failed.",
+      "event": "H2.1 complete inverse-BWT phase >=1.5x bsc",
+      "fact": {
+        "evidence": "yasha-context:crown2-bwt/evidence/h21/RESULTS.md",
+        "geometric_ratio": "0.797615311",
+        "minimum_piece_ratio": "0.474972000"
+      },
+      "id": "h21_inverse_hit",
+      "p": 0.2,
+      "p_percent": 20,
+      "source_commit": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": 225,
+      "condition": null,
+      "deduplication_note": "The original H2.2 joint15% and the concrete first-family joint15% are one event; subsequent family reports explicitly retain this outcome, without rescoring.",
+      "event": "H2.2 entropy faster than QLFC with byte cost <=+0.5%",
+      "fact": {
+        "best_own_bytes": 13601923,
+        "byte_gate": "MISS",
+        "evidence": "yasha-context:crown2-bwt/evidence/h22/RESULTS.md",
+        "reference_bytes": 12265603
+      },
+      "id": "h22_joint_hit",
+      "p": 0.15,
+      "p_percent": 15,
+      "restatements": [
+        {
+          "source_commit": "678fe32d2ef683d978d724390527381b34bca999",
+          "wording": "conditional probability of the speed criterion given that event is 60% (joint 15%)"
+        }
+      ],
+      "source_commit": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": null,
+      "condition": null,
+      "event": "Both final crown axes within three weeks",
+      "fact": {
+        "candidate_silesia": "NOT RUN",
+        "deadline_date": "2026-12-19"
+      },
+      "id": "crown_three_weeks",
+      "p": 0.08,
+      "p_percent": 8,
+      "source_commit": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "PENDING",
+      "y": null
+    },
+    {
+      "brier_numerator_over_10000": 625,
+      "condition": null,
+      "event": "at least one configuration passes the byte gate",
+      "fact": {
+        "best_own_bytes": 13601923,
+        "byte_gate": "MISS",
+        "evidence": "yasha-context:crown2-bwt/evidence/h22/RESULTS.md",
+        "reference_bytes": 12265603
+      },
+      "id": "h22_byte_admission",
+      "p": 0.25,
+      "p_percent": 25,
+      "source_commit": "678fe32d2ef683d978d724390527381b34bca999",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": null,
+      "condition": "H22 byte admission; not satisfied",
+      "event": "conditional probability of the speed criterion given that event",
+      "fact": {
+        "ace_core_entropy_timing": "NOT RUN",
+        "evidence": "yasha-context:crown2-bwt/evidence/h22/RESULTS.md"
+      },
+      "id": "h22_speed_conditional",
+      "p": 0.6,
+      "p_percent": 60,
+      "source_commit": "678fe32d2ef683d978d724390527381b34bca999",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "NOT_EVALUATED",
+      "y": null
+    },
+    {
+      "brier_numerator_over_10000": 400,
+      "condition": null,
+      "event": "At least one byte-admitted configuration",
+      "fact": {
+        "best_own_bytes": 13346222,
+        "evidence": "yasha-context:crown2-bwt/evidence/h22b/RESULTS.md",
+        "reference_bytes": 12265603
+      },
+      "id": "h22b_byte_admission",
+      "p": 0.2,
+      "p_percent": 20,
+      "source_commit": "192d4caf3604234329d83508ebf1619736c2d8a5",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": null,
+      "condition": "H22b byte admission; not satisfied",
+      "event": "Passing registered speed conditional on that event",
+      "fact": {
+        "ace_core_entropy_timing": "NOT RUN",
+        "evidence": "yasha-context:crown2-bwt/evidence/h22b/RESULTS.md"
+      },
+      "id": "h22b_speed_conditional",
+      "p": 0.5,
+      "p_percent": 50,
+      "source_commit": "192d4caf3604234329d83508ebf1619736c2d8a5",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "NOT_EVALUATED",
+      "y": null
+    },
+    {
+      "brier_numerator_over_10000": 100,
+      "condition": null,
+      "event": "joint H22b HIT",
+      "fact": {
+        "byte_gate": "MISS",
+        "evidence": "yasha-context:crown2-bwt/evidence/h22b/RESULTS.md"
+      },
+      "id": "h22b_joint_hit",
+      "p": 0.1,
+      "p_percent": 10,
+      "source_commit": "192d4caf3604234329d83508ebf1619736c2d8a5",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": 3600,
+      "condition": null,
+      "event": "Best packet ratio in [1.02,1.08]",
+      "fact": {
+        "evidence": "yasha-context:crown2-bwt/evidence/h22b/RESULTS.md",
+        "ratio": "1.088101580"
+      },
+      "id": "h22b_best_packet_interval",
+      "p": 0.6,
+      "p_percent": 60,
+      "source_commit": "192d4caf3604234329d83508ebf1619736c2d8a5",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": 25,
+      "condition": null,
+      "event": "ARCHITECTURAL PMU positive control returning a genuine positive count",
+      "fact": {
+        "available_cells": 63,
+        "counter_admission": "AVAILABLE",
+        "evidence": "yasha-context:crown2-bwt/evidence/h22b/RESULTS.md",
+        "total_cells": 63
+      },
+      "id": "h22b_pmu_positive",
+      "p": 0.95,
+      "p_percent": 95,
+      "source_commit": "192d4caf3604234329d83508ebf1619736c2d8a5",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 225,
+      "condition": null,
+      "event": "At least one exact aggregate +0.5% byte PASS",
+      "fact": {
+        "best_own_bytes": 12861691,
+        "evidence": "yasha-context:crown2-bwt/evidence/h22c/RESULTS.md",
+        "reference_bytes": 12265603
+      },
+      "id": "h22c_byte_admission",
+      "p": 0.15,
+      "p_percent": 15,
+      "source_commit": "488f5dad1ed74c9eeb8c50294256c4f555ce17bb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": null,
+      "condition": "H22c byte admission; not satisfied",
+      "event": "Registered ace-core speed HIT conditional on byte admission",
+      "fact": {
+        "ace_core_entropy_timing": "NOT RUN",
+        "evidence": "yasha-context:crown2-bwt/evidence/h22c/RESULTS.md"
+      },
+      "id": "h22c_speed_conditional",
+      "p": 0.2,
+      "p_percent": 20,
+      "source_commit": "488f5dad1ed74c9eeb8c50294256c4f555ce17bb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "NOT_EVALUATED",
+      "y": null
+    },
+    {
+      "brier_numerator_over_10000": 9,
+      "condition": null,
+      "event": "Joint byte and speed HIT",
+      "fact": {
+        "byte_gate": "MISS",
+        "evidence": "yasha-context:crown2-bwt/evidence/h22c/RESULTS.md"
+      },
+      "id": "h22c_joint_hit",
+      "p": 0.03,
+      "p_percent": 3,
+      "source_commit": "488f5dad1ed74c9eeb8c50294256c4f555ce17bb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": 1600,
+      "condition": null,
+      "event": "Best complete entropy packet ratio in [1.03,1.12]",
+      "fact": {
+        "evidence": "yasha-context:crown2-bwt/evidence/h22c/RESULTS.md",
+        "ratio": "1.048598344"
+      },
+      "id": "h22c_best_packet_interval",
+      "p": 0.6,
+      "p_percent": 60,
+      "source_commit": "488f5dad1ed74c9eeb8c50294256c4f555ce17bb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 1600,
+      "condition": "Fully available counts; satisfied",
+      "event": "Best-by-bytes own instructions/B in [120,240], if fully available",
+      "fact": {
+        "available_cells": 35,
+        "evidence": "yasha-context:crown2-bwt/evidence/h22c/RESULTS.md",
+        "instructions_per_byte": "226.411448",
+        "total_cells": 35
+      },
+      "id": "h22c_best_instruction_interval",
+      "p": 0.6,
+      "p_percent": 60,
+      "source_commit": "488f5dad1ed74c9eeb8c50294256c4f555ce17bb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 25,
+      "condition": null,
+      "event": "Genuine positive architectural-PMU admission",
+      "fact": {
+        "available_cells": 35,
+        "evidence": "yasha-context:crown2-bwt/evidence/h22c/RESULTS.md",
+        "positive_instructions": 6291714,
+        "total_cells": 35
+      },
+      "id": "h22c_pmu_positive",
+      "p": 0.95,
+      "p_percent": 95,
+      "source_commit": "488f5dad1ed74c9eeb8c50294256c4f555ce17bb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 625,
+      "condition": null,
+      "event": "diagnostic sum of the minimum usable transformed lengths in [30,000,000,36,000,000] B",
+      "fact": {
+        "bytes": 32930272,
+        "evidence": "yasha-context:crown2-bwt/evidence/h23-s0/RESULTS.md"
+      },
+      "id": "h23_s0_minimum_transformed_interval",
+      "p": 0.75,
+      "p_percent": 75,
+      "source_commit": "ff15aeb168e54c5b2ca9e3201474c51169349886",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 1225,
+      "condition": null,
+      "event": "complete seven-piece bsc total in [7,000,000,12,500,000] B",
+      "fact": {
+        "bytes": 12266900,
+        "evidence": "yasha-context:crown2-bwt/evidence/h23-s0/RESULTS.md"
+      },
+      "id": "h23_s0_bsc_interval",
+      "p": 0.65,
+      "p_percent": 65,
+      "source_commit": "ff15aeb168e54c5b2ca9e3201474c51169349886",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 1,
+      "condition": null,
+      "event": "fixed reference-only Silesia known answer must be exactly 50,266,774 B",
+      "fact": {
+        "bytes": 50266774,
+        "evidence": "yasha-context:crown2-bwt/evidence/h23-s0/RESULTS.md"
+      },
+      "id": "h23_s0_known_silesia",
+      "p": 0.99,
+      "p_percent": 99,
+      "source_commit": "ff15aeb168e54c5b2ca9e3201474c51169349886",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 25,
+      "condition": null,
+      "event": "All reversibility controls PASS",
+      "fact": {
+        "evidence": "yasha-context:crown2-bwt/evidence/h23-s0/RESULTS.md",
+        "method_gate": "PASS"
+      },
+      "id": "h23_s0_method",
+      "p": 0.95,
+      "p_percent": 95,
+      "source_commit": "ff15aeb168e54c5b2ca9e3201474c51169349886",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 1225,
+      "condition": null,
+      "event": "best complete total in [10,700,000,13,000,000] B",
+      "fact": {
+        "best_complete_bytes": 11955053,
+        "evidence": "yasha-context:crown2-bwt/evidence/h23/host-analysis/RESULTS.md",
+        "registered_interval": [
+          10700000,
+          13000000
+        ]
+      },
+      "id": "h23_main_best_packet_interval",
+      "p": 0.65,
+      "p_percent": 65,
+      "source_commit": "2adc227bf3381ffc6f48a1bdfc6f341c5c5625eb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 1600,
+      "condition": null,
+      "criterion_note": "Exact locked reference total12266900; admission ceiling12328234.",
+      "event": "At least one exact full-byte-admitted family",
+      "fact": {
+        "bsc_bytes": 12266900,
+        "evidence": "yasha-context:crown2-bwt/evidence/h23/host-analysis/RESULTS.md",
+        "exact_ceiling": 12328234,
+        "own_qf_bytes": 11955053
+      },
+      "id": "h23_main_byte_admission",
+      "p": 0.6,
+      "p_percent": 60,
+      "source_commit": "2adc227bf3381ffc6f48a1bdfc6f341c5c5625eb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_HIT",
+      "y": 1
+    },
+    {
+      "brier_numerator_over_10000": 400,
+      "condition": "At least one H23 family admitted by exact full-byte gate",
+      "event": "Conditional on byte admission, a registered speed HIT on ace-core",
+      "fact": {
+        "byte_admitted": true,
+        "evidence": "yasha-context:crown2-bwt/evidence/h23/host-analysis/RESULTS.md",
+        "geometric_own_over_bsc": "0.577137517",
+        "minimum_own_over_bsc": {
+          "denominator": "1357182807",
+          "numerator": "696036976"
+        },
+        "verdict": "MISS"
+      },
+      "id": "h23_main_speed_conditional",
+      "p": 0.2,
+      "p_percent": 20,
+      "source_commit": "2adc227bf3381ffc6f48a1bdfc6f341c5c5625eb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": 144,
+      "condition": null,
+      "event": "joint byte+speed HIT",
+      "fact": {
+        "byte_gate": "PASS",
+        "evidence": "yasha-context:crown2-bwt/evidence/h23/host-analysis/RESULTS.md",
+        "speed_gate": "SPEED_MISS"
+      },
+      "id": "h23_main_joint_hit",
+      "p": 0.12,
+      "p_percent": 12,
+      "source_commit": "2adc227bf3381ffc6f48a1bdfc6f341c5c5625eb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    },
+    {
+      "brier_numerator_over_10000": 3600,
+      "condition": "At least one byte-admitted family and valid paired timings; evaluated even if minimum-piece guard fails",
+      "event": "largest geometric bsc/own speed ratio among byte-admitted families in [0.70,1.15]",
+      "fact": {
+        "evidence": "yasha-context:crown2-bwt/evidence/h23/host-analysis/RESULTS.md",
+        "geometric_own_over_bsc": "0.577137517",
+        "registered_interval": [
+          "0.70",
+          "1.15"
+        ]
+      },
+      "id": "h23_main_geometric_interval",
+      "p": 0.6,
+      "p_percent": 60,
+      "source_commit": "2adc227bf3381ffc6f48a1bdfc6f341c5c5625eb",
+      "source_path": "research/crown2-bwt/CALIBRATION.md",
+      "status": "RESOLVED_MISS",
+      "y": 0
+    }
+  ],
+  "owner_claude_separate": {
+    "events": [
+      {
+        "brier_numerator_over_10000": 3025,
+        "condition": null,
+        "event": "H2.1 complete inverse-BWT phase >=1.5x bsc",
+        "fact": {
+          "evidence": "yasha-context:crown2-bwt/evidence/h21/RESULTS.md"
+        },
+        "id": "claude_h21_inverse_hit",
+        "p": 0.55,
+        "p_percent": 55,
+        "source_commit": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
+        "source_path": "research/crown2-bwt/CALIBRATION.md",
+        "status": "RESOLVED_MISS",
+        "y": 0
+      },
+      {
+        "brier_numerator_over_10000": 900,
+        "condition": null,
+        "event": "H2.2 entropy faster than QLFC with byte cost <=+0.5%",
+        "fact": {
+          "evidence": "yasha-context:crown2-bwt/evidence/h22/RESULTS.md"
+        },
+        "id": "claude_h22_joint_hit",
+        "p": 0.3,
+        "p_percent": 30,
+        "restatements": [
+          "678fe32d2ef683d978d724390527381b34bca999",
+          "192d4caf3604234329d83508ebf1619736c2d8a5",
+          "488f5dad1ed74c9eeb8c50294256c4f555ce17bb"
+        ],
+        "source_commit": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
+        "source_path": "research/crown2-bwt/CALIBRATION.md",
+        "status": "RESOLVED_MISS",
+        "y": 0
+      },
+      {
+        "brier_numerator_over_10000": null,
+        "condition": null,
+        "event": "Both final crown axes within three weeks",
+        "fact": null,
+        "id": "claude_crown_three_weeks",
+        "p": 0.15,
+        "p_percent": 15,
+        "source_commit": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
+        "source_path": "research/crown2-bwt/CALIBRATION.md",
+        "status": "PENDING",
+        "y": null
+      }
+    ],
+    "summary": {
+      "brier_mean_decimal": "0.19625",
+      "brier_mean_exact": {
+        "denominator": 800,
+        "numerator": 157
+      },
+      "brier_sum_exact": {
+        "denominator": 10000,
+        "numerator": 3925
+      },
+      "hits": 0,
+      "misses": 2,
+      "pending": 1,
+      "registered": 3,
+      "resolved": 2
+    }
+  },
+  "schema": "crown2-forecast-ledger-draft-v1",
+  "scope": "CROWN-2 only; all explicitly probabilistic ChatGPT event forecasts, once per unique event.",
+  "source_commit_refs": {
+    "h22": "678fe32d2ef683d978d724390527381b34bca999",
+    "h22b": "192d4caf3604234329d83508ebf1619736c2d8a5",
+    "h22c": "488f5dad1ed74c9eeb8c50294256c4f555ce17bb",
+    "initial": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
+    "main": "2adc227bf3381ffc6f48a1bdfc6f341c5c5625eb",
+    "s0": "ff15aeb168e54c5b2ca9e3201474c51169349886"
+  },
+  "status": "FINAL_THROUGH_H23_WITH_CROWN_PENDING",
+  "summary": {
+    "brier_mean_decimal": "0.084185714286",
+    "brier_mean_exact": {
+      "denominator": 70000,
+      "numerator": 5893
+    },
+    "brier_sum_decimal": "1.7679",
+    "brier_sum_exact": {
+      "denominator": 10000,
+      "numerator": 17679
+    },
+    "cadence_note": "The first20 unique probability events were registered by S0 (16 evaluable). After main H23,21 are evaluable. Dependent component/joint events are retained as originally forecast; this is a small correlated ledger, not a general calibration guarantee.",
+    "hit_events": 10,
+    "miss_events": 11,
+    "not_evaluated_events": 3,
+    "pending_events": 1,
+    "recorded_through_s0": 20,
+    "resolved_events": 21,
+    "resolved_through_s0": 16,
+    "unique_probabilistic_chatgpt_events": 25
+  },
+  "unscored_numeric_expectations": [
+    {
+      "event": "expected geometric-mean phase speedup 0.75–1.20x",
+      "fact": "0.797615311 is within range",
+      "note": "20% belongs to the >=1.5x HIT event, not to this expected range.",
+      "p": null,
+      "source_commit": "5a3d21d6b9765dc8cf7f00090e135f71a6324b8d",
+      "status": "UNSCORED_NO_PROBABILITY"
+    },
+    {
+      "event": "Expected best byte ratio is 1.03–1.12",
+      "fact": "1.108948578 is within range",
+      "note": "Registration explicitly says forecast range, not confidence interval.",
+      "p": null,
+      "source_commit": "678fe32d2ef683d978d724390527381b34bca999",
+      "status": "UNSCORED_NO_PROBABILITY"
+    }
+  ]
+}

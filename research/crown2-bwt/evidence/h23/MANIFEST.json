@@ -22,6 +22,11 @@
       "sha256": "3a41e8205e1285d62baded3c464ae7a84fc7552311f61f13dfaf2415897bc8ee"
     },
     {
+      "bytes": 962,
+      "path": "AUDIT_CORRECTIONS.md",
+      "sha256": "d060a5a3867c51b3f98e8175e10d7d1d3dd94c169bfe57ab59e8a1468ce5db34"
+    },
+    {
       "bytes": 14687,
       "path": "cloud/bin/compile_commands.json",
       "sha256": "4965ff0e58075aae6324acfca35b7cd70bbb9fd0355a25a8706a888a65239b9e"
@@ -330,6 +335,11 @@
       "bytes": 389,
       "path": "cloud/evidence/selftest.stdout",
       "sha256": "55f41dce23ee0b42d6e8c27ddc16028a892806880be894885b74270722804673"
+    },
+    {
+      "bytes": 20300,
+      "path": "FORECAST_LEDGER.json",
+      "sha256": "0199f196f8d5802faaa698fcb163bb52c0422ba5916d39221654b90f380e4aea"
     },
     {
       "bytes": 3620,
@@ -2532,19 +2542,59 @@
       "sha256": "98a9933a6499777c88710dcc673d91ab9984bf9d0f0acabc927ea6bbcc40e3a9"
     },
     {
+      "bytes": 182040,
+      "path": "host-analysis/analysis.json",
+      "sha256": "c7230716f3e810fe4a7364ebcecb319898b0b7a57f4b9a68aea2bd5cab6bd965"
+    },
+    {
+      "bytes": 2463,
+      "path": "host-analysis/RESULTS.md",
+      "sha256": "547d9d5de02e7ee785c9233ad1a401230aa34ae78ecfffad82fc11295e077aaf"
+    },
+    {
+      "bytes": 54726,
+      "path": "host-analysis/SHA256SUMS.txt",
+      "sha256": "7c76cccb7da4eb755ae5f4dcdc63d4ecc0de977169d641bb6a104fea6c6a25f8"
+    },
+    {
+      "bytes": 1432,
+      "path": "host-analysis/TABLE.csv",
+      "sha256": "d9c099c738913ae0006a7d60444585a1dccb9180fbc1b50a069dfe83fbca61de"
+    },
+    {
+      "bytes": 1839,
+      "path": "host-analysis-01/analysis.json",
+      "sha256": "443d5fd5cf8a769aacc8c5735533257b673316e8cc46b600b73cb2545fd3b5d0"
+    },
+    {
+      "bytes": 214,
+      "path": "host-analysis-01/RESULTS.md",
+      "sha256": "badc9bd14f360fdc9f993ee421d341dd513ce4e1c03e6b7e51b091e3ee437f96"
+    },
+    {
+      "bytes": 681,
+      "path": "host-analysis-01/SHA256SUMS.txt",
+      "sha256": "da5075b09b26079e45438b1fa17968092570d7daf6c650acb2b8ad754dfd5c7b"
+    },
+    {
+      "bytes": 202,
+      "path": "host-analysis-01/TABLE.csv",
+      "sha256": "0c0e22c2c13e31058be4fffee2a60af472946db331b91039d9305aa56b06349d"
+    },
+    {
       "bytes": 41492,
       "path": "REGISTRATION.md",
       "sha256": "b1876fa31ae2e093011cd82f9b3046fcfa16c59704526fd5b45bd21afdb69be1"
     },
     {
-      "bytes": 3224,
+      "bytes": 4704,
       "path": "RESULTS.md",
-      "sha256": "372d8a5b686448e223a0e2949e3df1faeb40cae244a0f6495a01cb1544b56d8b"
+      "sha256": "dc3de6d3c183a23ef2e2044fece41c111a131f30c27a018641231dbb5d1c85a1"
     },
     {
-      "bytes": 4883,
+      "bytes": 1432,
       "path": "TABLE.csv",
-      "sha256": "3a41e8205e1285d62baded3c464ae7a84fc7552311f61f13dfaf2415897bc8ee"
+      "sha256": "d9c099c738913ae0006a7d60444585a1dccb9180fbc1b50a069dfe83fbca61de"
     },
     {
       "bytes": 834,
@@ -2722,8 +2772,9 @@
       "sha256": "4034344451fb5289fb2454161d66f1c0102aa5a2432b6e2f29a6e60462e32b1b"
     }
   ],
+  "host_auditor_sha": "b577b9cbc1c476c996eacb39349052d939495b3b",
   "host_harness_sha": "63487dfade159733e0d142fd00ca168548d9fa69",
   "schema": "crown2-private-evidence-manifest-v1",
-  "scope": "H23 cloud and completed ace-core raw logs; independent speed audit pending",
+  "scope": "H23 full cloud and ace-core audit, all retained raw logs/inventories; complete speed MISS",
   "source_sha": "41c9dea60f9fd8046467b6346411e17392a37a7e"
 }
