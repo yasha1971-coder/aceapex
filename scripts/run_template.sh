@@ -76,7 +76,9 @@ log "START '$TASK': $*"
 # non-interactive shell is not a group leader, so setsid does not fork: PGID = CHILD) and the watchdog ends the whole
 # group - TERM, then KILL after 10 s. Until then it signalled CHILD only: on LZB-266 a qemu-arm grandchild outlived the
 # watchdog by 33 min. Processes the command leaves behind in its group are ended when it exits (logged).
-if [ "${RT_NO_PGROUP:-0}" = 1 ]; then "$@" & CHILD=$!; else setsid "$@" & CHILD=$!; fi   # RT_NO_PGROUP=1: negative control of run_template_pg_test.sh only (the template before RT-PG-1)
+# no setsid command (macOS): perl's POSIX::setsid in the same position (perl ships with macOS; word of Yakiv 29.11)
+if command -v setsid >/dev/null 2>&1; then RT_SETSID=(setsid); else RT_SETSID=(perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"'); fi
+if [ "${RT_NO_PGROUP:-0}" = 1 ]; then "$@" & CHILD=$!; else "${RT_SETSID[@]}" "$@" & CHILD=$!; fi   # RT_NO_PGROUP=1: negative control of run_template_pg_test.sh only (the template before RT-PG-1)
 # the watchdog's sleep is killed with it and it writes only to STATUS: until 20.11 its sleep outlived `kill $WD` for up to
 # WATCHDOG seconds and held stdout, so `run_template.sh ... | tail` waited for the whole watchdog time
 ( exec >/dev/null 2>&1; trap 'kill "$S" 2>/dev/null; exit 0' TERM; sleep "$WATCHDOG" & S=$!; wait "$S" || true
