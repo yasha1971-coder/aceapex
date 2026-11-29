@@ -154,6 +154,19 @@ set_target_properties(crown2_h23_s0_probe PROPERTIES
     INSTALL_RPATH "$ORIGIN"
     BUILD_WITH_INSTALL_RPATH TRUE)
 
+# Full H23 is built explicitly only after its separate main preregistration.
+# Both BWT directions are permitted libsais calls; the old own inverse is absent.
+add_executable(crown2_h23_probe EXCLUDE_FROM_ALL
+    h23_probe.cpp archive_h23.cpp library_bwt.cpp preprocess.cpp
+    entropy_v3.cpp entropy_qf.cpp)
+target_compile_features(crown2_h23_probe PRIVATE cxx_std_20)
+target_link_libraries(crown2_h23_probe PRIVATE libsais crown2_baseline)
+set_target_properties(crown2_h23_probe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    BUILD_RPATH "$ORIGIN"
+    INSTALL_RPATH "$ORIGIN"
+    BUILD_WITH_INSTALL_RPATH TRUE)
+
 message(STATUS "CROWN-2 libbsc pin: 6542faafd0c235975e77e219c77f8227f770fe91")
 message(STATUS "CROWN-2 standalone libsais pin: b1aa1fde090e00a4e2030b9fb54198698b84e463")
 message(STATUS "CROWN-2 flags: Release, -O3 -DNDEBUG -march=x86-64-v3; OpenMP/CUDA/native/LTO OFF")

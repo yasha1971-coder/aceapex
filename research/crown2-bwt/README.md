@@ -195,3 +195,29 @@ reference-only Silesia is exactly 50,266,774 B. See
 [evidence/h23-s0/RESULTS.md](evidence/h23-s0/RESULTS.md), TABLE.csv and MANIFEST.json.
 Full logs are private context commit 5f873613a5fbbd406421b5ac9e7751b35dd02162.
 VM and disk were deleted; no own candidate or speed measurement ran in S0.
+
+## Main H23 complete archives
+
+Sole-file main preregistration 2adc227bf3381ffc6f48a1bdfc6f341c5c5625eb precedes
+all main builds/probes. Full bsc baseline 12,266,900 B and per-piece packet
+SHA256 are fixed in H23_REFERENCE_LOCK.json. Full-byte admission ceiling is
+12,328,234 B. Forecast any admitted family 60%, conditional ace-core speed 20%,
+joint 12%; no automatic probability discount is used.
+
+The two own families are fixed V3(256/5) and own QF future-frequency-class entropy.
+Each encoder tries Plain, E8/E9 and Dictionary and selects minimum complete-frame
+bytes, ties lower Filter ID. The 64-byte header, all libsais indexes and every
+entropy/dictionary/alphabet/chunk byte are charged. Historical own inverse is
+not linked by crown2_h23_probe. Both directions call permitted libsais.
+
+run_cloud.py --stage h23 uses DEV-2 only, with source and main-calibration SHAs.
+The native method verifies all branches and retains 21 selected archives plus
+42 actual candidate packets/skip receipts. analyze_h23_cloud.py checks saved
+bytes, CRC32C, complete-frame minima/ties, restored SHA256 and S0 reference
+identity without running a codec. No own candidate Silesia is opened.
+
+Only full-byte-admitted families may run_h23_host.py on ace-core. That judge
+uses kind=archive/archive_ns, complete integrity+entropy+libsais+undo+workspace
+release inside time, matched warmed output buffers, the unchanged OVH lock/load
+rules, full bsc A/A controls and three paired passes. C4 instruction counts are
+diagnostic. Full raw logs and inventories stay private; PR #62 remains draft.

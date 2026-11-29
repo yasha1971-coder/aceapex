@@ -133,3 +133,11 @@ H21 source remains historical evidence, with its MISS unchanged.
 The dictionary/E8-E9 adaptation is from our MIT-licensed xqbpb fast/ code;
 see PREPROCESS_SOURCES.md and LICENSE_XQBPB. Its adaptive in-band dictionary
 is fully charged; no trained fixed dictionary is introduced.
+
+H23 QF provenance: Florin Ghido, “QLFC - A Compression Algorithm Using the
+Burrows-Wheeler Transform”, DCC2005, p.459, DOI10.1109/DCC.2005.75
+(https://ieeexplore.ieee.org/document/1402216). Our implementation derives a
+future-rank transform and current-symbol mean frequency classes, using our
+binary-rANS primitive. No libbsc entropy implementation was inspected or copied
+for this own model. The pinned full libbsc remains a separately isolated public
+API reference and is not an own entropy fallback.

@@ -1,0 +1,317 @@
+// Own complete H2.3 archive glue. BWT and inverse are permitted libsais calls;
+// all entropy models and format code here are independently maintained.
+#include "archive_h23.hpp"
+
+#include "entropy_qf.hpp"
+#include "entropy_v3.hpp"
+#include "library_bwt.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <new>
+#include <stdexcept>
+#include <utility>
+
+#include <nmmintrin.h>
+
+namespace crown2h23 {
+namespace {
+
+constexpr std::array<std::uint8_t,8> Magic{'C','2','B','W','T','0','0','1'};
+constexpr std::uint32_t MaxIndexes=8;
+constexpr std::uint32_t EntropySlack=64;
+constexpr std::array<Filter,3> Filters{Filter::Plain,Filter::E8E9,Filter::Dictionary};
+static_assert(ArchiveFormatBound==PreprocessBound);
+static_assert(ArchiveFormatBound==QfFormatBound);
+static_assert(ArchiveFormatBound==crown2::EntropyV3FormatBound);
+
+class Invalid : public std::runtime_error {
+public:
+    explicit Invalid(const std::string& reason) : std::runtime_error(reason) {}
+};
+
+void require(bool condition,const char* reason) {
+    if (!condition) throw Invalid(reason);
+}
+
+bool valid_entropy(Entropy entropy) {
+    return entropy==Entropy::V3 || entropy==Entropy::QF;
+}
+
+bool valid_filter(Filter filter) {
+    return filter==Filter::Plain || filter==Filter::E8E9 || filter==Filter::Dictionary;
+}
+
+std::uint32_t sampling(std::uint32_t n) {
+    const std::uint32_t distance=(n+MaxIndexes-1)/MaxIndexes;
+    std::uint32_t r=2;
+    while (r<distance) r<<=1;
+    return r;
+}
+
+std::uint32_t crc32c(const std::uint8_t* data,std::size_t n) {
+    std::uint32_t crc=~std::uint32_t{0};
+    while (n>=8) {
+        std::uint64_t word;
+        std::memcpy(&word,data,sizeof(word));
+        crc=static_cast<std::uint32_t>(_mm_crc32_u64(crc,word));
+        data+=8;
+        n-=8;
+    }
+    while (n!=0) {crc=_mm_crc32_u8(crc,*data++);--n;}
+    return ~crc;
+}
+
+std::uint32_t crc32c(const Bytes& bytes) {
+    return crc32c(bytes.data(),bytes.size());
+}
+
+std::uint32_t get32(const Bytes& bytes,std::size_t offset) {
+    require(offset<=bytes.size() && bytes.size()-offset>=4,"truncated full archive uint32");
+    std::uint32_t value=0;
+    for (std::uint32_t i=0;i<4;++i) value|=std::uint32_t{bytes[offset+i]}<<(8*i);
+    return value;
+}
+
+void set32(Bytes& bytes,std::size_t offset,std::uint32_t value) {
+    require(offset<=bytes.size() && bytes.size()-offset>=4,"full archive uint32 write exceeds frame");
+    for (std::uint32_t i=0;i<4;++i) bytes[offset+i]=static_cast<std::uint8_t>(value>>(8*i));
+}
+
+void put32(Bytes& bytes,std::uint32_t value) {
+    for (std::uint32_t i=0;i<4;++i) bytes.push_back(static_cast<std::uint8_t>(value>>(8*i)));
+}
+
+std::uint32_t header_crc(const Bytes& frame) {
+    require(frame.size()>=ArchiveHeaderBytes,"full archive lacks header");
+    std::array<std::uint8_t,ArchiveHeaderBytes> header;
+    std::copy_n(frame.begin(),ArchiveHeaderBytes,header.begin());
+    std::fill(header.begin()+48,header.begin()+52,0);
+    return crc32c(header.data(),header.size());
+}
+
+bool entropy_encode(const Bytes& bwt,Entropy entropy,Bytes& payload,std::string& error) {
+    if (entropy==Entropy::V3)
+        return crown2::entropy_v3_encode(bwt,crown2::EntropyV3Config{256,5},payload,error);
+    return qf_encode(bwt,payload,error);
+}
+
+bool entropy_decode(const Bytes& payload,Entropy entropy,std::uint32_t n,
+                    Bytes& output,std::string& error) {
+    if (entropy==Entropy::V3) return crown2::entropy_v3_decode(payload,n,output,error);
+    return qf_decode(payload,n,output,error);
+}
+
+bool candidate(const Bytes& original,Entropy entropy,Filter filter,
+               std::uint32_t original_crc,Bytes& frame,CandidateStats& stats) {
+    stats.filter=filter;
+    stats.state=CandidateState::Inapplicable;
+    stats.trans_n=0;
+    stats.packet_bytes=0;
+    std::string detail;
+    Bytes preprocessed;
+    const bool transformed=transform(original,filter,preprocessed,detail);
+    if (!transformed) {
+        if (filter==Filter::Dictionary && detail.empty()) return false;
+        // The preprocessing API reports this precise mechanical size cap
+        // while building the candidate, before returning a too-large vector.
+        if (filter==Filter::Dictionary && detail=="preprocess output exceeds format bound") {
+            stats.state=CandidateState::OutputCap;
+            return false;
+        }
+        throw Invalid("full archive preprocessing failed: "+detail);
+    }
+    if (preprocessed.size()>=ArchiveFormatBound) {
+        stats.state=CandidateState::OutputCap;
+        return false;
+    }
+    const auto m=static_cast<std::uint32_t>(preprocessed.size());
+    const auto r=sampling(m);
+    crown2::LibraryBwtImage image;
+    const bool bwt_ok=crown2::library_bwt_encode(preprocessed,r,image,detail);
+    if (!bwt_ok) throw Invalid("full archive libsais forward failed: "+detail);
+    require(image.n==m && image.r==r && image.bwt.size()==m && image.indexes.size()<=MaxIndexes,
+            "full archive libsais forward metadata differs");
+    Bytes payload;
+    const bool entropy_ok=entropy_encode(image.bwt,entropy,payload,detail);
+    if (!entropy_ok) throw Invalid("full archive entropy encode failed: "+detail);
+    require(payload.size()>=8 && payload.size()<=std::size_t{m}+EntropySlack,
+            "full archive entropy payload exceeds RAW fallback bound");
+    const std::size_t frame_n=ArchiveHeaderBytes+4*image.indexes.size()+payload.size();
+    require(frame_n<=std::numeric_limits<std::uint32_t>::max(),"full archive size exceeds uint32");
+    Bytes encoded(ArchiveHeaderBytes,0);
+    encoded.reserve(frame_n);
+    std::copy(Magic.begin(),Magic.end(),encoded.begin());
+    for (const auto index:image.indexes) {
+        require(index>0 && static_cast<std::uint32_t>(index)<=m,
+                "full archive forward auxiliary index is out of range");
+        put32(encoded,static_cast<std::uint32_t>(index));
+    }
+    encoded.insert(encoded.end(),payload.begin(),payload.end());
+    set32(encoded,8,static_cast<std::uint32_t>(original.size()));
+    set32(encoded,12,m);
+    set32(encoded,16,static_cast<std::uint32_t>(frame_n));
+    set32(encoded,20,static_cast<std::uint32_t>(payload.size()));
+    set32(encoded,24,r);
+    set32(encoded,28,static_cast<std::uint32_t>(image.indexes.size()));
+    set32(encoded,32,static_cast<std::uint32_t>(filter));
+    set32(encoded,36,static_cast<std::uint32_t>(entropy));
+    set32(encoded,40,original_crc);
+    set32(encoded,44,crc32c(encoded.data()+ArchiveHeaderBytes,encoded.size()-ArchiveHeaderBytes));
+    set32(encoded,48,header_crc(encoded));
+    require(encoded.size()==frame_n,"full archive internal frame accounting differs");
+    stats.state=CandidateState::Encoded;
+    stats.trans_n=m;
+    stats.packet_bytes=static_cast<std::uint32_t>(frame_n);
+    frame.swap(encoded);
+    return true;
+}
+
+void check_encode(const Bytes& input,Entropy entropy,const Bytes& frame) {
+    require(std::addressof(input)!=std::addressof(frame),"full archive input/frame vectors alias");
+    require(input.size()<ArchiveFormatBound,"full archive original exceeds strict 2^24 bound");
+    require(valid_entropy(entropy),"unsupported full archive entropy ID");
+}
+
+} // namespace
+
+bool encode(const Bytes& input,Entropy entropy,Bytes& frame,
+            ArchiveChoice& choice,std::string& error) {
+    error.clear();
+    try {
+        check_encode(input,entropy,frame);
+        const auto original_crc=crc32c(input);
+        ArchiveChoice selected;
+        selected.entropy=entropy;
+        selected.orig_n=static_cast<std::uint32_t>(input.size());
+        Bytes best;
+        bool have_best=false;
+        for (const auto filter:Filters) {
+            CandidateStats stats;
+            Bytes encoded;
+            const bool applicable=candidate(input,entropy,filter,original_crc,encoded,stats);
+            selected.candidates.push_back(stats);
+            if (!applicable) continue;
+            if (!have_best || encoded.size()<best.size() ||
+                (encoded.size()==best.size() && static_cast<std::uint32_t>(filter)<
+                                                     static_cast<std::uint32_t>(selected.filter))) {
+                have_best=true;
+                selected.filter=filter;
+                selected.trans_n=stats.trans_n;
+                selected.packet_bytes=stats.packet_bytes;
+                best.swap(encoded);
+            }
+        }
+        require(have_best,"full archive encoder has no representable candidate");
+        frame.swap(best);
+        choice=std::move(selected);
+        return true;
+    } catch (const Invalid& invalid) {error=invalid.what();}
+      catch (const std::bad_alloc&) {error="full archive encode allocation failed";}
+      catch (const std::length_error&) {error="full archive encode allocation length invalid";}
+    return false;
+}
+
+bool encode_forced_for_control(const Bytes& input,Entropy entropy,Filter filter,
+                               Bytes& frame,ArchiveChoice& choice,std::string& error) {
+    error.clear();
+    try {
+        check_encode(input,entropy,frame);
+        require(valid_filter(filter),"unsupported forced full archive filter ID");
+        ArchiveChoice selected;
+        selected.entropy=entropy;
+        selected.filter=filter;
+        selected.orig_n=static_cast<std::uint32_t>(input.size());
+        CandidateStats stats;
+        Bytes encoded;
+        const bool applicable=candidate(input,entropy,filter,crc32c(input),encoded,stats);
+        selected.candidates.push_back(stats);
+        if (!applicable) {
+            choice=std::move(selected);
+            return false;
+        }
+        selected.trans_n=stats.trans_n;
+        selected.packet_bytes=stats.packet_bytes;
+        frame.swap(encoded);
+        choice=std::move(selected);
+        return true;
+    } catch (const Invalid& invalid) {error=invalid.what();}
+      catch (const std::bad_alloc&) {error="forced full archive allocation failed";}
+      catch (const std::length_error&) {error="forced full archive allocation length invalid";}
+    return false;
+}
+
+bool decode(const Bytes& frame,std::uint32_t expected_n,Bytes& output,std::string& error) {
+    error.clear();
+    try {
+        require(std::addressof(frame)!=std::addressof(output),"full archive frame/output vectors alias");
+        require(expected_n<ArchiveFormatBound,"full archive expected output exceeds strict 2^24 bound");
+        require(frame.size()>=ArchiveHeaderBytes &&
+                frame.size()<=std::size_t{ArchiveHeaderBytes}+4*MaxIndexes+ArchiveFormatBound+EntropySlack,
+                "full archive input length exceeds bounded framing");
+        require(std::equal(Magic.begin(),Magic.end(),frame.begin()),"full archive magic/version differs");
+        require(header_crc(frame)==get32(frame,48),"full archive header CRC differs");
+        const auto n=get32(frame,8),m=get32(frame,12),frame_n=get32(frame,16),entropy_n=get32(frame,20);
+        const auto r=get32(frame,24),count=get32(frame,28),filter_id=get32(frame,32),entropy_id=get32(frame,36);
+        const auto original_crc=get32(frame,40),body_crc=get32(frame,44);
+        require(n==expected_n && n<ArchiveFormatBound && m<ArchiveFormatBound,
+                "full archive protected original/transformed length differs or exceeds bound");
+        require(frame_n==frame.size() && count<=MaxIndexes && entropy_n>=8 &&
+                entropy_n<=std::uint64_t{m}+EntropySlack &&
+                std::uint64_t{ArchiveHeaderBytes}+4*std::uint64_t{count}+entropy_n==frame.size(),
+                "full archive exact length/index/payload accounting differs");
+        require(get32(frame,52)==0 && get32(frame,56)==0 && get32(frame,60)==0,
+                "full archive reserved header fields are nonzero");
+        require(filter_id<=static_cast<std::uint32_t>(Filter::Dictionary) &&
+                entropy_id<=static_cast<std::uint32_t>(Entropy::QF),
+                "unsupported full archive filter/entropy ID");
+        const auto filter=static_cast<Filter>(filter_id);
+        const auto entropy=static_cast<Entropy>(entropy_id);
+        require(filter==Filter::Dictionary || m==n,"length-preserving full archive filter changed size");
+        require(r==sampling(m) && r>=2 && (r&(r-1))==0,
+                "full archive sampling rate is not the fixed canonical value");
+        const auto expected_count=m==0 ? 0u : 1+(m-1)/r;
+        require(count==expected_count,"full archive auxiliary index count differs from transformed length/rate");
+        require(crc32c(frame.data()+ArchiveHeaderBytes,frame.size()-ArchiveHeaderBytes)==body_crc,
+                "full archive body CRC differs");
+        std::array<std::int32_t,MaxIndexes> indexes;
+        for (std::uint32_t i=0;i<count;++i) {
+            const auto index=get32(frame,ArchiveHeaderBytes+4*i);
+            require(index>=1 && index<=m,"full archive auxiliary index is outside 1..transformed_n");
+            for (std::uint32_t j=0;j<i;++j)
+                require(static_cast<std::uint32_t>(indexes[j])!=index,"full archive auxiliary indexes are duplicated");
+            indexes[i]=static_cast<std::int32_t>(index);
+        }
+        // No payload/model/vector allocation has happened before all framing,
+        // integrity and auxiliary-index checks above.
+        const std::size_t payload_start=ArchiveHeaderBytes+4*std::size_t{count};
+        Bytes payload(frame.begin()+payload_start,frame.end());
+        crown2::LibraryBwtImage image;
+        image.n=m;
+        image.r=r;
+        image.indexes.assign(indexes.begin(),indexes.begin()+count);
+        Bytes intermediate;
+        Bytes& working=filter==Filter::Plain ? output : intermediate;
+        std::string detail;
+        const bool entropy_ok=entropy_decode(payload,entropy,m,working,detail);
+        if (!entropy_ok) throw Invalid("full archive entropy decode failed: "+detail);
+        require(working.size()==m,"full archive entropy output length differs");
+        const bool inverse_ok=crown2::library_bwt_decode_inplace(image,working,detail);
+        if (!inverse_ok) throw Invalid("full archive libsais inverse failed: "+detail);
+        if (filter!=Filter::Plain) {
+            const bool filter_ok=untransform(working,filter,n,output,detail);
+            if (!filter_ok) throw Invalid("full archive preprocessing inverse failed: "+detail);
+        }
+        require(output.size()==n && crc32c(output)==original_crc,"full archive restored original CRC/length differs");
+        return true;
+    } catch (const Invalid& invalid) {error=invalid.what();}
+      catch (const std::bad_alloc&) {error="full archive decode allocation failed";}
+      catch (const std::length_error&) {error="full archive decode allocation length invalid";}
+    return false;
+}
+
+} // namespace crown2h23

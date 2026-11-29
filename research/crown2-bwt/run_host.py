@@ -352,10 +352,49 @@ def parse_tb(path):
                 dtime_seconds=row['dtime'], decompression_MBps=str(Decimal(SILESIA_N) / Decimal(row['dtime']) / 1000000))
 
 
+def parse_native_archive(path, cell):
+    """Whole-archive cells have a distinct frozen identity and time field."""
+    need(cell['kind'] == 'archive' and cell['codec'] in ('bsc', 'own-v3', 'own-qf'),
+         'unknown whole-archive cell kind/codec')
+    n, repeats = cell['bytes'], cell['repeats']
+    need(type(n) is int and n in (4194304, 8388608) and type(repeats) is int and
+         repeats > 0 and n * repeats == BYTE_BUDGET and
+         cell['decoded_bytes'] == BYTE_BUDGET and type(cell['decoded_bytes']) is int,
+         'whole-archive cell does not use the fixed original-byte batch')
+    need(type(cell['representation_bytes']) is int and cell['representation_bytes'] > 0,
+         'whole-archive cell packet bytes are invalid')
+    for key in ('probe', 'packet', 'original'):
+        need(isinstance(cell[key], str) and Path(cell[key]).is_absolute(),
+             'whole-archive cell lacks an absolute ' + key)
+    for key in ('probe_sha256', 'packet_sha256', 'original_sha256'):
+        need(isinstance(cell[key], str) and re.fullmatch('[0-9a-f]{64}', cell[key]) is not None,
+             'whole-archive cell lacks a frozen digest: ' + key)
+    need(cell['command'] == ['taskset', '-c', '0', cell['probe'], 'bench', cell['packet'],
+         cell['original'], str(repeats), cell['codec'], 'ace-core'],
+         'whole-archive command differs from the frozen cell')
+    lines = path.read_text().splitlines()
+    need(len(lines) == 1, 'whole-archive command did not produce exactly one JSON row')
+    row = json.loads(lines[0])
+    need(set(row) == {'event', 'codec', 'original_bytes', 'archive_bytes', 'repeats',
+                     'decoded_bytes', 'untimed_warmups', 'archive_ns', 'roundtrip'},
+         'whole-archive native row has missing or unregistered fields')
+    need(row['event'] == 'archive_bench_complete' and row['codec'] == cell['codec'] and
+         row['roundtrip'] is True and type(row['original_bytes']) is int and
+         row['original_bytes'] == n and type(row['repeats']) is int and
+         row['repeats'] == repeats and type(row['decoded_bytes']) is int and
+         row['decoded_bytes'] == BYTE_BUDGET and type(row['archive_bytes']) is int and
+         row['archive_bytes'] == cell['representation_bytes'] and
+         type(row['untimed_warmups']) is int and row['untimed_warmups'] == 1 and
+         type(row['archive_ns']) is int and row['archive_ns'] > 0,
+         'whole-archive result differs from the frozen cell identity')
+    return row
+
+
 def execute_attempt(cell, folder):
     folder.mkdir(parents=True, exist_ok=False)
     cwd = folder / 'cwd'; cwd.mkdir()
-    record = dict(schema='crown2-h22-host-attempt-v1' if cell['kind'] == 'entropy' else 'crown2-h21-host-attempt-v1', cell=cell, status='ERROR',
+    record = dict(schema='crown2-h23-host-attempt-v1' if cell['kind'] == 'archive' else
+                  'crown2-h22-host-attempt-v1' if cell['kind'] == 'entropy' else 'crown2-h21-host-attempt-v1', cell=cell, status='ERROR',
                   command_started=False, command=cell['command'], start_utc=utc())
     try:
         record['admission'] = admission()
@@ -404,6 +443,8 @@ def execute_attempt(cell, folder):
                  row['entropy_ns'] > 0 and 'instructions' not in row,
                  'entropy result differs from frozen cell identity')
             record['result'] = row
+        elif cell['kind'] == 'archive':
+            record['result'] = parse_native_archive(folder / 'stdout', cell)
         else:
             lines = (folder / 'stdout').read_text().splitlines()
             need(len(lines) == 1, 'phase command did not produce exactly one JSON row')
