@@ -124,11 +124,12 @@ jobs:
         if CONTROL=1 bash scripts/clang_gcc_bytes.sh > control.txt 2>&1; then cat control.txt; echo "negative control NOT caught"; exit 1; fi
         tail -1 control.txt; echo "negative control caught"
 
-  # CLANG-CI-1: macOS on arm64 with Apple clang - where lzbench and TurboBench are built on a Mac. GNU coreutils / sed from
+  # CLANG-CI-1: macOS on arm64 with Apple clang - where lzbench and TurboBench are built on a Mac. A pinned image, macos-15
+  # (macos-14 is no longer offered: "configuration not supported", 29.11), not macos-latest (it moves without a commit). GNU coreutils / sed from
   # Homebrew first in PATH (the judge's scripts use GNU stat, timeout, md5sum, sed -i).
   macos:
-    name: macos-14 (arm64, Apple clang) - make test
-    runs-on: macos-14
+    name: macos-15 (arm64, Apple clang) - make test
+    runs-on: macos-15
     steps:
     - uses: actions/checkout@v5
     - name: Install dependencies
