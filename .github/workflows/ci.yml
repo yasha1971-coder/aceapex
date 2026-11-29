@@ -137,6 +137,10 @@ jobs:
         brew install zstd coreutils gnu-sed pkg-config
         echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH
         echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> $GITHUB_PATH
+        # the judge's scripts compile with ${CXX} ... -lzstd and no paths: Homebrew's prefix on arm64 (/opt/homebrew) is not
+        # in clang's default search (29.11: 'zstd.h' file not found); the Makefile itself uses pkg-config
+        echo "CPATH=$(brew --prefix)/include" >> $GITHUB_ENV
+        echo "LIBRARY_PATH=$(brew --prefix)/lib" >> $GITHUB_ENV
         clang++ --version | head -2; uname -m
     - name: Build
       run: make CC=clang CXX=clang++
