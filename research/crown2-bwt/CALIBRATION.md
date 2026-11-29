@@ -658,3 +658,23 @@ Checkpoint results in working draft PR #62 only: curated table, forecast/fact,
 source and relative path/size/SHA256 manifest. Full logs/inventories are private
 yasha-context/crown2-bwt/evidence/h23/ with the identical safe manifest. No merge,
 external post, new own inverse, or own candidate Silesia run here.
+
+## H23 cloud fact — before ace-core judge, 2026-11-29 UTC
+
+Preregistration 2adc227 preceded source 41c9dea and all main builds/probes.
+Saved-artifact audit/method PASS: 21selected restorations, 42candidate/skip
+bindings, exact full-frame choice/ties, all S0 baseline packet SHAs unchanged.
+Own V3=12,423,248 B / bsc 12,266,900 (+1.2745518%): MISS. Own QF=11,955,053 B
+(-2.5421826%): PASS exact 12,328,234-B ceiling. Only QF is speed-admitted.
+Forecast byte admission 60% HIT; best complete-byte interval [10.7M,13.0M] at 65%
+HIT. Conditional speed 20%, joint 12%, diagnostic speed interval 60% PENDING.
+All 21 real C4 counts available; full-decoder own QF/bsc 203.978901/135.014692
+instructions/B are diagnostics, not ace-core speed or a whole-Silesia crown.
+
+VM and disk deletion confirmed; allocation 280.902127s / 0.078028368611111111h,
+partial retained-price estimate US$0.02669525259614690. Artifact SHA256
+9f8953dcd30b89631fe233392be1939c80bb290ffc7b6cfd47345a5cd2b6f3b8.
+Full cloud logs private yasha-context/crown2-bwt/evidence/h23/,
+commit 69cb81e919de57d16dbe0f0ecc7b3c80016bf5e8. Cloud-stage shared manifest SHA
+bd4a967d9d15f1e706e237e9d2ea160a6de619eac8b3fd88c603f2bb14eedc30.
+No own Silesia candidate ran. This checkpoint precedes any H23 host timer.

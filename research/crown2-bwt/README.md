@@ -221,3 +221,10 @@ uses kind=archive/archive_ns, complete integrity+entropy+libsais+undo+workspace
 release inside time, matched warmed output buffers, the unchanged OVH lock/load
 rules, full bsc A/A controls and three paired passes. C4 instruction counts are
 diagnostic. Full raw logs and inventories stay private; PR #62 remains draft.
+
+H23 cloud checkpoint: QF full archives 11,955,053 B / bsc 12,266,900 B (-2.5422%)
+pass the exact byte gate. V3 full 12,423,248 B (+1.2746%) does not. All 21 selected
+restorations and 42 physical candidate/skip bindings pass. Only QF proceeds to the
+registered ace-core whole-decoder judge; speed remains NOT RUN at this checkpoint.
+See [evidence/h23/RESULTS.md](evidence/h23/RESULTS.md). Full cloud logs are private
+context commit 69cb81e. VM and disk were deleted; no own Silesia candidate ran.
