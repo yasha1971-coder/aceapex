@@ -499,3 +499,162 @@ commit 5f873613a5fbbd406421b5ac9e7751b35dd02162. Public/private safe manifest SH
 701021476913b0671924b68b6ddba7eb04dcd957be5a16005019b9c0b2185e68.
 H23_REFERENCE_LOCK.json pins the seven complete baseline packet sizes/SHAs
 for drift checks in the separately preregistered main H23 step.
+
+## H23 main preregistration — complete own archives, before main builds/probes
+
+Consumer/decision: Yakov, CROWN-2. Decide whether permitted libsais plus the
+MIT TRINITY preprocessors and an own entropy reader can enter the full-codec
+ace-core judge against bsc 0e0. H2.1 remains MISS; its own inverse is not used.
+There is no automatic minus-15-percentage-point probability adjustment.
+
+Anchors: S0 full bsc total 12,266,900 B, all seven actual packet sizes/SHAs and
+the exact reference-only Silesia 50,266,774-B packet are frozen in
+H23_REFERENCE_LOCK.json. Independent S0 audit PASS, input LOCK unchanged.
+S0 source 9feb26c, preregistration ff15aeb, artifact SHA
+d4c8b0aeae2644a59c6a8693503c0af7dd3544df3295978c6759d852777c9e70;
+private evidence 5f873613a5fbbd406421b5ac9e7751b35dd02162. S0 did not build or
+execute this main candidate. Historical 256/5 bare-BWT entropy packets sum to
+12,861,691 B; their C4 count 226.411448 instructions/B was not ace-core speed.
+
+### Fixed complete format and two families
+
+Same seven DEV-2 original pieces, one independent complete block per piece;
+sum all seven archives on both sides. Exactly two own entropy families:
+V3 fixed front_groups 256 / update_shift 5, and an own future-frequency-class QF
+coder. Each family's encoder tries the same three exclusive filters Plain,
+E8/E9 and adaptive Dictionary. It chooses the smallest COMPLETE stored frame
+per block; exact ties choose lower Filter ID (Plain0,E8/E9=1,Dictionary2).
+No combined filter, external trained dictionary or time-driven choice.
+
+Dictionary and E8/E9 are the pinned MIT xqbpb 95c51e adaptations verified by S0.
+Both BWT directions use the permitted standalone libsais b1aa1fd library,
+fs=0/freq=NULL. Fixed auxiliary sampling is r=pow2ceil(ceil(m/8)), minimum2;
+charge every index, including the primary exactly once. Main target does not
+link crown2_core or any old own inverse. Inputs and transformed m are <2^24.
+Only documented dictionary inapplicability or mechanical output-cap rejection
+may skip a candidate; allocation/codec/library failures stop the method.
+
+Complete own frame C2BWT001: 64-byte header, all <=8 little-endian uint32
+auxiliary indexes, then the complete own entropy payload. Header stores original
+and transformed lengths, exact total/payload lengths, sampling/count/filter/
+entropy IDs, original/body/header CRC32C, reserved zeros. Header CRC covers all
+64 bytes with its own field zeroed. Body CRC covers indexes+payload. Every byte
+is charged, including the in-band dictionary subtype and dictionary, alphabet,
+model/chunk/flush metadata. Do not nest the old 32-byte entropy-phase wrapper.
+RAW/entropy fallback compares complete payloads, ties RAW. No outer multiblock
+envelope is claimed; candidate Silesia remains closed at this DEV-2 stage.
+
+The clean own QF mechanism follows the future-local-frequency idea described
+by Florin Ghido, DCC2005, DOI10.1109/DCC.2005.75; no libbsc algorithm source is
+copied. RLE BWT into run heads/lengths, reverse-MTF the heads with first-seen
+alphabet A. The forward reader knows its current symbol A_list[0] before coding
+that symbol's future rank. Per-symbol Q5 mean ranks/lengths select frequency
+classes. Rank uses 9x7 adaptive prefix probabilities and a global 247-node suffix
+tree; lengths use 16x23 prefixes and 276 lower-bit probabilities. Fixed binary
+rANS12, shift 5, four interleaved lanes, 65536-run chunks; models carry across
+chunks. Means update by ceil(abs(target-mean)/32) toward rank*32/length*32.
+Alphabet, lengths, final-list consistency and exact consumption are checked;
+all probabilities initialize/allocate/release inside every complete decode.
+
+### Numerical model and ChatGPT forecasts
+
+S0 minimum transformed lengths are 32,930,272/41,943,040=0.785118866; this is
+not a compression ratio or a promise of selected filters. Model assumptions:
+the full-byte selector realizes 10--21.49% less BWT input; entropy bytes per
+transformed byte rise 15--25%; current-symbol future ranks change V3 entropy by
+0--8% downward. From 12,861,467 old V3 payload bytes, the optimistic edge is
+about 12,861,467*0.785119*1.15*0.92+672=10.684M B. The Plain alternative is
+retained; allow about 1% representation/model drift around its 12.86M proxy.
+These assumptions, particularly per-byte inflation and QF improvement, are
+untested. Forecast best complete total in [10,700,000,13,000,000] B: 65%.
+
+At least one exact full-byte-admitted family: 60%. Exact ceiling is
+floor(201*12,266,900/200)=12,328,234 B. Conditional on byte admission, a registered
+speed HIT on ace-core: 20%; joint byte+speed HIT: 12%. These are this new family's
+own forecasts; old Claude/ChatGPT forecasts are not reassigned or discounted.
+
+Speed model: bsc's recorded entropy/inverse time shares were roughly 55/45.
+For an assumed selected BWT-length factor 0.79--0.90, entropy relative-time
+factor 1.0--2.0, library inverse factor 0.9--1.1 and inverse-filter cost 0.03--0.12
+of reference time, total own/reference time is roughly 0.79--1.56. Instruction
+ratios alone cannot fix these factors or establish latency. Diagnostic forecast
+largest geometric bsc/own speed ratio among byte-admitted families in
+[0.70,1.15]: 60%, evaluated even if a minimum-piece guard fails; no byte-admitted
+family means that speed interval and conditional speed are NOT EVALUATED.
+
+### Method and cloud byte gate
+
+Before corpora require fixed native controls: 13 inputs x2 entropy families = 26
+complete encode/roundtrips, plus 78 forced-filter attempts covering all six
+filter/entropy branches (encoded/skipped counts retained). Require known BWT,
+preprocessor and QF/V3 model answers, full actual ANS/RAW controls 2 each,
+QF cross-chunk and rank255 controls 2, deterministic encodes and correct minimum
+full-frame selection. Corrupt/truncated/trailing archives must be rejected;
+fresh-CRC semantic mutations must test lengths/IDs/reserved/sampling/index and
+inner-parser boundaries, not merely outer CRC rejection. Known CRC32C vector
+and future-rank hand answers are mandatory. Any method/correctness failure
+stops for diagnosis, no silent same-day retuning/retest. Build/environment
+failures are identified separately.
+
+Main C4 preparation produces 21 selected representations (bsc,V3,QF per piece),
+their actual restored original buffers/SHA256, and all 42 physical forced-filter
+candidate packets or explicit skip receipts. Independent saved-data audit must
+recompute each encoder's full-byte minimum/ties from actual candidate packets,
+verify selected equality and all frame/header/body checksums, and validate the
+source/input/binary/packet/restoration/log bindings. Every main bsc packet must
+equal its S0 size AND SHA from H23_REFERENCE_LOCK.json. Any drift stops.
+
+Byte admission is exactly 200*sum(own_frame_bytes)<=201*sum(bsc_packet_bytes),
+before rounding, independently for the two families. Report every piece and
+filter choice; per-piece byte passes are diagnostic, not post-result subsets.
+If no family passes, BYTE_GATE_MISS and no ace-core timed command. Full-codec
+crown remains unestablished irrespective of this intermediate outcome.
+
+One owned C4 SPOT VM with the unchanged owner-token/deletion protections,
+aceapex-bench/europe-west1-b, pinned Ubuntu22.04, <=2h DELETE, 30-GiB boot disk,
+no service account/scopes, attempt estimate <=US$2. Main source and this sole-file
+calibration commit must be durable before any main build/probe. No own Silesia
+input or speed measurement in cloud. Preserve artifacts before deleting only
+this VM; confirm disk/VM absence and record allocation/cost estimate.
+
+Optional architectural PMU uses actual known-answer positive control, checksum
+549755289600/iterations1048576/count>0 before the 21-cell instruction grid.
+If unavailable, skip all cells with null actual counts/decoded bytes and a
+separate planned 64-MiB budget. Otherwise count all selected full readers on C4
+CPU0, one verified warmup, 64-MiB ORIGINAL-byte budget per cell. All CRCs/parsing/
+models/libsais workspace/inverse transforms/release are inside counts; byte
+comparison outside. Codec failures take priority over counter unavailability.
+Counts remain diagnostic, never a cloud speed ranking or ace-core proxy.
+
+### Conditional whole-decoder ace-core judge
+
+Only full-byte-admitted families proceed. Same host/CPU0/nice0/one thread/RAM,
+unchanged OVH exclusive flock, quiet admission, start/end load/process/procstat
+receipts and per-LOADED-repeat three-attempt rules. No build under the lock.
+Reuse exact pinned H21 known-answer source/receipts through the approved legacy
+proof mode, plus S0 full-reference packet bindings; do not reopen or retime
+Silesia. Prospective ancestry clean base c068 -> this main CAL -> C4 source ->
+current host source remains mandatory; old research ancestry is not restored.
+
+Seven full-bsc A/A controls x3 passes must be strictly <5% before primary pairs.
+Then three round-robin passes over all seven pieces and admitted families:
+forward/reverse/rotate-half, alternating paired order. One verified warmup and
+64-MiB ORIGINAL-byte budget per cell. Caller output is correctly sized/warmed
+outside both timers; full actual reader parsing/integrity, every per-call
+allocation/model/library workspace/undo/release is timed, including bsc's full
+block-info/decompress/checks. Original byte comparison/SHA stays outside, while
+the format's integrity checks stay inside. Never reuse entropy_ns as whole time;
+use archive_ns. Retake only LOADED attempts, never CLEAN or correctness errors.
+
+For each family take the exact ratios of three-pass median bsc/own times.
+Eligible needs all seven ratios>=0.95; select maximum exact product across
+eligible admitted families, ties total frame bytes then EntropyID. HIT requires
+selected product>1; otherwise SPEED_MISS (including no eligible family). Report
+unconstrained diagnostic geometric ratios, per-piece minima, both fixed-batch
+and original-volume aggregates and absolute full-reader MB/s. No snapshot or
+default ACEAPEX format change is part of this research.
+
+Checkpoint results in working draft PR #62 only: curated table, forecast/fact,
+source and relative path/size/SHA256 manifest. Full logs/inventories are private
+yasha-context/crown2-bwt/evidence/h23/ with the identical safe manifest. No merge,
+external post, new own inverse, or own candidate Silesia run here.
