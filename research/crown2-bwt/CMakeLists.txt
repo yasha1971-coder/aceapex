@@ -75,7 +75,7 @@ set_target_properties(libbsc PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
 
-add_library(crown2_baseline SHARED baseline.cpp baseline_entropy.cpp)
+add_library(crown2_baseline SHARED baseline.cpp baseline_entropy.cpp baseline_archive.cpp)
 target_include_directories(crown2_baseline
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE "${crown2_libbsc_SOURCE_DIR}")
@@ -87,7 +87,7 @@ set_target_properties(crown2_baseline PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(crown2_baseline_exports "${CMAKE_CURRENT_BINARY_DIR}/crown2-baseline.exports")
 file(GENERATE OUTPUT "${crown2_baseline_exports}" CONTENT
-"CROWN2_BASELINE_1 {\n  global:\n    _ZN6crown215baseline_encode*;\n    _ZN6crown215baseline_decode*;\n    _ZN6crown223baseline_decode_inplace*;\n    _ZN6crown223baseline_entropy_encode*;\n    _ZN6crown223baseline_entropy_decode*;\n  local: *;\n};\n")
+"CROWN2_BASELINE_1 {\n  global:\n    _ZN6crown215baseline_encode*;\n    _ZN6crown215baseline_decode*;\n    _ZN6crown223baseline_decode_inplace*;\n    _ZN6crown223baseline_entropy_encode*;\n    _ZN6crown223baseline_entropy_decode*;\n    *baseline_archive_encode*;\n    *baseline_archive_decode*;\n    *baseline_archive_store_control*;\n  local: *;\n};\n")
 target_link_options(crown2_baseline PRIVATE
     "LINKER:-Bsymbolic"
     "LINKER:--exclude-libs,ALL"
@@ -136,6 +136,19 @@ add_executable(crown2_entropy_v3_probe EXCLUDE_FROM_ALL entropy_v3_probe.cpp ent
 target_compile_features(crown2_entropy_v3_probe PRIVATE cxx_std_20)
 target_link_libraries(crown2_entropy_v3_probe PRIVATE crown2_core crown2_baseline)
 set_target_properties(crown2_entropy_v3_probe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    BUILD_RPATH "$ORIGIN"
+    INSTALL_RPATH "$ORIGIN"
+    BUILD_WITH_INSTALL_RPATH TRUE)
+
+# H2.3 S0 is a separate bytes/method-only build, never a default target.
+# It uses the permitted libsais library in both directions and does not link
+# crown2_core (the historical own-inverse implementation).
+add_executable(crown2_h23_s0_probe EXCLUDE_FROM_ALL
+    h23_s0_probe.cpp library_bwt.cpp preprocess.cpp)
+target_compile_features(crown2_h23_s0_probe PRIVATE cxx_std_20)
+target_link_libraries(crown2_h23_s0_probe PRIVATE libsais crown2_baseline)
+set_target_properties(crown2_h23_s0_probe PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     BUILD_RPATH "$ORIGIN"
     INSTALL_RPATH "$ORIGIN"

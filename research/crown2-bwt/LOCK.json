@@ -61,9 +61,9 @@
       "commit": "b1aa1fde090e00a4e2030b9fb54198698b84e463",
       "version": "2.12.2",
       "source_url": "https://github.com/IlyaGrebnov/libsais/tree/b1aa1fde090e00a4e2030b9fb54198698b84e463",
-      "license": "Apache-2.0",
+      "license": "Apache-2.0 WITH LLVM-exception",
       "license_url": "https://github.com/IlyaGrebnov/libsais/blob/b1aa1fde090e00a4e2030b9fb54198698b84e463/LICENSE",
-      "role": "Standalone single-thread forward transform library for our independently implemented inverse."
+      "role": "Permitted standalone single-thread library for both forward and inverse BWT in H23; historical H21 own-inverse code is retained only as prior evidence."
     }
   }
 }

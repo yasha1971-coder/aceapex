@@ -122,3 +122,14 @@ workspace release inside the complete decoder call. Output allocation and
 outer CRC/byte comparison are outside both phase timers. C4 counts user-space
 instructions around the same calls, with no wall-clock throughput claim.
 No previously measured H2.1 ELF or DSO is overwritten by the H2.2 build.
+
+## H23 library/provenance clarification
+
+The pinned libsais b1aa1fde090e00a4e2030b9fb54198698b84e463 header and LICENSE
+state SPDX Apache-2.0 WITH LLVM-exception. H23 uses its public bwt_aux and
+unbwt_aux APIs for both directions. The H23 target does not link crown2_core;
+H21 source remains historical evidence, with its MISS unchanged.
+
+The dictionary/E8-E9 adaptation is from our MIT-licensed xqbpb fast/ code;
+see PREPROCESS_SOURCES.md and LICENSE_XQBPB. Its adaptive in-band dictionary
+is fully charged; no trained fixed dictionary is introduced.

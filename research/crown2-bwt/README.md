@@ -172,3 +172,19 @@ requires the unchanged OVH lock, quiet admission, CPU0 and nice0.
 
 Full H22c logs/inventories remain private; only curated tables, forecast/fact
 and the shared relative path/size/SHA256 manifest enter draft PR #62.
+
+## H23 baseline and reversible preprocessing calibration
+
+Sole-file preregistration ff15aeb168e54c5b2ca9e3201474c51169349886 precedes all
+H23-S0 builds/probes. This stage establishes complete bsc 0e0 bytes on locked
+DEV-2 and verifies the MIT TRINITY dictionary/E8-E9 transforms. It runs no own
+compressed candidate or speed measurement. Reference-only Silesia must reproduce
+50,266,774 B; no own candidate sees that input. The H23 target uses permitted
+libsais in both directions and does not link the historical crown2_core.
+
+After the explicit source commit, run_cloud.py --stage h23-s0 runs one owned
+C4 SPOT attempt with source/calibration arguments. Its private environment also
+sets CROWN2_SILESIA for the fixed bsc known answer. Full logs/artifacts stay
+private. A later separate main H23 forecast will use these baseline facts before
+any main candidate build/probe. Archive selection compares full stored bytes
+across the three exclusive filters, not the transformed-buffer length.
