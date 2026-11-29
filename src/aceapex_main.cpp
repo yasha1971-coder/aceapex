@@ -2051,6 +2051,11 @@ static int ax_cli_stdin(const char*& in) {
         total += (uint64_t)r;
     }
     if (total == 0) { fprintf(stderr, "Empty input on stdin: nothing to read (no archive written)\n"); close(fd); return 1; }
+    // MAC-STDIN-1 (2.6.7): back to the start of the buffer. Outside Linux the input becomes /dev/fd/N, and opening it is
+    // dup() on macOS (and the BSDs): the new descriptor shares this one's offset, which stood at the end of the buffer -
+    // the whole-file decoder (fopen + fread, the path of an unchunked literal stream) read nothing. On Linux
+    // /proc/self/fd/N reopens the file at offset 0 and the rewind changes nothing. Claim head_cli_stdin_rewind.
+    if (lseek(fd, 0, SEEK_SET) != 0) { fprintf(stderr, "Cannot rewind the stdin buffer: %s\n", strerror(errno)); close(fd); return 1; }
     snprintf(g_stdin_path, sizeof g_stdin_path, "/proc/self/fd/%d", fd);
 #ifndef __linux__
     snprintf(g_stdin_path, sizeof g_stdin_path, "/dev/fd/%d", fd);
