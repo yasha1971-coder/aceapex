@@ -88,7 +88,10 @@ def admission(value, baseline):
          isinstance(cpu['exceeded'], list) and isinstance(cpu['excluded'], list),
          'invalid foreign-process sampling metadata')
     excluded = cpu['excluded']
-    need(excluded == sorted(set(excluded)) and all(type(v) is int and v > 0 for v in excluded),
+    # The frozen collector's own_tree() appends the terminating parent PID 0.
+    # It is an ancestry sentinel, not a /proc process; real sampled/foreign PIDs
+    # below must still be strictly positive and satisfy the original CPU rule.
+    need(excluded == sorted(set(excluded)) and all(type(v) is int and v >= 0 for v in excluded),
          'invalid own-process exclusion list')
     for row in cpu['exceeded']:
         ticks = integer(row['ticks'], 'invalid foreign CPU ticks', True)
