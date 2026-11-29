@@ -53,7 +53,13 @@ def metadata():
                 cpuinfo_sha256=hashlib.sha256(info.encode()).hexdigest())
 
 
-def main():
+def main(stage='h23'):
+    need(stage in ('h23', 'h24'), 'unsupported complete-archive cloud stage')
+    is_h24 = stage == 'h24'
+    families = FAMILIES + ('own-qf4', 'own-qf6') if is_h24 else FAMILIES
+    stems = ('bsc',) + families
+    representation_count = len(PIECES) * len(stems)
+    candidate_count = len(PIECES) * len(families) * len(FILTER_NAMES)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-sha', required=True)
     args = parser.parse_args()
@@ -65,7 +71,7 @@ def main():
         ('source/research/crown2-bwt', 'inputs', 'evidence', 'build', 'prepared'))
     logs.mkdir(exist_ok=False)
     commands = []
-    result = dict(schema='crown2-h23-cloud-v1', stage='h23', source_sha=args.source_sha,
+    result = dict(schema=f'crown2-{stage}-cloud-v1', stage=stage, source_sha=args.source_sha,
         utc_start=dt.datetime.now(dt.timezone.utc).isoformat(), cloud_host_start=metadata(),
         status='STARTED', phase='INPUTS', method_gate='PENDING', byte_gate='PENDING',
         no_cloud_speed_measurements=True, own_silesia_run=False)
@@ -97,7 +103,7 @@ def main():
         locked = json.loads(lock_data)['selection_set']['inputs']
         ref_data = (source / 'H23_REFERENCE_LOCK.json').read_bytes()
         ref = json.loads(ref_data)
-        need(manifest['stage'] == 'h23' and manifest['source_sha'] == args.source_sha and
+        need(manifest['stage'] == stage and manifest['source_sha'] == args.source_sha and
              re.fullmatch('[0-9a-f]{40}', manifest['calibration_commit']) is not None and
              manifest['source_archive_sha256'] == sha(root / 'source.tar'),
              'source/stage/calibration transport binding differs')
@@ -146,20 +152,36 @@ def main():
               'bwt_known_answer', 'candidate_selection', 'negative_controls')),
              'main H23 native method contract differs')
         result['method_selftest'] = control
+        legacy = None
+        if is_h24:
+            need('H2.4 — spend the DEV-2 byte budget' in (source / 'CALIBRATION.md').read_text(),
+                 'H24 registration text absent')
+            legacy_data = (source / 'H24_LEGACY_LOCK.json').read_bytes()
+            legacy_lock = json.loads(legacy_data)
+            legacy = legacy_lock['by_piece']
+            need(legacy_lock['schema'] == 'crown2-h24-legacy-lock-v1' and set(legacy) == set(PIECES) and
+                 all(set(rec) == set(STEMS) for rec in legacy.values()), 'H24 legacy packet grid differs')
+            result['legacy_lock_sha256'] = hashlib.sha256(legacy_data).hexdigest()
+            h24_control = json.loads(run('selftest-h24', [str(probe), 'selftest_h24']).stdout)
+            need(h24_control['event'] == 'h24_selftest_pass', 'H24 method control did not pass')
+            result['h24_selftest'] = h24_control
         result['phase'] = 'CORPUS'
-        run('prepare', [str(probe), 'prepare', str(inputs), str(prepared)], timeout=3000)
+        run('prepare', [str(probe), 'prepare_h24' if is_h24 else 'prepare',
+                        str(inputs), str(prepared)], timeout=3000)
         representations, candidates = [], []
         for piece in PIECES:
             directory = prepared / piece
             original = locked[piece]
             need(record(directory / 'original.bin') == original, 'prepared original differs')
-            for stem in STEMS:
+            for stem in stems:
                 path = directory / (stem + '.packet')
                 restored = directory / (stem + '.restored.bin')
                 packet = record(path)
+                if is_h24 and stem in STEMS:
+                    need(packet == legacy[piece][stem], 'H24 legacy packet drift: ' + piece + '/' + stem)
                 need(record(restored) == original, 'selected full-archive restoration differs')
                 row = dict(piece=piece, stem=stem, reference=stem == 'bsc',
-                    entropy_id=None if stem == 'bsc' else FAMILIES.index(stem),
+                    entropy_id=None if stem == 'bsc' else families.index(stem),
                     packet=str(path.relative_to(root)), **packet,
                     original_bytes=original['bytes'], original_sha256=original['sha256'],
                     original=str((directory / 'original.bin').relative_to(root)),
@@ -169,7 +191,7 @@ def main():
                 if stem == 'bsc':
                     need(packet == ref['pieces'][piece], 'main full bsc packet drifted from S0')
                 else:
-                    entropy = FAMILIES.index(stem)
+                    entropy = families.index(stem)
                     choice_path = directory / (stem + '.choice.json')
                     choice = json.loads(choice_path.read_bytes())
                     need(set(choice) == {'filter', 'entropy', 'orig_n', 'trans_n', 'packet_bytes', 'candidates'} and
@@ -212,11 +234,11 @@ def main():
                                choice=choice, choice_path=str(choice_path.relative_to(root)),
                                choice_record=record(choice_path))
                 representations.append(row)
-        need(len(representations) == 21 and len(candidates) == 42, 'main H23 grid differs')
+        need(len(representations) == representation_count and len(candidates) == candidate_count, 'main H23 grid differs')
         reference_bytes = sum(x['bytes'] for x in representations if x['reference'])
         need(reference_bytes == ref['total_bsc_packet_bytes'], 'complete bsc aggregate drifted from S0')
         comparisons = []
-        for stem in FAMILIES:
+        for stem in families:
             total = sum(x['bytes'] for x in representations if x['stem'] == stem)
             comparisons.append(dict(stem=stem, own_packet_bytes=total,
                 reference_packet_bytes=reference_bytes,
@@ -226,6 +248,17 @@ def main():
             representations=representations, candidate_records=candidates, byte_comparison=comparisons,
             reference_packet_bytes=reference_bytes,
             archive_scope='Complete frames including all preprocessing metadata, indexes, entropy and checksums')
+        if is_h24:
+            # A portfolio may spend the strict complete-byte headroom unevenly.
+            own = {(r['piece'], r['stem']): r['bytes'] for r in representations if not r['reference']}
+            minima = {p: min(own[p, s] for s in families) for p in PIECES}
+            floor = sum(minima.values())
+            admitted = [dict(piece=p, stem=s, minimum_portfolio_bytes=floor-minima[p]+own[p,s])
+                        for p in PIECES for s in families if floor-minima[p]+own[p,s] <= reference_bytes]
+            result.update(byte_gate='PASS' if floor <= reference_bytes else 'MISS',
+                          strict_portfolio_cap=reference_bytes, minimum_portfolio_bytes=floor,
+                          feasible_options=admitted, novel_feasible=any(
+                              r['stem'] in ('own-qf4', 'own-qf6') for r in admitted))
         result['phase'] = 'INSTRUCTIONS'
         process = run('counter-positive-control',
             ['sudo', '-n', 'taskset', '-c', '0', str(probe), 'counter_positive_control', 'cloud'], required=False)
@@ -291,8 +324,8 @@ def main():
         skipped = sum(x['status'] == 'SKIPPED' for x in instruction_rows)
         result.update(status='PASS', phase='COMPLETE', instruction_rows=instruction_rows,
             available_instruction_cells=available, skipped_instruction_cells=skipped,
-            instruction_counter='AVAILABLE' if available == 21 else 'UNAVAILABLE' if available == 0 else 'PARTIAL',
-            instruction_grid_status='SKIPPED' if skipped == 21 else 'COMPLETE',
+            instruction_counter='AVAILABLE' if available == representation_count else 'UNAVAILABLE' if available == 0 else 'PARTIAL',
+            instruction_grid_status='SKIPPED' if skipped == representation_count else 'COMPLETE',
             binaries={p.name: record(p) for p in (probe, library)})
     except BaseException as error:
         result.update(status='FAIL', failure_kind='METHOD' if result['phase'] in
@@ -312,7 +345,7 @@ def main():
                          build / 'compile_commands.json'):
                 if path.is_file():
                     archive.add(path, arcname='bin/' + path.name)
-        print(json.dumps(dict(event='artifacts_saved', stage='h23', status=result['status'],
+        print(json.dumps(dict(event='artifacts_saved', stage=stage, status=result['status'],
             archive_sha256=sha(root / 'artifacts.tar.gz'), archive_bytes=(root / 'artifacts.tar.gz').stat().st_size)),
             flush=True)
     return 0

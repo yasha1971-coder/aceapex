@@ -11,7 +11,7 @@ namespace crown2h23 {
 
 inline constexpr std::uint32_t ArchiveFormatBound = std::uint32_t{1} << 24;
 inline constexpr std::uint32_t ArchiveHeaderBytes = 64;
-enum class Entropy : std::uint32_t { V3 = 0, QF = 1 };
+enum class Entropy : std::uint32_t { V3 = 0, QF = 1, QF4 = 2, QF6 = 3 };
 enum class CandidateState : std::uint32_t { Encoded = 0, Inapplicable = 1, OutputCap = 2 };
 
 struct CandidateStats {
@@ -38,7 +38,9 @@ using Choice = ArchiveChoice;
 // the smallest COMPLETE frame; ties choose the lower Filter ID. Inapplicable
 // dictionary and mechanical >=2^24 preprocessor output caps are recorded,
 // never confused with codec/allocation/API errors. V3 is fixed at groups256 /
-// shift5; QF uses its separately defined fixed format. Both BWT directions use
+// shift5; QF uses its separately defined fixed format. H24 QF4/QF6 use distinct
+// C2QF0002/C2QF0003 entropy headers; legacy V3/QF bytes remain unchanged.
+// Both BWT directions use
 // permitted libsais, with r=smallest power of two >=ceil(trans_n/8), minimum2.
 //
 // Wire: magic "C2BWT001", followed by these little-endian uint32 fields:

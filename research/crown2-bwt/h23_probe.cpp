@@ -48,6 +48,7 @@ constexpr std::array<const char*,7> Pieces{
     "d2_text_en","d2_text_src","d2_x86","d2_table_sdf",
     "d2_table_db","d2_image","d2_xml"};
 constexpr std::array<Entropy,2> Entropies{Entropy::V3,Entropy::QF};
+constexpr std::array<Entropy,4> H24Entropies{Entropy::V3,Entropy::QF,Entropy::QF4,Entropy::QF6};
 constexpr std::array<Filter,3> Filters{Filter::Plain,Filter::E8E9,Filter::Dictionary};
 
 void require(bool condition, const std::string& reason) {
@@ -270,6 +271,11 @@ void full_ans_controls(Entropy entropy) {
     reject_frame(with_payload(frame,bad),static_cast<uint32_t>(original.size()));
     bad=payload;bad.pop_back();
     reject_frame(with_payload(frame,bad),static_cast<uint32_t>(original.size()));
+    if (entropy!=Entropy::V3) {
+        bad=payload;
+        bad[7]=static_cast<uint8_t>(entropy==Entropy::QF4 ? '3' : '2');
+        reject_frame(with_payload(frame,bad),static_cast<uint32_t>(original.size()));
+    }
     archive_negatives(frame,static_cast<uint32_t>(original.size()));
 }
 
@@ -286,24 +292,44 @@ void full_raw_controls(Entropy entropy) {
     archive_negatives(frame,0);
 }
 
-void qf_ans_controls() {
+crown2h23::QfRankSuffix suffix(Entropy entropy) {
+    require(entropy==Entropy::QF || entropy==Entropy::QF4 || entropy==Entropy::QF6,
+            "non-QF suffix method control");
+    return entropy==Entropy::QF4 ? crown2h23::QfRankSuffix::UniformFrom4 :
+           entropy==Entropy::QF6 ? crown2h23::QfRankSuffix::UniformFrom6 :
+                                 crown2h23::QfRankSuffix::Adaptive;
+}
+
+void qf_ans_controls(Entropy entropy=Entropy::QF, bool h24=false) {
     constexpr uint32_t LaneBytes=65536+33;
-    for (uint32_t alphabet : {2u,256u}) {
+    const std::vector<uint32_t> alphabets=h24 ? std::vector<uint32_t>{2,17,65,256} :
+                                              std::vector<uint32_t>{2,256};
+    for (uint32_t alphabet : alphabets) {
         Bytes input(size_t{4}*LaneBytes);
         for (uint32_t lane=0;lane<4;++lane)
             for (uint32_t i=0;i<LaneBytes;++i)
                 input[size_t{lane}*LaneBytes+i]=static_cast<uint8_t>(i%alphabet);
         Bytes payload,again,decoded;
         std::string error;
-        require(crown2h23::qf_encode(input,payload,error),"QF cross-chunk encode failed: "+error);
-        const auto first=first_ans_chunk(payload,Entropy::QF);
+        const bool encoded=entropy==Entropy::QF ? crown2h23::qf_encode(input,payload,error) :
+            crown2h23::qf_encode_variant(input,suffix(entropy),payload,error);
+        require(encoded,"QF cross-chunk encode failed: "+error);
+        const auto first=first_ans_chunk(payload,entropy);
         require(first.chunk_count==2 && first.total_runs==LaneBytes && first.alphabet==alphabet,
                 "QF control does not exercise run-chunk boundary/rank alphabet");
-        require(crown2h23::qf_decode(payload,static_cast<uint32_t>(input.size()),decoded,error) && decoded==input,
+        const bool restored=entropy==Entropy::QF ?
+            crown2h23::qf_decode(payload,static_cast<uint32_t>(input.size()),decoded,error) :
+            crown2h23::qf_decode_variant(payload,static_cast<uint32_t>(input.size()),suffix(entropy),decoded,error);
+        require(restored && decoded==input,
                 "QF cross-chunk/rank255 roundtrip differs");
-        require(crown2h23::qf_encode(input,again,error) && again==payload,"QF ANS control nondeterministic");
+        const bool repeated=entropy==Entropy::QF ? crown2h23::qf_encode(input,again,error) :
+            crown2h23::qf_encode_variant(input,suffix(entropy),again,error);
+        require(repeated && again==payload,"QF ANS control nondeterministic");
         auto reject=[&](const Bytes& bad) {
-            require(!crown2h23::qf_decode(bad,static_cast<uint32_t>(input.size()),decoded,error) && !error.empty(),
+            const bool accepted=entropy==Entropy::QF ?
+                crown2h23::qf_decode(bad,static_cast<uint32_t>(input.size()),decoded,error) :
+                crown2h23::qf_decode_variant(bad,static_cast<uint32_t>(input.size()),suffix(entropy),decoded,error);
+            require(!accepted && !error.empty(),
                     "malformed actual QF ANS payload accepted");
         };
         auto bad=payload;set32(bad,first.state,0);reject(bad);
@@ -314,8 +340,19 @@ void qf_ans_controls() {
         bad=payload;bad[first.alphabet_begin+1]=bad[first.alphabet_begin];reject(bad);
         bad=payload;bad.pop_back();reject(bad);
         bad=payload;bad.push_back(0);reject(bad);
-        require(!crown2h23::qf_decode(payload,static_cast<uint32_t>(input.size()+1),decoded,error),
+        const bool wrong_length=entropy==Entropy::QF ?
+            crown2h23::qf_decode(payload,static_cast<uint32_t>(input.size()+1),decoded,error) :
+            crown2h23::qf_decode_variant(payload,static_cast<uint32_t>(input.size()+1),suffix(entropy),decoded,error);
+        require(!wrong_length,
                 "QF wrong expected length accepted");
+        if (entropy!=Entropy::QF) {
+            require(!crown2h23::qf_decode(payload,static_cast<uint32_t>(input.size()),decoded,error),
+                    "new QF variant accepted by legacy entropy decoder");
+            const auto other=entropy==Entropy::QF4 ? crown2h23::QfRankSuffix::UniformFrom6 :
+                                                   crown2h23::QfRankSuffix::UniformFrom4;
+            require(!crown2h23::qf_decode_variant(payload,static_cast<uint32_t>(input.size()),other,decoded,error),
+                    "QF threshold/header mismatch accepted");
+        }
     }
 }
 
@@ -389,7 +426,7 @@ void validate_choice(const Bytes& input, Entropy entropy, const Bytes& frame, co
             "encoder choice is not exact complete-frame minimum with fixed tie rule");
 }
 
-int selftest() {
+int selftest(bool h24=false) {
     cloud_only();
     std::string error;
     require(crown2h23::preprocess_selftest(error),"preprocess known/negative controls: "+error);
@@ -405,8 +442,10 @@ int selftest() {
             "libsais banana known inverse differs");
     const auto fixtures=method_inputs();
     require(fixtures.size()==13,"wrong main method fixture count");
+    const std::vector<Entropy> methods=h24 ? std::vector<Entropy>(H24Entropies.begin(),H24Entropies.end()) :
+                                           std::vector<Entropy>(Entropies.begin(),Entropies.end());
     uint32_t cases=0,forced=0,skipped=0;
-    for (const auto& original:fixtures) for (const auto entropy:Entropies) {
+    for (const auto& original:fixtures) for (const auto entropy:methods) {
         Bytes frame,again,decoded;
         Choice choice,second;
         require(crown2h23::encode(original,entropy,frame,choice,error),"full own method encode failed: "+error);
@@ -440,8 +479,9 @@ int selftest() {
             ++forced;
         }
     }
-    for (const auto entropy:Entropies) {full_ans_controls(entropy);full_raw_controls(entropy);}
+    for (const auto entropy:methods) {full_ans_controls(entropy);full_raw_controls(entropy);}
     qf_ans_controls();
+    if (h24) {qf_ans_controls(Entropy::QF4,true);qf_ans_controls(Entropy::QF6,true);}
     (void)baseline_packet(Bytes(4096,65),true);
     Bytes periodic(8193),text(65536);
     const std::string phrase="dictionary transform compression repeated records words words words ";
@@ -454,16 +494,27 @@ int selftest() {
             crown2::baseline_archive_decode(stored,static_cast<uint32_t>(store_input.size()),restored,error) && restored==store_input,
             "explicit reference store method control failed: "+error);
     baseline_negatives(stored,static_cast<uint32_t>(store_input.size()));
-    require(cases==26 && forced+skipped==78,"method case accounting differs");
-    std::cout<<"{\"event\":\"h23_selftest_pass\",\"fixtures\":13,\"cases\":"<<cases
-             <<",\"forced_filter_attempts\":78,\"forced_filter_encodes\":"<<forced<<",\"forced_filter_skips\":"<<skipped
-             <<",\"baseline_cases\":3,\"store_controls\":1,\"full_ans_controls\":2,\"full_raw_controls\":2,\"qf_ans_controls\":2"
+    const auto expected_cases=methods.size()*fixtures.size();
+    const auto attempts=expected_cases*Filters.size();
+    require(cases==expected_cases && forced+skipped==attempts,"method case accounting differs");
+    std::cout<<"{\"event\":\""<<(h24?"h24_selftest_pass":"h23_selftest_pass")<<"\",\"fixtures\":13,\"cases\":"<<cases
+             <<",\"forced_filter_attempts\":"<<attempts<<",\"forced_filter_encodes\":"<<forced<<",\"forced_filter_skips\":"<<skipped
+             <<",\"baseline_cases\":3,\"store_controls\":1,\"full_ans_controls\":"<<methods.size()
+             <<",\"full_raw_controls\":"<<methods.size()<<",\"qf_ans_controls\":"<<(h24?10:2)
              <<",\"preprocess_selftest\":true,\"qf_model_selftest\":true,\"v3_model_selftest\":true,\"bwt_known_answer\":true"
-             <<",\"candidate_selection\":true,\"negative_controls\":true}\n";
+             <<",\"candidate_selection\":true,\"negative_controls\":true";
+    if (h24) std::cout<<",\"legacy_formats\":true,\"uniform_rank_suffix_controls\":true";
+    std::cout<<"}\n";
     return 0;
 }
 
-const char* own_role(Entropy entropy) { return entropy==Entropy::V3 ? "own-v3" : "own-qf"; }
+const char* own_role(Entropy entropy) {
+    if (entropy==Entropy::V3) return "own-v3";
+    if (entropy==Entropy::QF) return "own-qf";
+    if (entropy==Entropy::QF4) return "own-qf4";
+    require(entropy==Entropy::QF6,"unknown own entropy role");
+    return "own-qf6";
+}
 
 const char* filter_name(Filter filter) {
     if (filter==Filter::Plain) return "plain";
@@ -515,10 +566,12 @@ void write_choice(const fs::path& path, const Choice& choice) {
     require(bool(stream),"write choice output");
 }
 
-int prepare(const fs::path& inputs, const fs::path& output) {
+int prepare(const fs::path& inputs, const fs::path& output, bool h24=false) {
     cloud_only();
     require(!fs::exists(output),"fresh H23 output directory required");
     fs::create_directories(output);
+    const std::vector<Entropy> methods=h24 ? std::vector<Entropy>(H24Entropies.begin(),H24Entropies.end()) :
+                                           std::vector<Entropy>(Entropies.begin(),Entropies.end());
     for (const char* piece:Pieces) {
         const Bytes original=read_file(inputs/piece,true);
         require(original.size()==4194304 || original.size()==8388608,"unexpected DEV-2 original length");
@@ -534,7 +587,7 @@ int prepare(const fs::path& inputs, const fs::path& output) {
                 "saved full reference restoration differs: "+error);
         write_file(directory/"bsc.packet",reference);
         write_file(directory/"bsc.restored.bin",restored);
-        for (const auto entropy:Entropies) {
+        for (const auto entropy:methods) {
             Bytes frame,again;
             Choice choice,second;
             require(crown2h23::encode(original,entropy,frame,choice,error),"main own complete encode failed: "+error);
@@ -577,7 +630,7 @@ int prepare(const fs::path& inputs, const fs::path& output) {
             }
         }
         std::cout<<"{\"event\":\"h23_piece_prepared\",\"piece\":\""<<piece<<"\",\"original_bytes\":"<<original.size()
-                 <<",\"representations\":3,\"roundtrip\":true}\n"<<std::flush;
+                 <<",\"representations\":"<<(methods.size()+1)<<",\"roundtrip\":true}\n"<<std::flush;
     }
     return 0;
 }
@@ -626,12 +679,13 @@ int counter_positive_control() {
 }
 
 void validate_role(const std::string& role, const Bytes& packet) {
-    require(role=="own-v3" || role=="own-qf" || role=="bsc","unsupported native codec role");
+    require(role=="own-v3" || role=="own-qf" || role=="own-qf4" || role=="own-qf6" || role=="bsc",
+            "unsupported native codec role");
     const bool own=packet.size()>=Magic.size() && std::equal(Magic.begin(),Magic.end(),packet.begin());
     if (role=="bsc") require(!own && packet.size()>=28,"reference role has no full bsc archive");
     else {
         require(own && packet.size()>=64,"own role has no own complete archive magic");
-        const uint32_t entropy=role=="own-v3" ? 0 : 1;
+        const uint32_t entropy=role=="own-v3" ? 0 : role=="own-qf" ? 1 : role=="own-qf4" ? 2 : 3;
         require(get32(packet,36)==entropy,"own role disagrees with protected entropy ID");
     }
 }
@@ -704,14 +758,16 @@ uint64_t repeats_argument(const char* text) {
 int main(int argc, char** argv) {
     try {
         if (argc==2 && std::string(argv[1])=="selftest") return selftest();
+        if (argc==2 && std::string(argv[1])=="selftest_h24") return selftest(true);
         if (argc==3 && std::string(argv[1])=="counter_positive_control" && std::string(argv[2])=="cloud")
             return counter_positive_control();
         if (argc==4 && std::string(argv[1])=="prepare") return prepare(argv[2],argv[3]);
+        if (argc==4 && std::string(argv[1])=="prepare_h24") return prepare(argv[2],argv[3],true);
         if (argc==7 && std::string(argv[1])=="bench" && std::string(argv[6])=="ace-core")
             return measure(argv[2],argv[3],repeats_argument(argv[4]),argv[5],true);
         if (argc==7 && std::string(argv[1])=="instructions" && std::string(argv[6])=="cloud")
             return measure(argv[2],argv[3],repeats_argument(argv[4]),argv[5],false);
-        std::cerr<<"usage: h23_probe selftest | prepare INPUTS FRESH_OUTPUT | counter_positive_control cloud | "
+        std::cerr<<"usage: h23_probe selftest | selftest_h24 | prepare INPUTS FRESH_OUTPUT | prepare_h24 INPUTS FRESH_OUTPUT | counter_positive_control cloud | "
                    "bench PACKET ORIGINAL REPEATS ROLE ace-core | instructions PACKET ORIGINAL REPEATS ROLE cloud\n";
         return 2;
     } catch (const std::exception& error) {

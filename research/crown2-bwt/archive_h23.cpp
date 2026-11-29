@@ -39,7 +39,8 @@ void require(bool condition,const char* reason) {
 }
 
 bool valid_entropy(Entropy entropy) {
-    return entropy==Entropy::V3 || entropy==Entropy::QF;
+    return entropy==Entropy::V3 || entropy==Entropy::QF ||
+           entropy==Entropy::QF4 || entropy==Entropy::QF6;
 }
 
 bool valid_filter(Filter filter) {
@@ -97,13 +98,17 @@ std::uint32_t header_crc(const Bytes& frame) {
 bool entropy_encode(const Bytes& bwt,Entropy entropy,Bytes& payload,std::string& error) {
     if (entropy==Entropy::V3)
         return crown2::entropy_v3_encode(bwt,crown2::EntropyV3Config{256,5},payload,error);
-    return qf_encode(bwt,payload,error);
+    if (entropy==Entropy::QF) return qf_encode(bwt,payload,error);
+    return qf_encode_variant(bwt,entropy==Entropy::QF4 ? QfRankSuffix::UniformFrom4 :
+                                                     QfRankSuffix::UniformFrom6,payload,error);
 }
 
 bool entropy_decode(const Bytes& payload,Entropy entropy,std::uint32_t n,
                     Bytes& output,std::string& error) {
     if (entropy==Entropy::V3) return crown2::entropy_v3_decode(payload,n,output,error);
-    return qf_decode(payload,n,output,error);
+    if (entropy==Entropy::QF) return qf_decode(payload,n,output,error);
+    return qf_decode_variant(payload,n,entropy==Entropy::QF4 ? QfRankSuffix::UniformFrom4 :
+                                                           QfRankSuffix::UniformFrom6,output,error);
 }
 
 bool candidate(const Bytes& original,Entropy entropy,Filter filter,
@@ -267,7 +272,7 @@ bool decode(const Bytes& frame,std::uint32_t expected_n,Bytes& output,std::strin
         require(get32(frame,52)==0 && get32(frame,56)==0 && get32(frame,60)==0,
                 "full archive reserved header fields are nonzero");
         require(filter_id<=static_cast<std::uint32_t>(Filter::Dictionary) &&
-                entropy_id<=static_cast<std::uint32_t>(Entropy::QF),
+                entropy_id<=static_cast<std::uint32_t>(Entropy::QF6),
                 "unsupported full archive filter/entropy ID");
         const auto filter=static_cast<Filter>(filter_id);
         const auto entropy=static_cast<Entropy>(entropy_id);

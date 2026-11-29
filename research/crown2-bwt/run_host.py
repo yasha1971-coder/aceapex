@@ -354,7 +354,7 @@ def parse_tb(path):
 
 def parse_native_archive(path, cell):
     """Whole-archive cells have a distinct frozen identity and time field."""
-    need(cell['kind'] == 'archive' and cell['codec'] in ('bsc', 'own-v3', 'own-qf'),
+    need(cell['kind'] == 'archive' and cell['codec'] in ('bsc', 'own-v3', 'own-qf', 'own-qf4', 'own-qf6'),
          'unknown whole-archive cell kind/codec')
     n, repeats = cell['bytes'], cell['repeats']
     need(type(n) is int and n in (4194304, 8388608) and type(repeats) is int and

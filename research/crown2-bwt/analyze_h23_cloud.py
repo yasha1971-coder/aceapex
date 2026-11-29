@@ -183,7 +183,8 @@ def frame_header(artifacts, path, original_n, entropy, original_crc):
          'invalid/duplicate H23 auxiliary indexes')
     start = 64 + 4 * count
     data = prefix[start:]
-    need(len(data) >= 8 and data[:8] == (b'C2ENT003' if ent == 0 else b'C2QF0001'),
+    magics = (b'C2ENT003', b'C2QF0001', b'C2QF0002', b'C2QF0003')
+    need(0 <= ent < len(magics) and len(data) >= 8 and data[:8] == magics[ent],
          'full H23 entropy payload magic differs')
     position = 8
     if ent == 0:
@@ -281,9 +282,15 @@ def positive(artifacts, commands, saved):
     return available
 
 
-def analyze(artifacts, expected_source, expected_calibration):
+def analyze(artifacts, expected_source, expected_calibration, stage='h23'):
+    need(stage in ('h23', 'h24'), 'unsupported complete-archive analysis')
+    is_h24 = stage == 'h24'
+    families = FAMILIES + ('own-qf4', 'own-qf6') if is_h24 else FAMILIES
+    stems = ('bsc',) + families
+    representation_count = len(PIECES) * len(stems)
+    candidate_count = len(PIECES) * len(families) * 3
     saved = artifacts.json('evidence/cloud-result.json')
-    need(saved['schema'] == 'crown2-h23-cloud-v1' and saved['stage'] == 'h23' and
+    need(saved['schema'] == f'crown2-{stage}-cloud-v1' and saved['stage'] == stage and
          saved['status'] == 'PASS' and saved['phase'] == 'COMPLETE' and saved['method_gate'] == 'PASS' and
          saved['no_cloud_speed_measurements'] is True and saved['own_silesia_run'] is False,
          'main H23 cloud method did not complete')
@@ -295,7 +302,7 @@ def analyze(artifacts, expected_source, expected_calibration):
     need(saved['reference_lock'] == ref and saved['reference_lock_sha256'] == ref_sha and
          saved['lock_sha256'] == lock_sha, 'H23 reference/input LOCK binding differs')
     manifest = saved['inputs']
-    need(manifest['stage'] == 'h23' and manifest['source_sha'] == source and
+    need(manifest['stage'] == stage and manifest['source_sha'] == source and
          manifest['calibration_commit'] == calibration and manifest['inputs'] == inputs,
          'H23 seven-input transport manifest differs')
     sha_value(manifest['source_archive_sha256'], 'invalid source transport archive digest')
@@ -320,10 +327,12 @@ def analyze(artifacts, expected_source, expected_calibration):
         'probe-dynamic': ['readelf', '-d', PROBE],
         'baseline-exports': ['nm', '-D', '--defined-only', BUILD + '/libcrown2_baseline.so'],
         'selftest': [PROBE, 'selftest'],
-        'prepare': [PROBE, 'prepare', '/work/crown2/inputs', '/work/crown2/prepared'],
+        'prepare': [PROBE, 'prepare_h24' if is_h24 else 'prepare', '/work/crown2/inputs', '/work/crown2/prepared'],
     }
+    if is_h24:
+        base_commands['selftest-h24'] = [PROBE, 'selftest_h24']
     count_labels = {'instructions-' + piece.replace('_', '-') + '-' + stem
-                    for piece in PIECES for stem in STEMS}
+                    for piece in PIECES for stem in stems}
     need(set(commands) == set(base_commands) | {'counter-positive-control'} |
          (count_labels if admitted else set()), 'H23 command grid differs')
     for label, argv in base_commands.items():
@@ -335,6 +344,21 @@ def analyze(artifacts, expected_source, expected_calibration):
     dynamic = artifacts.text['evidence/probe-dynamic.stdout'].decode()
     need('$ORIGIN' in dynamic and 'libcrown2_baseline.so' in dynamic, 'H23 sibling DSO lookup differs')
     selftest = method(artifacts, saved)
+    legacy = None
+    if is_h24:
+        control = artifacts.json('evidence/selftest-h24.stdout')
+        need(control == saved['h24_selftest'] and control['event'] == 'h24_selftest_pass' and
+             control['cases'] == 52 and control['forced_filter_attempts'] == 156 and
+             control['forced_filter_encodes'] + control['forced_filter_skips'] == 156 and
+             control['full_ans_controls'] == 4 and control['full_raw_controls'] == 4 and
+             control['qf_ans_controls'] == 10 and control['uniform_rank_suffix_controls'] is True and
+             control['legacy_formats'] is True and control['negative_controls'] is True,
+             'H24 uniform/corruption control differs')
+        legacy_raw = (HERE / 'H24_LEGACY_LOCK.json').read_bytes()
+        legacy = json.loads(legacy_raw)['by_piece']
+        need(sha_bytes(legacy_raw) == saved['legacy_lock_sha256'] and set(legacy) == set(PIECES) and
+             all(set(rec) == {'bsc', 'own-v3', 'own-qf'} for rec in legacy.values()),
+             'H24 legacy packet grid differs')
     binaries = saved['binaries']
     need(set(binaries) == {'crown2_h23_probe', 'libcrown2_baseline.so'}, 'unexpected H23 binary set')
     for name, value in binaries.items():
@@ -346,12 +370,12 @@ def analyze(artifacts, expected_source, expected_calibration):
          'unregistered H23 binary')
 
     native = [json.loads(line) for line in artifacts.text['evidence/prepare.stdout'].splitlines() if line.strip()]
-    need(len(native) == 49 and all(isinstance(row, dict) for row in native),
+    need(len(native) == candidate_count + len(PIECES) and all(isinstance(row, dict) for row in native),
          'H23 native prepare must contain 42 candidate and 7 summary events')
     expected_order = []
     for piece in PIECES:
         expected_order += [('h23_candidate_prepared', piece, stem, filt)
-                           for stem in FAMILIES for filt in range(3)]
+                           for stem in families for filt in range(3)]
         expected_order.append(('h23_piece_prepared', piece, None, None))
     need([(r['event'], r['piece'], r.get('codec'), r.get('filter')) for r in native] == expected_order,
          'H23 native prepared event order/grid differs')
@@ -360,8 +384,8 @@ def analyze(artifacts, expected_source, expected_calibration):
     for row in native:
         need(row['original_bytes'] == inputs[row['piece']]['bytes'], 'native original length differs')
         if row['event'] == 'h23_piece_prepared':
-            need(row['representations'] == 3 and row['roundtrip'] is True, 'native selected-row summary differs')
-    need(len(saved['representations']) == 21 and len(saved['candidate_records']) == 42,
+            need(row['representations'] == len(stems) and row['roundtrip'] is True, 'native selected-row summary differs')
+    need(len(saved['representations']) == representation_count and len(saved['candidate_records']) == candidate_count,
          'H23 producer selected/candidate grid differs')
     candidate_map = {}
     expected_files, candidates, rows, row_map = set(), [], [], {}
@@ -372,8 +396,8 @@ def analyze(artifacts, expected_source, expected_calibration):
         expected_files.add(path)
     for rec in saved['candidate_records']:
         piece, stem, filt = rec['piece'], rec['stem'], rec['filter']
-        need(piece in inputs and stem in FAMILIES and type(filt) is int and filt in (0, 1, 2) and
-             (piece, stem, filt) not in candidate_map and rec['entropy_id'] == FAMILIES.index(stem),
+        need(piece in inputs and stem in families and type(filt) is int and filt in (0, 1, 2) and
+             (piece, stem, filt) not in candidate_map and rec['entropy_id'] == families.index(stem),
              'unexpected/duplicate H23 candidate identity')
         state = natural(rec['state'], 'invalid candidate state')
         need(state in (0, 1, 2), 'unknown candidate state')
@@ -388,7 +412,7 @@ def analyze(artifacts, expected_source, expected_calibration):
             need(rec['packet'] == path and rec['skip'] is None and rec['skip_record'] is None,
                  'encoded candidate path/skip differs')
             value = artifacts.record(path, rec['packet_record'])
-            parsed = frame_header(artifacts, path, inputs[piece]['bytes'], FAMILIES.index(stem),
+            parsed = frame_header(artifacts, path, inputs[piece]['bytes'], families.index(stem),
                                   artifacts.original_crcs['prepared/' + piece + '/original.bin'])
             need(parsed['filter'] == filt and rec['packet_bytes'] == value['bytes'] and
                  rec['trans_n'] == parsed['transformed_bytes'] and
@@ -404,7 +428,7 @@ def analyze(artifacts, expected_source, expected_calibration):
                  rec['packet_bytes'] is None and rec['trans_n'] is None and rec['skip'] == path and
                  native_row['packet_bytes'] is None and native_row['trans_n'] is None and
                  native_row['roundtrip'] is None, 'skipped candidate has fake bytes or illegal scope')
-            receipt = dict(filter=filt, entropy=FAMILIES.index(stem), state=state,
+            receipt = dict(filter=filt, entropy=families.index(stem), state=state,
                            trans_n=None, packet_bytes=None)
             artifacts.record(path, rec['skip_record'])
             need(artifacts.json(path) == receipt, 'candidate skip receipt differs')
@@ -412,11 +436,11 @@ def analyze(artifacts, expected_source, expected_calibration):
             expected_files.add(path)
         candidates.append(row)
         candidate_map[piece, stem, filt] = row
-    need(set(candidate_map) == {(p, s, f) for p in PIECES for s in FAMILIES for f in range(3)},
+    need(set(candidate_map) == {(p, s, f) for p in PIECES for s in families for f in range(3)},
          'candidate grid is incomplete')
     for rec in saved['representations']:
         piece, stem = rec['piece'], rec['stem']
-        need(piece in inputs and stem in STEMS and (piece, stem) not in row_map,
+        need(piece in inputs and stem in stems and (piece, stem) not in row_map,
              'unexpected/duplicate selected representation')
         original = inputs[piece]
         path = 'prepared/' + piece + '/' + stem + '.packet'
@@ -428,9 +452,11 @@ def analyze(artifacts, expected_source, expected_calibration):
              rec['restored_original'] == restored and rec['restored_original_sha256'] == original['sha256'] and
              rec['byte_equal'] is True, 'selected representation original/restoration binding differs')
         value = artifacts.record(path, rec)
+        if is_h24 and stem in legacy[piece]:
+            need(value == legacy[piece][stem], 'H24 legacy packet drifted: ' + piece + '/' + stem)
         artifacts.record(restored, original)
         expected_files.update({path, restored})
-        row = dict(piece=piece, stem=stem, reference=is_ref, entropy_id=None if is_ref else FAMILIES.index(stem),
+        row = dict(piece=piece, stem=stem, reference=is_ref, entropy_id=None if is_ref else families.index(stem),
                    packet=path, packet_bytes=value['bytes'], packet_sha256=value['sha256'],
                    original_bytes=original['bytes'], original_sha256=original['sha256'],
                    original=rec['original'], restored_original=restored,
@@ -441,7 +467,7 @@ def analyze(artifacts, expected_source, expected_calibration):
                  rec['transformed_bytes'] is None and rec['choice'] is None and rec['choice_path'] is None and
                  rec['choice_record'] is None, 'full bsc reference packet drifted from S0')
         else:
-            ent = FAMILIES.index(stem)
+            ent = families.index(stem)
             parsed = frame_header(artifacts, path, original['bytes'], ent,
                                   artifacts.original_crcs['prepared/' + piece + '/original.bin'])
             choice_path = 'prepared/' + piece + '/' + stem + '.choice.json'
@@ -470,14 +496,14 @@ def analyze(artifacts, expected_source, expected_calibration):
             expected_files.add(choice_path)
         rows.append(row)
         row_map[piece, stem] = row
-    need(set(row_map) == {(p, s) for p in PIECES for s in STEMS}, 'selected full-archive grid is incomplete')
+    need(set(row_map) == {(p, s) for p in PIECES for s in stems}, 'selected full-archive grid is incomplete')
     need({name for name in artifacts.records if name.startswith('prepared/')} == expected_files,
          'unregistered prepared data/own Silesia candidate or missing H23 files')
     reference_bytes = sum(row_map[piece, 'bsc']['packet_bytes'] for piece in PIECES)
     need(reference_bytes == ref['total_bsc_packet_bytes'] == saved['reference_packet_bytes'],
          'full-bsc aggregate differs from locked S0')
     comparisons = []
-    for stem in FAMILIES:
+    for stem in families:
         total = sum(row_map[piece, stem]['packet_bytes'] for piece in PIECES)
         comparisons.append(dict(stem=stem, own_packet_bytes=total, reference_packet_bytes=reference_bytes,
             own_over_reference=exact(Fraction(total, reference_bytes)),
@@ -485,8 +511,21 @@ def analyze(artifacts, expected_source, expected_calibration):
     need(saved['byte_comparison'] == [{k: v for k, v in row.items() if k != 'own_over_reference'}
                                     for row in comparisons], 'producer aggregate byte decision differs')
     byte_gate = 'PASS' if any(r['within_plus_0_5_percent_total_packet_bytes'] for r in comparisons) else 'MISS'
+    portfolio = {}
+    if is_h24:
+        minima = {p: min(row_map[p, s]['packet_bytes'] for s in families) for p in PIECES}
+        floor = sum(minima.values())
+        options = [dict(piece=p, stem=s, minimum_portfolio_bytes=floor-minima[p]+row_map[p, s]['packet_bytes'])
+                   for p in PIECES for s in families
+                   if floor-minima[p]+row_map[p, s]['packet_bytes'] <= reference_bytes]
+        portfolio = dict(strict_portfolio_cap=reference_bytes, minimum_portfolio_bytes=floor,
+                         feasible_options=options, novel_feasible=any(
+                             opt['stem'] in ('own-qf4', 'own-qf6') for opt in options))
+        need(reference_bytes == 12266900 and all(saved[k] == v for k, v in portfolio.items()),
+             'H24 feasible options disagree with exact complete-byte audit')
+        byte_gate = 'PASS' if floor <= reference_bytes else 'MISS'
     need(saved['byte_gate'] == byte_gate, 'producer byte gate differs from actual complete frame totals')
-    need(len(saved['instruction_rows']) == 21, 'H23 instruction grid is incomplete')
+    need(len(saved['instruction_rows']) == representation_count, 'H23 instruction grid is incomplete')
     seen = set()
     for rec in saved['instruction_rows']:
         key = rec['piece'], rec['stem']
@@ -539,8 +578,8 @@ def analyze(artifacts, expected_source, expected_calibration):
     available = sum(row['instruction_status'] == 'AVAILABLE' for row in rows)
     skipped = sum(row['instruction_status'] == 'SKIPPED' for row in rows)
     need(saved['available_instruction_cells'] == available and saved['skipped_instruction_cells'] == skipped and
-         saved['instruction_counter'] == ('AVAILABLE' if available == 21 else 'UNAVAILABLE' if not available else 'PARTIAL') and
-         saved['instruction_grid_status'] == ('SKIPPED' if skipped == 21 else 'COMPLETE'),
+         saved['instruction_counter'] == ('AVAILABLE' if available == representation_count else 'UNAVAILABLE' if not available else 'PARTIAL') and
+         saved['instruction_grid_status'] == ('SKIPPED' if skipped == representation_count else 'COMPLETE'),
          'producer instruction coverage summary differs')
     for row in rows:
         ref_row = row_map[row['piece'], 'bsc']
@@ -557,7 +596,7 @@ def analyze(artifacts, expected_source, expected_calibration):
                       sum(r['original_bytes'] for r in group)) if complete else None
             comparison[prefix + '_instructions_per_byte'] = None if fixed is None else exact(fixed)
             comparison[prefix + '_original_volume_instructions_per_byte'] = None if volume is None else exact(volume)
-    return dict(schema='crown2-h23-saved-cloud-analysis-v1', status='PASS', method_gate='PASS',
+    return dict(schema=f'crown2-{stage}-saved-cloud-analysis-v1', status='PASS', method_gate='PASS',
         source_sha=source, calibration_commit=calibration, inputs=inputs, lock_sha256=lock_sha,
         reference_lock_sha256=ref_sha, reference_lock=ref,
         source_archive_sha256=manifest['source_archive_sha256'],
@@ -567,10 +606,10 @@ def analyze(artifacts, expected_source, expected_calibration):
         reference_packet_bytes=reference_bytes, byte_gate=byte_gate,
         eligible_families=[r['stem'] for r in comparisons if r['within_plus_0_5_percent_total_packet_bytes']],
         available_instruction_cells=available, skipped_instruction_cells=skipped,
-        instruction_grid_status='SKIPPED' if skipped == 21 else 'COMPLETE',
+        instruction_grid_status='SKIPPED' if skipped == representation_count else 'COMPLETE',
         cloud_host_start=saved['cloud_host_start'], cloud_host_end=saved['cloud_host_end'],
         producer_utc_start=saved['utc_start'], producer_utc_end=saved['utc_end'],
-        h23_speed='NOT RUN', crown='NOT ESTABLISHED')
+        h23_speed='NOT RUN', crown='NOT ESTABLISHED', **portfolio)
 
 
 def table(rows):
