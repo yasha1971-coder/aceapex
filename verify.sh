@@ -50,12 +50,28 @@ if os.path.exists(kf):
         if (op=="!=" and cur!=val) or (op=="==" and cur==val):
             for r in recs:
                 if r.get("claim_id")==cid and r.get("verdict")=="fail": r["verdict"]="known-deviation"; r["deviation"]="%s: %s"%(cond,reason)
+# platform list (CLANG-CI-1, 29.11.2026): a claim listed in verify/platform/<system>.tsv (claim_id, reason) whose test
+# cannot run on that system (Linux-only harness: glibc __libc_*, ld --wrap, /proc, RLIMIT_AS) becomes skipped-platform
+# there - only when it failed or printed nothing, only on that system, the reason in the record and in the log.
+pf="verify/platform/%s.tsv"%platform.system().lower()
+if os.path.exists(pf):
+    plat=[]
+    for line in open(pf):
+        if line.startswith("#") or not line.strip(): continue
+        cid,reason=(line.rstrip("\n").split("\t")+[""])[:2]
+        hit=[r for r in recs if r.get("claim_id")==cid]
+        for r in hit:
+            if r.get("verdict") in ("fail","build-failed","unjudged"):
+                r["verdict"]="skipped-platform"; r["platform"]="not applicable on %s: %s"%(platform.system(),reason); print("SKIP %s: %s"%(cid,reason))
+        if not hit:
+            plat.append({"claim_id":cid,"verdict":"skipped-platform","measured":"not applicable on %s: %s (no result line)"%(platform.system(),reason)}); print("SKIP %s: %s (no result line)"%(cid,reason))
+    if plat: body.setdefault("platform_skipped",[]).extend(plat); recs.extend(plat)
 vs=[r["verdict"] for r in recs]; c=lambda v: vs.count(v)
 prov={"tag":tag,"commit":sha,"date":datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%MZ"),
       "host":platform.node(),"machine":platform.machine(),"cores":__import__("os").cpu_count(),
       "libzstd":zv,
       "compiler":subprocess.run(["g++","--version"],capture_output=True,text=True).stdout.split("\n")[0],
-      "pass":c("pass"),"fail":c("fail"),"skipped":sum(c(v) for v in ("skipped-no-gpu","skipped-no-corpus","skipped-no-tool")),
+      "pass":c("pass"),"fail":c("fail"),"skipped":sum(c(v) for v in ("skipped-no-gpu","skipped-no-corpus","skipped-no-tool","skipped-platform")),
       "declared":c("declared"),"unjudged":c("unjudged"),"known":c("known-deviation"),"build_failed":c("build-failed")}
 # the required claim set: a judge that stops early, or a block that prints nothing, leaves a claim missing
 missing=[]
