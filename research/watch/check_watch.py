@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks the script embedded in .github/workflows/watch-judges.yml (CI job watch-judges-check).
 1) it is extracted (text between the "python3 - <<'PY'" line and the closing "PY" line, 8-space indent removed) and
-   compiled; 2) its TB-TABLE parser runs on three saved benchmark.md files, with no network:
+   compiled; 2) its TB-TABLE parser runs on the saved per-platform DMBs pages of TurboBench (WATCH-2, 29.11; until then
+   three saved benchmark.md files), with no network:
    normal  (be36e1d, names "aceapex-fast"), renamed (1c02a50, the same numbers, names "aceapex\\_fast"),
    broken  (7f0ad5b, every codec name replaced by escaped underscores),
    broken2 (87f1f88, names overwritten by fragments: "zlib 1urbo 12", "memcpyx\\\\_fast 1", "aceapex\\\\_fast");
@@ -9,7 +10,7 @@
    its last value and sends no notice); a normal table with one name "lzav 1x_fast 8" raises (name form guard);
    norm() removes any number of backslashes.
 Exit 1 on any failure."""
-import ast, os, sys
+import ast, os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WF = os.path.join(ROOT, ".github/workflows/watch-judges.yml")
 FX = os.path.join(ROOT, "research/watch/fixtures")
@@ -30,34 +31,50 @@ def load(name, edit=None):
     return ns["item_tb"]()
 
 fails = []
-normal = load("benchmark-normal-be36e1d.md")
-renamed = load("benchmark-renamed-1c02a50.md")
-want = {"linux-aarch64 #1", "macos-aarch64 #1", "windows-x86_64 #1"}
+# WATCH-2 (29.11.2026): TB-TABLE reads turbobench_/bench_<platform>/benchmark_DMBs.md and turbobench_/micro_DMBs.md (the
+# per-platform pages of scripts/bench_views.py; benchmark.md was removed in 50e48a0). Fixtures: the pages at TurboBench
+# c8557770 (fixtures/dmbs-c8557770); the folder listing is faked from the file names. The benchmark-*.md fixtures of
+# the single-file era stay for history.
+DM = os.path.join(FX, "dmbs-c8557770")
+def pages(edit=None, dirs=None):
+    files = {f: open(os.path.join(DM, f), encoding="utf-8").read() for f in os.listdir(DM)}
+    if edit: files = {f: edit(f, md) for f, md in files.items()}
+    names = dirs if dirs is not None else sorted(f[:-3] for f in files if f.startswith("bench_"))
+    ns["gh"] = lambda path, *a: [{"type": "dir", "name": n} for n in names] + [{"type": "file", "name": "micro_DMBs.md"}]
+    def raw(path):
+        rel = path.split("contents/turbobench_/", 1)[1].split("?", 1)[0]
+        key = "micro_DMBs.md" if rel == "micro_DMBs.md" else rel.split("/", 1)[0] + ".md"
+        if key not in files: raise RuntimeError(f"raw {path}: not found")
+        return files[key]
+    ns["raw"] = raw
+    return ns["item_tb"]()
+
+normal = pages()
+want = {"linux-aarch64 #1", "linux-riscv64 #1", "linux-x86_64 #1", "macos-aarch64 #1", "windows-x86_64 #1"}
 names = {r["name"] for t in normal.values() for r in t["aceapex"]}
-if set(normal) != want or names != {"aceapex_fast 1", "aceapex_fast 8"}:
-    fails.append(f"normal: tables {sorted(normal)}, names {sorted(names)}")
-D = {(k, r["name"]): r["D"] for k, t in normal.items() for r in t["aceapex"]}
-D2 = {(k, r["name"]): r["D"] for k, t in renamed.items() for r in t["aceapex"]}
-if D != D2:
-    fails.append(f"renamed: rows differ after normalization {sorted(set(D) ^ set(D2))}")
-print(f"2 normal: {len(normal)} tables, names {sorted(names)}; renamed: same rows and D after normalization: {D == D2}")
+mem = {k: t["memcpy"]["D"] for k, t in normal.items()}
+if set(normal) != want or names != {"aceapex_fast 1"} or not all(mem.values()):
+    fails.append(f"normal: tables {sorted(normal)}, names {sorted(names)}, memcpy {mem}")
+print(f"2 per-platform DMBs pages: {len(normal)} tables with aceapex rows {sorted(normal)}, names {sorted(names)}, memcpy D in every table")
 
-old_style = {k: {**t, "aceapex": [{**r, "name": r["name"].replace("_", "-")} for r in t["aceapex"]]} for k, t in normal.items()}
-ref = {f"{k}|aceapex-fast {r['name'][-1]}": r["D"] for k, t in normal.items() for r in t["aceapex"]}
-ref = {k.split("|", 1)[0] + "|" + ns["norm"](k.split("|", 1)[1]): d for k, d in ref.items()}
-notes = ns["tb_notices"](old_style, renamed, ref)
-if notes: fails.append(f"normal (old names) -> renamed: unexpected notice {notes}")
-print(f"3 old names in the state -> renamed table: notices {notes or 'none'}")
+ref = {f"{k}|{r['name']}": r["D"] for k, t in normal.items() for r in t["aceapex"]}
+notes = ns["tb_notices"](normal, pages(), ref)
+if notes: fails.append(f"the same pages twice: unexpected notice {notes}")
+renamed = pages(lambda f, md: md.replace("aceapex\\\\_fast", "aceapex-fast"))
+notes = ns["tb_notices"](normal, renamed, ref)
+if notes: fails.append(f"aceapex\\_fast -> aceapex-fast: unexpected notice {notes}")
+print(f"3 the same pages twice, and with aceapex-fast names: notices {notes or 'none'}")
 
-for n, (label, name, edit) in enumerate([
-        ("broken markup 7f0ad5b", "benchmark-broken-7f0ad5b.md", None),
-        ("broken markup 87f1f88", "benchmark-broken2-87f1f88.md", None),
-        ("negative control: normal table, one name 'lzav 1x_fast 8'", "benchmark-normal-be36e1d.md",
-         lambda md: md.replace("|lzav 1|", "|lzav 1x_fast 8|", 1))], 4):
+for n, (label, kw) in enumerate([
+        ("broken markup: every codec name replaced by escaped underscores", dict(edit=lambda f, md: re.sub(r"(\|)([a-z][a-z0-9_\\-]*)( [0-9]+\|)", r"\1\\_\\_\3", md))),
+        ("another view: D MB/s not the sorted column", dict(edit=lambda f, md: md.replace("**D MB/s**", "[D MB/s](benchmark_DMBs.md)"))),
+        ("a column renamed: Name -> Codec", dict(edit=lambda f, md: md.replace("[Name](", "[Codec]("))),
+        ("layout changed: no bench_<platform> folder", dict(dirs=[])),
+        ("negative control: one name 'lzav 1x_fast 8'", dict(edit=lambda f, md: md.replace("|lzav 1|", "|lzav 1x_fast 8|", 1)))], 4):
     try:
-        load(name, edit); fails.append(f"{label}: no error raised")
+        pages(**kw); fails.append(f"{label}: no error raised")
     except RuntimeError as e:
-        print(f"{n} {label}: RuntimeError ({e})")
+        print(f"{n} {label}: RuntimeError ({str(e)[:110]})")
 
 got = [ns["norm"](x) for x in ("aceapex-fast 1", "aceapex\\_fast 1", "aceapex\\\\_fast 1", "aceapex\\\\\\_fast 1")]
 if set(got) != {"aceapex_fast 1"}: fails.append(f"norm: {got}")
