@@ -48,7 +48,7 @@ header is 68 bytes. All integers are little-endian on every host.
 | 24 | u32 | num_blocks | ceil(orig_size / block_size), ≥ 1 |
 | 28 | 8 | xxhash | XXH3-64 of the original input |
 | 36 | u32 | profile | **2 = CM** (1 = FAST in version 3) |
-| 40 | u32 | model_mem_kib | KiB of model state one block decoder holds; a constant of the model version (v1: **37 324**) |
+| 40 | u32 | model_mem_kib | KiB of model state one block decoder holds; a constant of the model version (v1: **37 323**) |
 | 44 | u32 | block_mem_kib | KiB of block buffers the decoder needs for the largest block of this archive (section 3) |
 | 48 | u8 | model_version | **1 = the snapshot frozen at the start of the 2.7.0 gates** (development: rev 26) |
 | 49 | u8 | model_hb | log2 of the hashed tables; model v1: exactly 22 |
@@ -136,7 +136,7 @@ The file is TRINITY's source verbatim (its `main` renamed by a macro, everything
 ## 3. Model memory in the header, checked before allocation (by measurement; model and block buffers apart)
 
 - **model_mem_kib.** The model state of one block decoder. A constant of the model version, set by measurement: v1 =
-  ceil((38 213 104 + 5 432) / 1024) = **37 324 KiB** (ModelX, the larger of the two models; section 0). A reader
+  ceil((38 213 104 + 5 432) / 1024) = **37 323 KiB** (ModelX, the larger of the two models; section 0). A reader
   refuses any other value for `model_version` 1.
 - **block_mem_kib.** The block buffers, written by the encoder as the maximum over the archive's blocks of
   F(n, m, mode) = (m + 8) [model history] + m [model output] + (dict ? n : 0) + (case ? n : 0) + (CRLF ? n + n/16 : 0),
@@ -145,8 +145,8 @@ The file is TRINITY's source verbatim (its `main` renamed by a macro, everything
   most F.
 - **The decoder, before allocating anything:**
   1. `model_mem_kib` equals the version's constant;
-  2. `block_mem_kib` ≤ F_max(block_size) = 7·block_size + block_size/8 + 2 MiB + 8 (F with every stage on and m at its
-     v1 bound: 2m + 8 + 3n + n/16 with m ≤ 2n + n/128 + 1 MiB; a conservative sum);
+  2. `block_mem_kib` ≤ F_max(block_size) = 2·m_bound(bs) + 8 + 3·bs + bs/16, with m_bound(bs) = 2·bs + bs/128 + 1 MiB:
+     F with every stage on and m at its bound (`axc::fmax_bytes`);
   3. (model_mem_kib + block_mem_kib) · 1024 ≤ the per-thread limit;
   4. per block, F(n, m, mode) ≤ block_mem_kib (a block cannot ask for more than the header announced).
 - **Limit.** Per decoding thread, by measurement. TRINITY's peak is 46.6–66.3 MB over the 13 pieces, the stand-alone
@@ -154,6 +154,10 @@ The file is TRINITY's source verbatim (its `main` renamed by a macro, everything
   pieces: the measured peak plus 25 %, rounded up to MiB. It is an API parameter (as `ACEAPEX_MAX_BLOCK` is for C99).
   T threads hold T models: the thread count is cut to fit (the ADR-014 budget); the decoder never allocates first
   and fails later.
+- **Encoder output buffer** (hardening, 30.11). rev 26 codes into `m + m/4 + 64` bytes through an unbounded pointer. Its
+  probabilities are clamped to 1/4096, so an input built against the deterministic model can reach about 12 bytes per byte
+  — a heap overflow when compressing untrusted data. The contract section codes into 16·m + 1024 bytes from `malloc`
+  (pages never written are not committed) and checks the length after coding. The coded bytes are unchanged.
 - **The 64 MiB fuzz limit** (CLAUDE.md §4.4) holds for fuzz inputs: api_fuzz seeds are ≤ 2.3 MiB, so model 36.44 MiB
   plus buffers at most 7.125 × 2.3 MiB + 2 MiB ≈ 18.4 MiB stays under 64 MiB. Full 8 MiB blocks are above it (≈ 36.4 + up to ~28 MiB in
   TRINITY's measurement) and are judged by G4, not by the fuzz limit.

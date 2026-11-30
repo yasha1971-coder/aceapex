@@ -17,6 +17,7 @@
 #include <memory>
 #include <new>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -733,6 +734,13 @@ constexpr const char* AXCM_SNAPSHOT = "xqbpb core0 rev 26 fba637e (development s
 constexpr size_t AXCM_MODEL_BYTES = 38213104u + 5432u;
 constexpr unsigned AXCM_HB = 22;
 
+// Coder output buffer (ACEAPEX hardening, 30.11): the snapshot's Coder writes through op with no bound and rev 26 sizes
+// the buffer m + m/4 + 64. Its probabilities are clamped to [1, 4095] / 4096, so a coded bit costs at most ~12 bits, but an
+// input built against this deterministic model can approach that: 12 bytes per byte, past m + m/4 + 64. The buffer here is
+// 16 m + 1024 bytes from malloc without zeroing (pages never written are not committed), checked after coding. The coded
+// bytes do not depend on the buffer's size.
+struct CodeBuf { U8* p = nullptr; size_t cap = 0; explicit CodeBuf(size_t m) : cap(16 * m + 1024) { p = (U8*)malloc(cap); if (!p) throw std::bad_alloc(); }
+    ~CodeBuf() { free(p); } CodeBuf(const CodeBuf&) = delete; CodeBuf& operator=(const CodeBuf&) = delete; };
 enum : unsigned { M_W1 = 1, M_E8 = 2, M_DICT = 4, M_ESC = 8, M_X86 = 16, M_SQL = 32, M_CASE = 64, M_CRLF = 128 };
 
 inline void axcm_init() { static const bool once = (init_tables(), true); (void)once; }
@@ -880,17 +888,24 @@ inline int axcm_decode_block(const uint8_t* blk, size_t len, uint8_t* dst, size_
 }
 
 // encode n >= 1 bytes into blk (block layout of docs/CM-1.md 1): rev 26's c path, every candidate, the smallest kept
+inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8_t>& blk);
+// encode n >= 1 bytes into blk; 0 = failed (the coder tripwire); std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
 inline size_t axcm_encode_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk) {
+    try { return axcm_encode_block_(src, n, blk); } catch (const std::length_error&) { blk.clear(); return 0; }
+}
+inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8_t>& blk) {
     axcm_init();
     std::vector<U8> in(src, src + n);
     bool crlf = false;
     if (CRLF && pure_crlf(in)) { std::vector<U8> s2; s2.reserve(in.size()); for (U8 c : in) if (c != '\r') s2.push_back(c); in.swap(s2); crlf = true; }
     auto adaptive = [&](const std::vector<U8>& s, std::vector<long long>& acc, int xc) {
         const long long m = (long long)s.size();
-        std::vector<U8> o((size_t)m + (size_t)m / 4 + 64); Coder c0; c0.op = o.data();
+        CodeBuf cb((size_t)m); Coder c0; c0.op = cb.p;
         if (xc) { std::unique_ptr<ModelX> m0(new ModelX()); m0->wk = xc == 2; m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 11, 0); code_bytes_x86<false, true, true>(*m0, c0, s.data(), nullptr, m, acc.data()); }
         else { std::unique_ptr<Model> m0(new Model()); m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 10, 0); code_bytes<false, true, true>(*m0, c0, s.data(), nullptr, m, acc.data()); }
-        *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255; o.resize((size_t)(c0.op - o.data())); return o; };
+        *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255;
+        const size_t used = (size_t)(c0.op - cb.p); if (used > cb.cap) throw std::length_error("axcm coder");   // a tripwire: 16 m + 1024 is above the coder's worst case
+        return std::vector<U8>(cb.p, cb.p + used); };
     std::vector<U8> best_src, best_o; std::vector<long long> best_acc; int best_t = -1; size_t sz[5] = {0, 0, 0, 0, 0}; int esc_kind = 0, best_esc = 0; bool e8_changed = false;
     for (int t = 0; t < (CASEX ? 5 : 4); ++t) {
         std::vector<U8> s;
@@ -922,9 +937,11 @@ inline size_t axcm_encode_block(const uint8_t* src, size_t n, std::vector<uint8_
                 mm->w[(size_t)r * NIN + i] = (int)qs * 16;
             }
         }
-        const size_t h = o1.size(); o1.resize(h + (size_t)m + (size_t)m / 4 + 64); cd.op = o1.data() + h;
+        CodeBuf cb((size_t)m); cd.op = cb.p;
         if (xc) code_bytes_x86<false, false, false>(*static_cast<ModelX*>(mm.get()), cd, best_src.data(), nullptr, m, nullptr); else code_bytes<false, false, false>(*mm, cd, best_src.data(), nullptr, m, nullptr);
-        *cd.op++ = (U8)(cd.x1 >> 24); *cd.op++ = 255; *cd.op++ = 255; *cd.op++ = 255; o1.resize((size_t)(cd.op - o1.data()));
+        *cd.op++ = (U8)(cd.x1 >> 24); *cd.op++ = 255; *cd.op++ = 255; *cd.op++ = 255;
+        const size_t used = (size_t)(cd.op - cb.p); if (used > cb.cap) throw std::length_error("axcm coder");
+        o1.insert(o1.end(), cb.p, cb.p + used);
     }
     const int mode = !o1.empty() && o1.size() < best_o.size() ? 1 : 0;
     const std::vector<U8>& o = mode ? o1 : best_o;
