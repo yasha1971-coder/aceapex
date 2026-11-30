@@ -27,6 +27,15 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   token stream's first word and a tagged literal stream without the chunked layout - the rules the CPU decoders follow since
   2.6.6 (fixes 4 and 5; the Known issues of 2.6.6). It already refused a header version other than 2. Claim
   `head_gpu_plan_266` (host only; negative control `-DAX_BOFFS_CONTIG_NO_CHECK -DAX_STREAM_HDR_NO_CHECK`).
+- CLI on macOS (MAC-STDIN-1): `aceapex d --in -` (archive from a pipe) failed with "Cannot read: /dev/fd/N (shorter than
+  the header)" on archives whose literal stream is not chunked (the whole-file decode path): outside Linux the buffered
+  stdin is reopened as /dev/fd/N, which on macOS shares the offset left at the end of the buffer. The buffer is rewound
+  before use. An error, never wrong bytes; Linux was not affected. Claim `head_cli_stdin_rewind`.
+- Version strings: the C99 decoder's `ACEAPEX_DECODE_VERSION` and the Python package's `aceapex.__version__` said 2.6.4 in
+  2.6.5 and 2.6.6; they follow `ACEAPEX_VERSION_STRING` again (2.6.7).
+- CI: the judge also runs with clang on Ubuntu (archive bytes equal to the gcc build) and on macOS 15 arm64 (Apple clang;
+  the Linux-only claims are listed in `verify/platform/darwin.tsv` and reported as SKIP with the reason), and the C API
+  fuzzer runs under clang ASan+UBSan.
 
 ## v2.6.6 — 2026-11-28
 
