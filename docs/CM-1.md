@@ -1,6 +1,7 @@
 # CM-1 — a context-mixing profile in ACEPX2 (design, for ACEAPEX 2.7.0)
 
-Status: **design only, no code** (word of Yakiv 30.11.2026). Code starts after review by Yakiv and Claude.
+Status: design accepted by Yakiv 30.11.2026 with three corrections (memory by measurement, split into model and block
+buffers; std::sort ties checked; C99 / Python refuse version 4 in 2.7.0) — applied below. Code follows this text.
 Branch `cm-1` from `dev` d4e4e0a. `release-2.6.7` and the J5 run are not touched.
 
 ## 0. What is embedded
@@ -15,8 +16,11 @@ Branch `cm-1` from `dev` d4e4e0a. `release-2.6.7` and the J5 run are not touched
   - Single-threaded; integer arithmetic only, with a 32-bit binary arithmetic coder. The claim "output identical on
     every platform" (`evolve_fast.cpp:26`) is untested for rev 26. Arm64 byte identity was shown only for its
     predecessors evolve1/evolve2.
-  - Hashed tables of 2^22 states, set at compile time (HB = 22). Model state about 32–36 MiB — **computed from the
-    table list, not measured.**
+  - Hashed tables of 2^22 states, set at compile time (HB = 22). Model state measured (heap bytes of `new Model` /
+    `new ModelX` after `init_tables`, glibc mallinfo2, the tagged source built `g++ -O2 -w`): **Model 34 054 128 B
+    (32.48 MiB), ModelX 38 213 104 B (36.44 MiB)**, structures 4 048 / 5 432 B, global tables 2 624 B.
+  - Decoder peak RSS by TRINITY (cm1/REPORT_CM1.md, xqbpb 5396237; 13 pieces of 4–8 MiB, x86-64 and aarch64): 46.6 –
+    66.3 MB; encoder 67 – 97.4 MB. Archives of model v1 are the same 13/13 on x86-64 and aarch64 (g++ 11.4).
   - The encoder codes each transform candidate in full and keeps the smallest. Candidates: plain, E8/E9, dictionary,
     x86 context, case + dictionary, SQLite context, fixed weights. That is 5–7 model passes.
   - Results:
@@ -40,12 +44,13 @@ header is 68 bytes. All integers are little-endian on every host.
 | 24 | u32 | num_blocks | ceil(orig_size / block_size), ≥ 1 |
 | 28 | 8 | xxhash | XXH3-64 of the original input |
 | 36 | u32 | profile | **2 = CM** (1 = FAST in version 3) |
-| 40 | u32 | model_mem_kib | KiB of model state one block decoder allocates (section 3) |
-| 44 | u8 | model_version | **1 = xqbpb core0 rev 26** |
-| 45 | u8 | model_hb | log2 of the hashed tables; model v1: exactly 22 |
-| 46 | u16 | reserved | 0 |
-| 48 | u64 | payload_size | bytes of the payload |
-| 56 | 12 | reserved | zero; a reader rejects any other value |
+| 40 | u32 | model_mem_kib | KiB of model state one block decoder holds; a constant of the model version (v1: **37 324**) |
+| 44 | u32 | block_mem_kib | KiB of block buffers the decoder needs for the largest block of this archive (section 3) |
+| 48 | u8 | model_version | **1 = xqbpb core0 rev 26** |
+| 49 | u8 | model_hb | log2 of the hashed tables; model v1: exactly 22 |
+| 50 | u16 | reserved | 0 |
+| 52 | u64 | payload_size | bytes of the payload |
+| 60 | u64 | reserved | zero; a reader rejects any other value |
 
 - **Old readers.** A version-2 reader that ignores `version` (2.3.1 copies in lzbench, TurboBench and pip) reads bytes 36..43 as
   zlit_sz: 2 + 2^32 · model_mem_kib, more than any archive, and rejects the file as truncated. This is the same
@@ -62,12 +67,16 @@ coded **with a fresh model**, so every block decodes alone, a region decodes fro
 parallel (FORMAT_ACEPX2 §1.3).
 
     u8   mode           rev 26 mode bits: 0 W1, 1 E8/E9, 2 dict, 3 escape dict, 4 x86 ctx, 5 SQLite ctx, 6 case, 7 CRLF
-    u32  m              present iff mode & (dict | case | CRLF): the transformed length (rev 26: 8 bytes, host order)
-    u8   w1[...]        present iff mode & W1: the rev 26 used-row map (512 B) and int16 weights, little-endian
+    u32  m              present iff mode & (dict | CRLF): the length the model codes (rev 26: 8 bytes, host order)
+    u8   w1[...]        present iff mode & W1: 512-byte map of used mixer rows (4 096 rows), then per used row 9 int16
+                        weights (10 with x86 / SQLite context), little-endian: at most 512 + 81 920 bytes
     u8   coded[]        the rev 26 arithmetic-coder bytes, to the block end
 
-- `m` is u32 here (a block is ≤ 8 MiB). It is checked against a bound before any allocation (section 3).
-- The exact layout of `w1` and the meaning of `m` per mode come from TRINITY (section 6, items 2 and 5).
+- `m` is u32 here (a block is ≤ 8 MiB). Bound (v1): m ≤ 2n + n/128 + 1 MiB, n the block's output size. The case
+  transform at most doubles its input (a marker per single capital letter), the dictionaries add at most their word
+  list (≤ 16 640 words of ≤ 32 B + separators). Checked before allocation (section 3).
+- Mode bits that rev 26's own decoder refuses (bit 5 with any of 1–4 or 6; bit 6 without bit 2) are refused here too; the
+  rev 26 bytes of a stand-alone archive after its n / mode / m header are `coded` (W1 first if bit 0).
 - `coded[]` must be **byte for byte** what rev 26 writes after its header for the same block. That is the basis of
   gate G1.
 
@@ -84,19 +93,32 @@ parallel (FORMAT_ACEPX2 §1.3).
 - **Fixtures.** Version-4 fixtures (`verify/fixtures/conf/*_cm1_*.aet`) are added in 2.7.0 and judged by every
   later release, as fixtures for versions 2 and 3 are.
 
-## 3. Model memory in the header, checked before allocation
+## 3. Model memory in the header, checked before allocation (by measurement; model and block buffers apart)
 
-- **The field.** `model_mem_kib` states the per-block-decoder model state. For v1 it is a constant of the version: the
-  table list at HB = 22, set exactly from the measured allocation when the code exists. The decoder:
-  1. checks `model_version`, `model_hb` and that `model_mem_kib` equals the constant of that version;
-  2. checks `model_mem_kib · 1024 + 2 · block_size + slack ≤ the caller's memory limit`. The default limit is
-     64 MiB per decoding thread (the CLAUDE.md §4.4 fuzz limit); there is an API parameter, as `ACEAPEX_MAX_BLOCK`
-     is for the C99 decoder;
-  3. only then allocates.
-- **Threads.** A decoder with T threads holds T models: the thread count is cut to fit the limit (the ADR-014
-  budget). It never allocates more and then fails.
-- **Inputs from the archive** (`m`, `w1` sizes, dictionary sizes, varints) are each checked against the bytes left
-  in the block and against the block's output size, as in FORMAT_ACEPX2 §8.
+- **model_mem_kib.** The model state of one block decoder. A constant of the model version, set by measurement: v1 =
+  ceil((38 213 104 + 5 432) / 1024) = **37 324 KiB** (ModelX, the larger of the two models; section 0). A reader
+  refuses any other value for `model_version` 1.
+- **block_mem_kib.** The block buffers, written by the encoder as the maximum over the archive's blocks of
+  F(n, m, mode) = (m + 8) [model history] + m [model output] + (dict ? n : 0) + (case ? n : 0) + (CRLF ? n + n/16 : 0),
+  in KiB, rounded up. These are the buffers of the rev 26 decoder (`evolve_fast.cpp` `d` path, lines 671–685 at
+  model-v1). The CM decoder of aceapex writes the last stage into the caller's buffer when it can, so its real use is at
+  most F.
+- **The decoder, before allocating anything:**
+  1. `model_mem_kib` equals the version's constant;
+  2. `block_mem_kib` ≤ F_max(block_size) = 6·block_size + block_size/16 + 2 MiB (the v1 bound of m);
+  3. (model_mem_kib + block_mem_kib) · 1024 ≤ the per-thread limit;
+  4. per block, F(n, m, mode) ≤ block_mem_kib (a block cannot ask for more than the header announced).
+- **Limit.** Per decoding thread, by measurement. TRINITY's peak is 46.6–66.3 MB over the 13 pieces, the stand-alone
+  program with its whole input and output buffers. The default is set after G4 measures the aceapex decoder on the same 13
+  pieces: the measured peak plus 25 %, rounded up to MiB. It is an API parameter (as `ACEAPEX_MAX_BLOCK` is for C99).
+  T threads hold T models: the thread count is cut to fit (the ADR-014 budget); the decoder never allocates first
+  and fails later.
+- **The 64 MiB fuzz limit** (CLAUDE.md §4.4) holds for fuzz inputs: api_fuzz seeds are ≤ 2.3 MiB, so model 36.44 MiB
+  plus buffers ≤ 6 × 2.3 MiB + 2 MiB stays under 64 MiB. Full 8 MiB blocks are above it (≈ 36.4 + up to ~28 MiB in
+  TRINITY's measurement) and are judged by G4, not by the fuzz limit.
+- **Inputs from the archive.** `m`, the W1 map and weights, varints, word counts and lengths are each checked against
+  the bytes left in the block. The dictionary and escape decoders also check their output against the block size n
+  as they go: a word code expands up to 32 bytes, and rev 26 does not bound this.
 
 ## 4. Levels
 
@@ -116,34 +138,34 @@ parallel (FORMAT_ACEPX2 §1.3).
 - The C++ library and the CLI read and write version 4.
 - The C99 decoder, the Python package and the GPU library return `ACEAPEX_ERR_DATA` on version 4 in 2.7.0. This is
   documented and judged; porting the v1 decoder to C99 is a separate step.
-- **Decision for Yakiv:** is C99/Python support required in 2.7.0? It breaks "one archive serves every reader" for
-  this profile until it is ported.
+- Decided by Yakiv 30.11: C99 and Python refuse version 4 with an error code in 2.7.0.
 
 ## 6. Needed from TRINITY
 
-1. **The frozen reference.**
-   - rev 26 source `fba637e`, the exact build command and compile keys of the judged binary `a1600e60…`;
-   - a copy in a place ACEAPEX may read. The clone is under `/home/ubuntu/ACE_TRINITY_EVO/LAB/XQBPB/repo/`: outside
-     `~/pubrepo` / `~/yasha-context`, needs Yakiv's word.
+1. **The frozen reference** — given: tag `model-v1` → fba637e, `fast/evolve_fast.cpp` sha256 1e40cf93…88f3 (checked
+   30.11), build `g++ -O2 -w`, MIT; reference archives in LAB/CM1/model_v1_ref. Reading allowed by Yakiv: read only,
+   only this tag.
 2. **The full stand-alone format of rev 26.**
    - all mode bits; the comment at `:608` lists only bits 0–4;
    - the W1 section (map size, weight count, order);
    - `m` per mode; whether the dictionary is sent or fixed (`DICT_FIXED`).
 3. **Determinism.**
-   - Every `std::sort` comparator in the encoder is a total order: ties between libstdc++ and libc++ (macOS) must not
-     change the dictionary.
+   - `std::sort` — checked here (30.11), no equal elements. The three calls (`:411`, `:415`, `:554` at model-v1) sort
+     `std::pair<long long, std::string>` = (−score, word). The words of one vector are distinct keys of a `std::map`,
+     so ties in score are ordered by the word. `std::string` compares through `char_traits<char>` (as unsigned char),
+     and the words are ASCII letters. The order is total, so libstdc++, libc++ and MSVC give the same sequence. No
+     tie-break added, no re-freeze needed.
    - No output depends on `unordered_map` order, on a signed shift or on overflow.
    - The `__builtin_*` uses have a portable fallback (MSVC).
-4. **Memory.** The exact allocation list and the peak RSS of `c` and `d` for an 8 MiB block; any dependence on the input
-   (dictionary size, `m`).
+4. **Memory.** Done: cm1/REPORT_CM1.md (5396237) peak RSS; model state measured here (section 0).
 5. **Bounds for every decoder input** that keep the coded bytes unchanged: `m`, varints, word ids and lengths. The
    "unsafe parser" note of `crown2-bwt/evidence/h23-s0/REGISTRATION.md:400`.
 6. **Edge cases:** blocks of 0 / 1 byte, the largest supported block, all-CRLF and mixed endings (rev 26 tested
    21/21 DEV-2 round trips plus four edge blocks).
 7. **Speed of rev 26** in MB/s, compress and decompress, on ace-core under the lock. Today only cycles/bit are known.
    Is there an encoder mode with fewer candidates and the same decoder?
-8. **Test vectors:** for each DEV-2 and HOLD-2 piece, the sha256 of the rev 26 archive and of its `coded[]` part.
-9. **An aarch64 run** of rev 26 on the same pieces (byte identity), if TRINITY has one.
+8. **Test vectors** — given: LAB/CM1/model_v1_ref (13 archives + SHA256SUMS); cm1/ref_arc_sha256_x86.txt.
+9. **aarch64** — done by TRINITY: 13/13 archives identical to x86-64 (g++ 11.4, Google C4A); clang / MSVC / -O3 not covered.
 10. **Ownership:** the attribution line for `src/ax_cm_v1.h` (MIT, same owner).
 
 ## 7. Gates CM-1 (predictions in CALIBRATION CM-1-GATES before any code)
