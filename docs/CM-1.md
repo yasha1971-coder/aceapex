@@ -105,7 +105,8 @@ parallel (FORMAT_ACEPX2 §1.3).
   most F.
 - **The decoder, before allocating anything:**
   1. `model_mem_kib` equals the version's constant;
-  2. `block_mem_kib` ≤ F_max(block_size) = 6·block_size + block_size/16 + 2 MiB (the v1 bound of m);
+  2. `block_mem_kib` ≤ F_max(block_size) = 7·block_size + block_size/8 + 2 MiB + 8 (F with every stage on and m at its
+     v1 bound: 2m + 8 + 3n + n/16 with m ≤ 2n + n/128 + 1 MiB; a conservative sum);
   3. (model_mem_kib + block_mem_kib) · 1024 ≤ the per-thread limit;
   4. per block, F(n, m, mode) ≤ block_mem_kib (a block cannot ask for more than the header announced).
 - **Limit.** Per decoding thread, by measurement. TRINITY's peak is 46.6–66.3 MB over the 13 pieces, the stand-alone
@@ -114,7 +115,7 @@ parallel (FORMAT_ACEPX2 §1.3).
   T threads hold T models: the thread count is cut to fit (the ADR-014 budget); the decoder never allocates first
   and fails later.
 - **The 64 MiB fuzz limit** (CLAUDE.md §4.4) holds for fuzz inputs: api_fuzz seeds are ≤ 2.3 MiB, so model 36.44 MiB
-  plus buffers ≤ 6 × 2.3 MiB + 2 MiB stays under 64 MiB. Full 8 MiB blocks are above it (≈ 36.4 + up to ~28 MiB in
+  plus buffers at most 7.125 × 2.3 MiB + 2 MiB ≈ 18.4 MiB stays under 64 MiB. Full 8 MiB blocks are above it (≈ 36.4 + up to ~28 MiB in
   TRINITY's measurement) and are judged by G4, not by the fuzz limit.
 - **Inputs from the archive.** `m`, the W1 map and weights, varints, word counts and lengths are each checked against
   the bytes left in the block. The dictionary and escape decoders also check their output against the block size n
