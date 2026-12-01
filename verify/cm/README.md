@@ -4,10 +4,9 @@
   core0 rev 31.1, tag model-v1-r31 (5446313).
 - `ref_r31.sha256` — model v1's stand-alone reference archives (`*.m1`) of the 13 pieces (DEV-2 7 + HOLD-2 6) and its
   source, as delivered by TRINITY (LAB/CM1/model_v1_r31_ref, 19 MB, not in git).
-- `ref_rev26.sha256` — the same for the development snapshot rev 26 (LAB/CM1/model_v1_ref), kept for the record.
 - `pieces.sha256` — the 13 pieces: equal to the DEV-2 lock (xqbpb dev2/LOCK.md) and the HOLD-2 list (xqbpb
   hold2/blocks_sha256.txt). Both the rev 26 and the rev 31.1 decoders, built from their tagged sources (`g++ -O2 -w`),
-  restore them from their reference archives.
+  restore them from their reference archives (rev 26 was the development snapshot; its list was removed on 01.12).
 - `g1_cross.cpp` — gate G1 at the contract level:
   - (a) reference archive → aceapex block → decode = piece;
   - (b) aceapex encode → stand-alone archive = reference archive, byte for byte.
