@@ -1,11 +1,11 @@
 // ax_cm_model.h - the CM model file of ACEAPEX (docs/CM-1.md 2a): ONE snapshot of the xqbpb CM core + its contract section.
-// Swapping the snapshot = replacing this file and the reference archives (verify/cm/); nothing else in ACEAPEX names the model.
+// Swapping the snapshot = replacing this file and the reference list (verify/cm/); nothing else in ACEAPEX names the model.
 //
-// Snapshot: xqbpb (github.com/yasha1971-coder/xqbpb, private) tag model-v1 = fba637e90eaa7fd45398bdb082c3994b075c9b30,
-// fast/evolve_fast.cpp, sha256 1e40cf932af6b801a855031d29bc708084cc8cd07c1c2c643bc012d2851c88f3 = core0 rev 26 - the
-// DEVELOPMENT snapshot (word of Yakiv 30.11.2026: model_version 1 is the last accepted rev on the day the 2.7.0 gates start).
-// Below, between the BEGIN / END lines, that file verbatim (its own `main` renamed by a macro, everything in namespace
-// axcm_snap). MIT License, Copyright (c) 2026 yasha1971-coder (xqbpb fast/LICENSE); ACEAPEX is MIT, same owner.
+// Snapshot = model v1 (word of Yakiv 01.12.2026: model v1 = rev 31): xqbpb (github.com/yasha1971-coder/xqbpb, private) tag
+// model-v1-r31 = 5446313ea2a9d152ac47154c7ff9245b8ec46174, fast/evolve_fast.cpp, sha256
+// b041f1abffa8f93efa208fdc81680727cf1dafd91c9c08d313f5b188a47c7f76 = core0 rev 31.1 (rev 31 + the bounded encoder output of
+// ACEAPEX item 12). Below, between the BEGIN / END lines, that file verbatim (its own `main` renamed by a macro, everything in
+// namespace axcm_snap). MIT License, Copyright (c) 2026 yasha1971-coder (xqbpb fast/LICENSE); ACEAPEX is MIT, same owner.
 // Built in ACEAPEX only through src/ax_cm.h. Not for MSVC (the snapshot uses __attribute__ / __builtin_prefetch).
 #pragma once
 #include <cstdint>
@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <set>
 #include <stdexcept>
@@ -25,8 +26,18 @@ namespace axcm_snap {
 #pragma push_macro("main")
 #undef main
 #define main axcm_snapshot_main
-// ==== BEGIN xqbpb fast/evolve_fast.cpp @ fba637e (verbatim) ====
-// evolve-fast core0 rev 26 = rev 25 + CRLF -> LF for blocks whose every line break is CRLF (key CRLF, default 1, 0 = rev 25; mode bit 7;
+// ==== BEGIN xqbpb fast/evolve_fast.cpp @ model-v1-r31 (verbatim) ====
+// evolve-fast core0 rev 31.1 = rev 31 + bounded encoder output ([ACEAPEX] item 12): Coder carries oend; the encoder stops writing at
+// oend and flags overflow; the pass is then repeated with the guaranteed bound 12 m + 64 (p is clamped to [1, 4095] / 4096, so at most
+// 12 bits per bit); a W1 pass that overflows is not chosen. Archives are unchanged whenever the first buffer suffices.
+// rev 31 = rev 28 + dictionary split and order chosen by the encoder (defaults DL2=1, DORD=2, HFC=1; all 0 = rev 28; DL2: L2 in {free/8, /4, /2}
+// by trial; DORD: 1 by count, 2 alphabetical within each code-length group; HFC: front-coded header words). Decoder loop unchanged.
+// rev 28 = rev 27 + fixed-length record context (key REC, default 1, 0 = rev 27): the encoder finds record regions (stride 8/16/24/32,
+// 4 KiB windows) and sends them; inside them the 8th order takes hash(stride, field, byte i-s, byte i-2s). x86 blocks carry the list;
+// other blocks use mode bits 4+5 (record mode).
+// rev 27 = rev 26 + case transform with an escape byte when no non-letter byte is free (key CASEE, default 1, 0 = rev 26):
+// E 0 literal E, E 1 capital-first, E 2 all-capitals; stream header "E E 0".
+// rev 26 = rev 25 + CRLF -> LF for blocks whose every line break is CRLF (key CRLF, default 1, 0 = rev 25; mode bit 7;
 // coded length written as for the dictionary; the decoder re-inserts CR before every LF at the end).
 // rev 25 = rev 22 + mixer weight set also chosen by the previous byte's class (key MXC, default 1; 4,096 rows). Key S2
 // (second SSE stage, 65,536 rows x 33) stays 0: it gained 0.01 % alone and cost x1.29 -> x1.06 with MXC (probe/judge 30.11). MXC=0, S2=0 = rev 22.
@@ -251,7 +262,7 @@ struct Model {
 };
 
 // ---- the bit path: one byte per iteration, every hot value a local (no member reloads after stores through U8*) ----
-struct Coder { U32 x1 = 0, x2 = 0xffffffff, x = 0; const U8* ip; const U8* iend; U8* op; };
+struct Coder { U32 x1 = 0, x2 = 0xffffffff, x = 0; const U8* ip; const U8* iend; U8* op; U8* oend = nullptr; bool ovf = false; };   // oend: encoder output limit (rev 31.1)
 static const int NROWS = NROWS_ALL;          // mixer rows: c0 | match-length class << 8
 // ADAPT: adaptive mixer (rev 7). ACC: also accumulate, per row, the weights at each use (acc[row*9 + 0..7]) and the uses ([8]).
 static const int NW = 9;                  // mixer lanes used: 7 orders, match, bias
@@ -260,7 +271,7 @@ __attribute__((noinline)) static void code_bytes(Model& m, Coder& cd, const U8* 
   U8* const T1 = m.t1.data(); U8* const T2 = m.t2.data(); U8* const T3 = m.t3.data(); U8* const T4 = m.t4.data();
   U16* const P0 = m.sm[0].p; U16* const P1 = m.sm[1].p; U16* const P2 = m.sm[2].p; U16* const P3 = m.sm[3].p; U16* const P4 = m.sm[4].p; U8* const T5 = m.t5.data(); U16* const P5 = m.sm[5].p; U8* const T6 = m.t6.data(); U16* const P6 = m.sm[6].p; U8* const T7 = m.t7.data();
   int* const W = m.w.data(); U16* const A = m.a1.t.data(); U16* const A2 = m.a2.t.data(); U16* const MP = m.mp;
-  U32 x1 = cd.x1, x2 = cd.x2, x = cd.x; const U8* ip = cd.ip; const U8* const iend = cd.iend; U8* op = cd.op;
+  U32 x1 = cd.x1, x2 = cd.x2, x = cd.x; const U8* ip = cd.ip; const U8* const iend = cd.iend; U8* op = cd.op; U8* const oend = cd.oend; bool ovf = false;
   for (long long k = 0; k < n; ++k) {
     const U32 c1 = m.c4 & 0xFF;
     U8* const s1 = T1 + (c1 << 8); U8* const s2 = T2 + m.b2; U8* const s3 = T3 + m.b3; U8* const s4 = T4 + m.b4; U8* const s5 = T5 + m.b5; U8* const s6 = T6 + m.b6; U8* const s7 = T7 + m.b7;
@@ -301,27 +312,34 @@ __attribute__((noinline)) static void code_bytes(Model& m, Coder& cd, const U8* 
       ap[0] += (t - (int)ap[0]) >> 6; if (S2) ap2[0] += (t - (int)ap2[0]) >> 6;
       c0 = (c0 << 1) | y;
       if (DEC) { while ((x1 >> 24) == (x2 >> 24)) { x1 <<= 8; x2 = x2 << 8 | 0xffu; x = x << 8 | (U32)(ip < iend ? *ip++ : 0xff); } }
-      else { for (U32 top = x1 >> 24; top == (x2 >> 24); top = x1 >> 24) { *op++ = (U8)top; x1 <<= 8; x2 = x2 << 8 | 0xffu; } }
+      else { for (U32 top = x1 >> 24; top == (x2 >> 24); top = x1 >> 24) { if (op < oend) *op++ = (U8)top; else ovf = true; x1 <<= 8; x2 = x2 << 8 | 0xffu; } }
     }
     if (DEC) dst[k] = (U8)c0;
     m.len = len; m.byte_end((U8)c0);
   }
-  cd.x1 = x1; cd.x2 = x2; cd.x = x; cd.ip = ip; cd.op = op;
+  cd.x1 = x1; cd.x2 = x2; cd.x = x; cd.ip = ip; cd.op = op; if (!DEC) cd.ovf = cd.ovf || ovf; (void)oend;
 }
 
 // ---- rev 16b: x86 context as an 8th order, in its own model and bit loop; Model and code_bytes above are rev 15, unchanged ----
 struct ModelX : Model {
   std::vector<U8> t8; U32 b8 = 0; SMap p8; X86 xs;   // b8 starts at 0 (as rev 16: its first base was set before the flag was on)
-  U8 wk = 0; SQL sq;                                   // rev 18: wk 1 = SQLite context in the 8th order
+#ifndef REC
+#define REC 1
+#endif
+  U8 wk = 0; SQL sq;                                   // rev 18: wk 1 = SQLite context in the 8th order; rev 28: wk 3 = record mode (constant outside regions)
+  struct Reg { U32 s, l, st; }; std::vector<Reg> regs; size_t ri = 0;   // rev 28: record regions (positions in the coded stream)
   ModelX() : Model(), t8(1u << HB, 0) {}
-  void byte_end_x(U8 c) { U32 cx; if (wk) { sq.step(c); cx = sq.ctx(); } else { xs.step(c); cx = xs.ctx(); } byte_end(c); const U32 m = (1u << HB) - 1; b8 = (h32(cx, 0x8686u) << 8) & m; for (int l = 0; l < 4; ++l) __builtin_prefetch(&t8[b8 + 64 * l]); }
+  void byte_end_x(U8 c) { U32 cx; if (wk == 1) { sq.step(c); cx = sq.ctx(); } else if (wk == 0) { xs.step(c); cx = xs.ctx(); } else cx = 0x3C3C3C3Cu; byte_end(c);
+    if (REC && !regs.empty()) { const U32 n = (U32)buf.size(); while (ri < regs.size() && n >= regs[ri].s + regs[ri].l) ++ri;
+      if (ri < regs.size() && n >= regs[ri].s) { const U32 st = regs[ri].st, f = (n - regs[ri].s) % st, b1 = n >= st ? buf[n - st] : 0, b2 = n >= 2 * st ? buf[n - 2 * st] : 0;
+        cx = h32(f | st << 8 | b1 << 16 | b2 << 24, 0x5EC0u + st); } } const U32 m = (1u << HB) - 1; b8 = (h32(cx, 0x8686u) << 8) & m; for (int l = 0; l < 4; ++l) __builtin_prefetch(&t8[b8 + 64 * l]); }
 };
 template <bool DEC, bool ADAPT, bool ACC>
 __attribute__((noinline)) static void code_bytes_x86(ModelX& m, Coder& cd, const U8* src, U8* dst, long long n, long long* acc) {
   U8* const T1 = m.t1.data(); U8* const T2 = m.t2.data(); U8* const T3 = m.t3.data(); U8* const T4 = m.t4.data();
   U16* const P0 = m.sm[0].p; U16* const P1 = m.sm[1].p; U16* const P2 = m.sm[2].p; U16* const P3 = m.sm[3].p; U16* const P4 = m.sm[4].p; U8* const T5 = m.t5.data(); U16* const P5 = m.sm[5].p; U8* const T6 = m.t6.data(); U16* const P6 = m.sm[6].p; U8* const T7 = m.t7.data(); U16* const P7 = m.p8.p; U8* const T8 = m.t8.data();
   int* const W = m.w.data(); U16* const A = m.a1.t.data(); U16* const A2 = m.a2.t.data(); U16* const MP = m.mp;
-  U32 x1 = cd.x1, x2 = cd.x2, x = cd.x; const U8* ip = cd.ip; const U8* const iend = cd.iend; U8* op = cd.op;
+  U32 x1 = cd.x1, x2 = cd.x2, x = cd.x; const U8* ip = cd.ip; const U8* const iend = cd.iend; U8* op = cd.op; U8* const oend = cd.oend; bool ovf = false;
   for (long long k = 0; k < n; ++k) {
     const U32 c1 = m.c4 & 0xFF;
     U8* const s1 = T1 + (c1 << 8); U8* const s2 = T2 + m.b2; U8* const s3 = T3 + m.b3; U8* const s4 = T4 + m.b4; U8* const s5 = T5 + m.b5; U8* const s6 = T6 + m.b6; U8* const s7 = T7 + m.b7; U8* const s8 = T8 + m.b8;
@@ -362,12 +380,12 @@ __attribute__((noinline)) static void code_bytes_x86(ModelX& m, Coder& cd, const
       ap[0] += (t - (int)ap[0]) >> 6; if (S2) ap2[0] += (t - (int)ap2[0]) >> 6;
       c0 = (c0 << 1) | y;
       if (DEC) { while ((x1 >> 24) == (x2 >> 24)) { x1 <<= 8; x2 = x2 << 8 | 0xffu; x = x << 8 | (U32)(ip < iend ? *ip++ : 0xff); } }
-      else { for (U32 top = x1 >> 24; top == (x2 >> 24); top = x1 >> 24) { *op++ = (U8)top; x1 <<= 8; x2 = x2 << 8 | 0xffu; } }
+      else { for (U32 top = x1 >> 24; top == (x2 >> 24); top = x1 >> 24) { if (op < oend) *op++ = (U8)top; else ovf = true; x1 <<= 8; x2 = x2 << 8 | 0xffu; } }
     }
     if (DEC) dst[k] = (U8)c0;
     m.len = len; m.byte_end_x((U8)c0);
   }
-  cd.x1 = x1; cd.x2 = x2; cd.x = x; cd.ip = ip; cd.op = op;
+  cd.x1 = x1; cd.x2 = x2; cd.x = x; cd.ip = ip; cd.op = op; if (!DEC) cd.ovf = cd.ovf || ovf; (void)oend;
 }
 
 // x86 E8/E9 filter: after a byte E8/E9 the next 4 bytes (LE) are a relative displacement; if it is in the signed 25-bit range it becomes
@@ -423,10 +441,20 @@ static void rip_filter(U8* b, size_t n, bool fwd) {
 // Words = maximal runs of ASCII letters, length 2..32, case kept. B: dictionary from the block, in-band header. F: fixed list.
 static inline bool is_letter(U8 c) { return (U8)((c | 32) - 'a') < 26; }
 struct WordDict { std::vector<U8> U; int L2 = 0; std::vector<std::string> w1, w2; };
+#ifndef DL2
+#define DL2 1
+#endif
+#ifndef DORD
+#define DORD 2
+#endif
+#ifndef HFC
+#define HFC 1
+#endif
+static int g_l2_div = 4;   // rev 31: lead-byte share free / g_l2_div (encoder trial)
 static void dict_codes(const U8* b, size_t n, WordDict& d) {   // U and L2 for this block
   bool seen[256] = {false}; for (size_t i = 0; i < n; ++i) seen[b[i]] = true;
   d.U.clear(); for (int c = 0; c < 256; ++c) if (!seen[c]) d.U.push_back((U8)c);
-  d.L2 = d.U.size() >= 2 ? (int)std::max<size_t>(1, d.U.size() / 4) : 0;
+  d.L2 = d.U.size() >= 2 ? (int)std::min<size_t>(d.U.size() - 1, std::max<size_t>(1, d.U.size() / g_l2_div)) : 0;
 }
 template <class F> static void for_runs(const U8* b, size_t n, F f) {   // f(start, len) for every maximal letter run
   for (size_t i = 0; i < n;) { if (!is_letter(b[i])) { ++i; continue; } size_t j = i; while (j < n && is_letter(b[j])) ++j; f(i, j - i); i = j; }
@@ -442,6 +470,9 @@ static void rank_words(const U8* b, size_t n, size_t n1, size_t n2, std::vector<
   for (auto& kv : cnt) if (kv.second >= 4 && kv.first.size() >= 3 && !used.count(kv.first)) c2.push_back({-(kv.second * (long long)(kv.first.size() - 2)), kv.first});
   std::sort(c2.begin(), c2.end());
   for (auto& e : c2) { if (w2.size() >= n2) break; w2.push_back(e.second); }
+  if (DORD == 1) { auto by = [&](const std::string& a, const std::string& b2) { const long long x = cnt[a], y = cnt[b2]; return x != y ? x > y : a < b2; };
+                   std::sort(w1.begin(), w1.end(), by); std::sort(w2.begin(), w2.end(), by); }
+  if (DORD == 2) { std::sort(w1.begin(), w1.end()); std::sort(w2.begin(), w2.end()); }
 }
 #ifdef DICT_FIXED
 #include "dict_fixed.inc"   // FIXED_WORDS: '\n'-separated list, ranked by the same rule on old-DEV text_8m (not DEV-2)
@@ -469,9 +500,11 @@ static bool dict_encode(const std::vector<U8>& in, std::vector<U8>& out) {
   out.clear(); out.resize(32, 0); for (U8 c : d.U) out[c >> 3] |= (U8)(1 << (c & 7));
   out.push_back((U8)d.L2);
 #ifndef DICT_FIXED
-  put_varint(out, d.w1.size()); put_varint(out, d.w2.size());
-  for (auto& w : d.w1) { out.insert(out.end(), w.begin(), w.end()); out.push_back('\n'); }
-  for (auto& w : d.w2) { out.insert(out.end(), w.begin(), w.end()); out.push_back('\n'); }
+  const bool fc = HFC && DORD == 2;
+  put_varint(out, HFC ? (d.w1.size() << 1 | (size_t)fc) : d.w1.size()); put_varint(out, d.w2.size());
+  for (const std::vector<std::string>* L : {&d.w1, &d.w2}) { std::string pv;
+    for (auto& w : *L) { size_t k = 0; if (fc) { while (k < 255 && k < w.size() && k < pv.size() && w[k] == pv[k]) ++k; out.push_back((U8)k); }
+      out.insert(out.end(), w.begin() + k, w.end()); out.push_back('\n'); pv = w; } }
 #endif
   size_t last = 0;
   for_runs(in.data(), in.size(), [&](size_t s, size_t l) {
@@ -487,10 +520,32 @@ static bool dict_encode(const std::vector<U8>& in, std::vector<U8>& out) {
 #define CASEX 1
 #endif
 // rev 22: case transform. Letter runs as in the dictionary (maximal ASCII letter runs); mixed-case runs stay as they are.
+#ifndef CASEE
+#define CASEE 1
+#endif
+static bool cap_encode_esc(const std::vector<U8>& in, std::vector<U8>& out) {   // rev 27: no free byte -> escape byte E
+  size_t cnt[256] = {0}; for (U8 c : in) ++cnt[c];
+  int E = -1; for (int c = 1; c < 256; ++c) if (!is_letter((U8)c) && (E < 0 || cnt[c] < cnt[E])) E = c;
+  if (E < 0) return false;
+  out.clear(); out.reserve(in.size() + in.size() / 8 + 3); out.push_back((U8)E); out.push_back((U8)E); out.push_back(0);
+  size_t last = 0;
+  auto lit = [&](size_t a, size_t b) { for (size_t i = a; i < b; ++i) { out.push_back(in[i]); if (in[i] == E) out.push_back(0); } };
+  for_runs(in.data(), in.size(), [&](size_t s, size_t l) {
+    lit(last, s); last = s + l;
+    const U8* w = in.data() + s; bool allup = l >= 2, restlow = true;
+    for (size_t k = 0; k < l; ++k) if (w[k] >= 'a') { allup = false; break; }
+    for (size_t k = 1; k < l; ++k) if (w[k] < 'a') { restlow = false; break; }
+    if (allup) { out.push_back((U8)E); out.push_back(2); for (size_t k = 0; k < l; ++k) out.push_back((U8)(w[k] | 32)); }
+    else if (w[0] < 'a' && restlow) { out.push_back((U8)E); out.push_back(1); out.push_back((U8)(w[0] | 32)); out.insert(out.end(), w + 1, w + l); }
+    else out.insert(out.end(), w, w + l);
+  });
+  lit(last, in.size());
+  return true;
+}
 static bool cap_encode(const std::vector<U8>& in, std::vector<U8>& out) {
   bool seen[256] = {false}; for (U8 c : in) seen[c] = true;
   int M = -1; for (int c = 1; c < 256 && M < 0; ++c) if (!seen[c] && !is_letter((U8)c)) M = c;
-  if (M < 0) return false;
+  if (M < 0) return CASEE ? cap_encode_esc(in, out) : false;
   out.clear(); out.reserve(in.size() + in.size() / 8 + 1); out.push_back((U8)M);
   size_t last = 0;
   for_runs(in.data(), in.size(), [&](size_t s, size_t l) {
@@ -505,8 +560,23 @@ static bool cap_encode(const std::vector<U8>& in, std::vector<U8>& out) {
   out.insert(out.end(), in.begin() + last, in.end());
   return true;
 }
+static bool cap_decode_esc(const std::vector<U8>& in, std::vector<U8>& out) {
+  const U8 E = in[0]; const size_t n = in.size(); out.clear(); out.reserve(n);
+  for (size_t i = 3; i < n;) {
+    if (in[i] != E) { out.push_back(in[i++]); continue; }
+    if (i + 1 >= n) return false; const U8 k = in[i + 1]; i += 2;
+    if (k == 0) { out.push_back(E); continue; }
+    if (i >= n || !is_letter(in[i])) return false;
+    if (k == 1) out.push_back((U8)(in[i++] & 0xDF));
+    else if (k == 2) { while (i < n && is_letter(in[i])) out.push_back((U8)(in[i++] & 0xDF)); }
+    else return false;
+  }
+  return true;
+}
 static bool cap_decode(const std::vector<U8>& in, std::vector<U8>& out) {
-  if (in.empty()) return false; const U8 M = in[0]; const size_t n = in.size(); out.clear(); out.reserve(n);
+  if (in.empty()) return false;
+  if (in.size() >= 3 && in[1] == in[0] && in[2] == 0) return cap_decode_esc(in, out);
+  const U8 M = in[0]; const size_t n = in.size(); out.clear(); out.reserve(n);
   for (size_t i = 1; i < n;) {
     if (in[i] != M) { out.push_back(in[i++]); continue; }
     if (i + 1 < n && in[i + 1] == M) { i += 2; if (i >= n || !is_letter(in[i])) return false; while (i < n && is_letter(in[i])) out.push_back((U8)(in[i++] & 0xDF)); }
@@ -531,8 +601,9 @@ static bool dict_decode(const std::vector<U8>& in, std::vector<U8>& out) {
 #ifdef DICT_FIXED
   fixed_words(n1, n2, d.w1, d.w2);
 #else
-  const size_t k1 = get_varint(p), k2 = get_varint(p); if (k1 > n1 || k2 > n2) return false;
-  auto rd = [&](std::vector<std::string>& v, size_t k) { for (size_t i = 0; i < k; ++i) { const U8* s = p; while (p < end && *p != '\n') ++p; v.emplace_back((const char*)s, p - s); ++p; } };
+  const size_t k1v = get_varint(p); const bool fc = HFC && (k1v & 1); const size_t k1 = HFC ? k1v >> 1 : k1v, k2 = get_varint(p); if (k1 > n1 || k2 > n2) return false;
+  auto rd = [&](std::vector<std::string>& v, size_t k) { std::string pv; for (size_t i = 0; i < k; ++i) { size_t pre = 0; if (fc) { if (p >= end) return; pre = *p++; if (pre > pv.size()) pre = pv.size(); }
+      const U8* s = p; while (p < end && *p != '\n') ++p; std::string w = pv.substr(0, pre) + std::string((const char*)s, p - s); v.push_back(w); pv = w; ++p; } };
   rd(d.w1, k1); rd(d.w2, k2);
 #endif
   int idx[256]; for (int c = 0; c < 256; ++c) idx[c] = -1; for (size_t k = 0; k < d.U.size(); ++k) idx[d.U[k]] = (int)k;
@@ -623,6 +694,19 @@ static bool esc_decode(const std::vector<U8>& in, std::vector<U8>& out) {
   return true;
 }
 
+// rev 28: record regions: 4 KiB windows whose dominant stride s (share of bytes equal to the byte s earlier) is >= 30 % and >= 8 points
+// above every stride that does not divide s; adjacent windows with the same stride merge.
+static void find_regions(const std::vector<U8>& d, std::vector<ModelX::Reg>& out) {
+  out.clear(); const size_t W = 4096, n = d.size(); static const U32 S[4] = {8, 16, 24, 32};
+  for (size_t w0 = W; w0 + W <= n; w0 += W) {
+    U32 eq[4]; for (int k = 0; k < 4; ++k) { U32 e = 0; const U32 st = S[k]; for (size_t i = w0; i < w0 + W; ++i) e += d[i] == d[i - st]; eq[k] = e; }
+    int b = 0; for (int k = 1; k < 4; ++k) if (eq[k] > eq[b]) b = k;
+    U32 oth = 0; for (int k = 0; k < 4; ++k) if (k != b && S[b] % S[k] != 0 && eq[k] > oth) oth = eq[k];
+    if (eq[b] * 100 < 30 * W || (eq[b] - oth) * 100 < 8 * W || eq[b] < oth) continue;
+    if (!out.empty() && out.back().st == S[b] && out.back().s + out.back().l == w0) out.back().l += (U32)W; else out.push_back({(U32)w0, (U32)W, S[b]});
+  }
+}
+static void put_regions(std::vector<U8>& o, const std::vector<ModelX::Reg>& r) { put_varint(o, r.size()); U32 last = 0; for (auto& x : r) { put_varint(o, x.s - last); put_varint(o, x.l); put_varint(o, x.st); last = x.s + x.l; } }
 static std::vector<U8> read_all(const char* fn) {
   std::vector<U8> v; FILE* f = fopen(fn, "rb"); if (!f) return v;
   fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); v.resize(sz > 0 ? (size_t)sz : 0);
@@ -641,12 +725,15 @@ int main(int argc, char** argv) {
     if (CRLF && pure_crlf(in)) { std::vector<U8> s2; s2.reserve(in.size()); for (U8 c : in) if (c != '\r') s2.push_back(c); in.swap(s2); crlf = true; }
     const char* force = getenv("EVF_MODE");        // test switch: "0" / "1" forces the mixer mode
     const char* forcet = getenv("EVF_TRANSFORM");  // test switch: "0" plain, "1" E8/E9, "2" dictionary, "3" E8/E9 + x86 context
-    auto adaptive = [&](const std::vector<U8>& src, std::vector<long long>& acc, int xc) {   // xc: 0 none, 1 x86 context, 2 SQLite context
+    auto adaptive = [&](const std::vector<U8>& src, std::vector<long long>& acc, int xc, const std::vector<ModelX::Reg>* rg = nullptr) {   // xc: 0 none, 1 x86 context, 2 SQLite context, 3 record mode; regions in arg rg
       const long long m = (long long)src.size();
-      std::vector<U8> o((size_t)m + (size_t)m / 4 + 64); Coder c0; c0.op = o.data();
-      if (xc) { ModelX* m0 = new ModelX(); m0->wk = xc == 2; m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 11, 0); code_bytes_x86<false, true, true>(*m0, c0, src.data(), nullptr, m, acc.data()); delete m0; }
+      for (int pass = 0; ; ++pass) {   // rev 31.1: second pass only if the first buffer overflowed
+      const size_t cap = pass == 0 ? (size_t)m + (size_t)m / 4 + 64 : (size_t)m * 12 + 64;
+      std::vector<U8> o(cap); Coder c0; c0.op = o.data(); c0.oend = o.data() + cap - 8;
+      if (xc) { ModelX* m0 = new ModelX(); m0->wk = xc == 2 ? 1 : xc == 3 ? 3 : 0; if (rg) m0->regs = *rg; m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 11, 0); code_bytes_x86<false, true, true>(*m0, c0, src.data(), nullptr, m, acc.data()); delete m0; }
       else { Model* m0 = new Model(); m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 10, 0); code_bytes<false, true, true>(*m0, c0, src.data(), nullptr, m, acc.data()); delete m0; }
-      *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255; o.resize((size_t)(c0.op - o.data())); return o; };
+      if (c0.ovf && pass == 0) continue;
+      *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255; o.resize((size_t)(c0.op - o.data())); return o; } };
     std::vector<U8> best_src, best_o; std::vector<long long> best_acc; int best_t = -1; size_t sz[5] = {0, 0, 0, 0, 0}; int esc_kind = 0, best_esc = 0; bool e8_changed = false;
     for (int t = 0; t < (CASEX ? 5 : 4); ++t) {
       if (forcet && forcet[0] - '0' != t) continue;
@@ -654,7 +741,13 @@ int main(int argc, char** argv) {
       if (t == 0) src = in;
       else if (t == 1 || t == 3) { src = in; e8e9(src.data(), src.size(), true); if (RIP) rip_filter(src.data(), src.size(), true); if (t == 1) e8_changed = src != in; else if (!e8_changed && !forcet) continue; }   // x86 context only where E8/E9 found calls
       else if (t == 2 || t == 4) { bool ok = false; esc_kind = 0; std::vector<U8> cin; if (t == 4 && !cap_encode(in, cin)) continue; const std::vector<U8>& din = t == 4 ? cin : in;
-        if (DX_HYB && dict_encode(din, src)) ok = true; else if (esc_encode(din, src)) { ok = true; esc_kind = 1; } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, src)) ok = true;
+        if (DL2 && DX_HYB) {   // rev 31: try three lead-byte shares, keep the smallest coded size
+          size_t bsz = 0; std::vector<U8> bsrc; int bdiv = 4;
+          for (int dv : {8, 4, 2}) { g_l2_div = dv; std::vector<U8> s2; if (!dict_encode(din, s2)) continue; std::vector<long long> a2; const size_t z = adaptive(s2, a2, 0).size();
+            if (bsrc.empty() || z < bsz) { bsz = z; bsrc.swap(s2); bdiv = dv; } }
+          g_l2_div = 4; if (!bsrc.empty()) { src.swap(bsrc); ok = true; (void)bdiv; }
+        }
+        if (ok) ; else if (DX_HYB && dict_encode(din, src)) ok = true; else if (esc_encode(din, src)) { ok = true; esc_kind = 1; } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, src)) ok = true;
         if (!ok) continue; }
       std::vector<long long> acc; std::vector<U8> o = adaptive(src, acc, t == 3); sz[t] = o.size() + 9 + (t == 2 || t == 4 ? 8 : 0);
       if (t == 3 && !forcet && !(sz[1] > 0 && sz[3] * 100 <= sz[1] * 99)) continue;   // x86 flag only if >= 1 % smaller than the E8/E9 variant
@@ -667,10 +760,22 @@ int main(int argc, char** argv) {
       std::vector<long long> acc; std::vector<U8> o = adaptive(in, acc, 2); szq = o.size() + 9;
       if ((forceq && forceq[0] == '1') || szq * 100 <= sz[best_t] * 99) { qc = true; best_t = 0; best_esc = 0; best_src = in; best_o.swap(o); best_acc.swap(acc); }
     }
-    const long long m = (long long)best_src.size(); const bool xc = best_t == 3 || qc; const int nw = NW + (xc ? 1 : 0);
+    // rev 28: record regions on the coded stream; x86 blocks keep them if smaller, other blocks switch to record mode if >= 1 % smaller
+    std::vector<ModelX::Reg> regs; bool rc = false; const char* forcer = getenv("EVF_REC");
+    if (REC && !qc && !(forcer && forcer[0] == '0')) {
+      find_regions(best_src, regs);
+      if (!regs.empty()) {
+        std::vector<long long> acc; std::vector<U8> o = adaptive(best_src, acc, best_t == 3 ? 1 : 3, &regs);
+        const size_t szr = o.size() + 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0);
+        const bool keep = (forcer && forcer[0] == '1') || (best_t == 3 ? szr < sz[best_t] : szr * 100 <= sz[best_t] * 99);
+        if (keep) { best_o.swap(o); best_acc.swap(acc); rc = best_t != 3; } else regs.clear();
+      }
+    }
+    std::vector<U8> rgh; if (REC && (best_t == 3 || rc)) put_regions(rgh, regs);
+    const long long m = (long long)best_src.size(); const bool xc = best_t == 3 || qc || rc; const int nw = NW + (xc ? 1 : 0);
     std::vector<U8> o1;
     if (!force || force[0] == '1') {
-      Model* mm = xc ? new ModelX() : new Model(); Coder cd; mm->buf.reserve(m + 8); const int as = xc ? 11 : 10; if (qc) static_cast<ModelX*>(mm)->wk = 1;
+      Model* mm = xc ? new ModelX() : new Model(); Coder cd; mm->buf.reserve(m + 8); const int as = xc ? 11 : 10; if (qc) static_cast<ModelX*>(mm)->wk = 1; if (rc) static_cast<ModelX*>(mm)->wk = 3; if (xc && !qc) static_cast<ModelX*>(mm)->regs = regs;
       o1.assign(NROWS / 8, 0);
       for (int r = 0; r < NROWS; ++r) {
         const long long* a = &best_acc[(size_t)r * as]; if (a[as - 1] == 0) continue;
@@ -682,21 +787,26 @@ int main(int argc, char** argv) {
           mm->w[(size_t)r * NIN + i] = (int)qs * 16;
         }
       }
-      const size_t h = o1.size(); o1.resize(h + (size_t)m + (size_t)m / 4 + 64); cd.op = o1.data() + h;
+      const size_t h = o1.size(); o1.resize(h + (size_t)m + (size_t)m / 4 + 64); cd.op = o1.data() + h; cd.oend = o1.data() + o1.size() - 8;
       if (xc) code_bytes_x86<false, false, false>(*static_cast<ModelX*>(mm), cd, best_src.data(), nullptr, m, nullptr); else code_bytes<false, false, false>(*mm, cd, best_src.data(), nullptr, m, nullptr);
       *cd.op++ = (U8)(cd.x1 >> 24); *cd.op++ = 255; *cd.op++ = 255; *cd.op++ = 255; o1.resize((size_t)(cd.op - o1.data())); if (xc) delete static_cast<ModelX*>(mm); else delete mm;
+      if (cd.ovf) { if (force && force[0] == '1') return 6; o1.clear(); }   // rev 31.1: an overflowing W1 pass is not chosen
     }
     const int mode = force ? force[0] - '0' : (!o1.empty() && o1.size() < best_o.size() ? 1 : 0);
-    const std::vector<U8>& o = mode ? o1 : best_o; const U8 mb = (U8)(mode | (best_t == 1 || best_t == 3) << 1 | (best_t == 2 || best_t == 4) << 2 | best_esc << 3 | (int)(best_t == 3) << 4 | (int)qc << 5 | (int)(best_t == 4) << 6 | (int)crlf << 7);
-    fwrite(&n, 8, 1, out); fwrite(&mb, 1, 1, out); if (best_t == 2 || best_t == 4 || crlf) fwrite(&m, 8, 1, out); fwrite(o.data(), 1, o.size(), out);
+    const std::vector<U8>& o = mode ? o1 : best_o; const U8 mb = (U8)(mode | (best_t == 1 || best_t == 3) << 1 | (best_t == 2 || best_t == 4) << 2 | best_esc << 3 | (int)(best_t == 3 || rc) << 4 | (int)(qc || rc) << 5 | (int)(best_t == 4) << 6 | (int)crlf << 7);
+    fwrite(&n, 8, 1, out); fwrite(&mb, 1, 1, out); if (best_t == 2 || best_t == 4 || crlf) fwrite(&m, 8, 1, out); if (!rgh.empty()) fwrite(rgh.data(), 1, rgh.size(), out); fwrite(o.data(), 1, o.size(), out);
     fprintf(stderr, "transform %d mode %d sql %d (%zu)  plain %zu  e8e9 %zu  dict %zu  e8e9+x86 %zu  case+dict %zu  (dict-transformed length %lld of %lld)  fixed-weights %zu\n", best_t, mode, (int)qc, szq, sz[0], sz[1], sz[2], sz[3], sz[4],
             (best_t == 2 || best_t == 4) ? m : -1LL, n, o1.empty() ? (size_t)0 : o1.size() + 9 + ((best_t == 2 || best_t == 4) ? 8 : 0));
   } else {
     long long n = 0; if (in.size() < 9) return 3; memcpy(&n, in.data(), 8); const int mode = in[8] & 1, filt = in[8] >> 1 & 1, dict = in[8] >> 2 & 1, escd = in[8] >> 3 & 1, xc = in[8] >> 4 & 1;
-    const int crlfd = in[8] >> 7 & 1; if (((in[8] >> 5) & 1 && (in[8] & 0x5E)) || ((in[8] >> 6) & 1 && !((in[8] >> 2) & 1))) return 3; const int capd = in[8] >> 6 & 1; const int qcd = in[8] >> 5 & 1; const int nw = NW + (xc | qcd);
+    const int crlfd = in[8] >> 7 & 1; const int recd = (in[8] >> 4 & 1) && (in[8] >> 5 & 1); if (((in[8] >> 5) & 1 && !recd && (in[8] & 0x5E)) || ((in[8] >> 6) & 1 && !((in[8] >> 2) & 1))) return 3; const int capd = in[8] >> 6 & 1; const int qcd = (in[8] >> 5 & 1) && !recd; const int nw = NW + (xc | qcd);
     long long m = n; const U8* q = in.data() + 9;
     if (dict || crlfd) { if (in.size() < 17) return 3; memcpy(&m, q, 8); q += 8; }
-    Model* mm = (xc | qcd) ? new ModelX() : new Model(); Coder cd; mm->buf.reserve(m + 8); if (qcd) static_cast<ModelX*>(mm)->wk = 1;
+    std::vector<ModelX::Reg> regs;
+    if (REC && xc && !qcd) { const U8* qe = in.data() + in.size(); if (q >= qe) return 3; const size_t k = get_varint(q); if (k > (size_t)m / 4096 + 1) return 3; U32 last = 0;
+      for (size_t i = 0; i < k; ++i) { if (q + 3 > qe) return 3; const U32 d = (U32)get_varint(q), l = (U32)get_varint(q), st = (U32)get_varint(q);
+        if (st == 0 || st > 64 || l == 0 || (long long)last + d + l > m) return 3; regs.push_back({last + d, l, st}); last += d + l; } }
+    Model* mm = (xc | qcd) ? new ModelX() : new Model(); Coder cd; mm->buf.reserve(m + 8); if (qcd) static_cast<ModelX*>(mm)->wk = 1; if (recd) static_cast<ModelX*>(mm)->wk = 3; if (xc && !qcd) static_cast<ModelX*>(mm)->regs = regs;
     if (mode == 1) {
       if ((size_t)(in.data() + in.size() - q) < (size_t)(NROWS / 8)) return 3;
       const U8* h = q; q += NROWS / 8;
@@ -717,35 +827,31 @@ int main(int argc, char** argv) {
   fclose(out); return 0;
 }
 
-// ==== END xqbpb fast/evolve_fast.cpp @ fba637e (verbatim) ====
+// ==== END xqbpb fast/evolve_fast.cpp @ model-v1-r31 (verbatim) ====
 #undef main
 #pragma pop_macro("main")
 }   // namespace axcm_snap
 
-// ---- contract section (docs/CM-1.md 2a) for the development snapshot rev 26 -------------------------------------------
-// Written in ACEAPEX from rev 26's own main() (the c and d paths) on memory buffers instead of files, with bounded parsing:
-// every read is checked against the block, every write against n, m against axcm_m_bound(n), the W1 weights against the
-// bytes left, the dictionary / escape / case decoders against n as they go, and varints against the block end and 2^32.
-// The coded bytes are rev 26's: axcm_encode_block writes exactly what rev 26 writes after its n / mode / m header, and
-// axcm_decode_block reads what rev 26 reads. No test switch (EVF_MODE, EVF_TRANSFORM, EVF_SQL) is read here.
-// A later snapshot replaces the whole file, contract section included (TRINITY item 11).
+// ---- contract section (docs/CM-1.md 2a) for model v1 = xqbpb core0 rev 31.1 (tag model-v1-r31) --------------------------
+// Written in ACEAPEX from rev 31.1's own main() (the c and d paths) on memory buffers instead of files, with bounded parsing:
+// every read is checked against the block, every write against n, m against axcm_m_bound(n), the record regions and the W1
+// weights against the bytes left, the dictionary / escape / case decoders against the buffer budget as they go, header
+// words against 32 bytes (the encoder's words are 2..32 letters; rev 31's front coding would otherwise let a word grow without
+// bound), varints against the block end and 2^32. The coded bytes are rev 31.1's: axcm_encode_block writes exactly what rev
+// 31.1 writes after its n / mode / m header, axcm_decode_block reads what rev 31.1 reads. No test switch (EVF_MODE,
+// EVF_TRANSFORM, EVF_SQL, EVF_REC) is read here. The snapshot's one mutable global, g_l2_div (the encoder's dictionary-split
+// trial, rev 31), is set and read under a mutex: aceapex encodes blocks on several threads.
+// A later snapshot replaces the whole file, contract section included.
+#include <mutex>
 namespace axcm {
 using namespace axcm_snap;
 
-constexpr const char* AXCM_SNAPSHOT = "xqbpb core0 rev 26 fba637e (development snapshot)";
-// model state of one block decoder: heap of new ModelX after init_tables (mallinfo2, g++ -O2) + sizeof(ModelX), measured 30.11
-constexpr size_t AXCM_MODEL_BYTES = 38213104u + 5432u;
+constexpr const char* AXCM_SNAPSHOT = "xqbpb core0 rev 31.1 (model-v1-r31, 5446313)";
+// model state of one block decoder: heap of new ModelX after init_tables (mallinfo2, g++ -O2) + sizeof(ModelX), measured 01.12
+constexpr size_t AXCM_MODEL_BYTES = 38213136u + 5464u;
 constexpr unsigned AXCM_HB = 22;
 
-// Coder output buffer (ACEAPEX hardening, 30.11): the snapshot's Coder writes through op with no bound and rev 26 sizes
-// the buffer m + m/4 + 64. Its probabilities are clamped to [1, 4095] / 4096, so a coded bit costs at most ~12 bits, but an
-// input built against this deterministic model can approach that: 12 bytes per byte, past m + m/4 + 64. The buffer here is
-// 16 m + 1024 bytes from malloc without zeroing (pages never written are not committed), checked after coding. The coded
-// bytes do not depend on the buffer's size.
-struct CodeBuf { U8* p = nullptr; size_t cap = 0; explicit CodeBuf(size_t m) : cap(16 * m + 1024) { p = (U8*)malloc(cap); if (!p) throw std::bad_alloc(); }
-    ~CodeBuf() { free(p); } CodeBuf(const CodeBuf&) = delete; CodeBuf& operator=(const CodeBuf&) = delete; };
-// Owner of a Model or a ModelX: Model has no virtual destructor, so a ModelX is deleted as a ModelX (as rev 26's main does)
-// - a unique_ptr<Model> holding a ModelX would be undefined and leak its 8th-order table (found by api_fuzz under ASan, 01.12)
+// Owner of a Model or a ModelX: Model has no virtual destructor, so a ModelX is deleted as a ModelX (as rev 31.1's main does)
 struct MPtr { Model* p = nullptr; bool x = false;
     explicit MPtr(bool ex) : p(ex ? static_cast<Model*>(new ModelX()) : new Model()), x(ex) {}
     ~MPtr() { reset(); }
@@ -755,59 +861,79 @@ struct MPtr { Model* p = nullptr; bool x = false;
 enum : unsigned { M_W1 = 1, M_E8 = 2, M_DICT = 4, M_ESC = 8, M_X86 = 16, M_SQL = 32, M_CASE = 64, M_CRLF = 128 };
 
 inline void axcm_init() { static const bool once = (init_tables(), true); (void)once; }
+inline std::mutex& l2_mutex() { static std::mutex m; return m; }
 
 // m (the length the model codes) for an n-byte block: the case transform at most doubles (a marker per single capital), the
 // dictionaries add at most their word list (<= 16 640 words of <= 32 B + separators + headers)
 inline size_t axcm_m_bound(size_t n) { return 2 * n + n / 128 + (1u << 20); }
 
-// a mode rev 26's decoder accepts (its own two rules) and a block long enough for its fixed fields
-inline bool mode_ok(unsigned md) { return !((md & M_SQL) && (md & 0x5E)) && !((md & M_CASE) && !(md & M_DICT)); }
+// a mode rev 31.1's decoder accepts: bits 4 + 5 together = record mode; bit 5 alone (SQLite context) with none of 1-4, 6; case
+// only with the dictionary
+inline bool mode_ok(unsigned md) { const bool recd = (md & M_X86) && (md & M_SQL);
+    return !((md & M_SQL) && !recd && (md & 0x5E)) && !((md & M_CASE) && !(md & M_DICT)); }
 
-struct BlkHdr { unsigned mode; size_t m; size_t hdr; };   // hdr = bytes before the W1 / coded part
-inline bool parse_hdr(const uint8_t* blk, size_t len, size_t n, BlkHdr& h) {
-    if (len < 1) return false; h.mode = blk[0]; if (!mode_ok(h.mode)) return false;
-    h.m = n; h.hdr = 1;
-    if (h.mode & (M_DICT | M_CRLF)) { if (len < 5) return false;
-        h.m = (size_t)(blk[1] | (uint32_t)blk[2] << 8 | (uint32_t)blk[3] << 16 | (uint32_t)blk[4] << 24); h.hdr = 5; }
-    if (h.m > axcm_m_bound(n)) return false;
-    if (!(h.mode & (M_DICT | M_CRLF)) && h.m != n) return false;
-    if ((h.mode & M_CRLF) && !(h.mode & M_DICT) && h.m > n) return false;   // removing CRs only shortens
-    return true;
-}
-
-// Block buffers of this decoder (docs/CM-1.md 3), in two stages:
-//   stage 1 (the model is live): the model's history (m + 8) and its output m, unless the model writes the block itself
-//   stage 2 (the model is freed): the model output m, the dictionary output (its length d), the case output (n)
-// The encoder writes the exact max(stage 1, stage 2) of each block (axcm_encode_block's need); the decoder checks stage 1
-// from the block header before allocating anything and keeps stage 2 inside the budget as it decodes (the dictionary
-// output may not exceed budget - m - (case ? n : 0)).
-inline size_t axcm_stage1_bytes(size_t n, const uint8_t* blk, size_t len) {
-    BlkHdr h; if (!parse_hdr(blk, len, n, h)) return 0;
-    const bool direct = !(h.mode & (M_DICT | M_CRLF));
-    return (h.m + 8) + (direct ? 0 : h.m);
-}
-
-// bounded varint: at most 5 groups (< 2^35), never past end
+// bounded varint: at most 5 groups (< 2^35), never past end, value <= 2^32 - 1
 inline bool varint(const uint8_t*& p, const uint8_t* end, size_t& v) {
     v = 0; for (int s = 0; s < 35; s += 7) { if (p >= end) return false; const uint8_t b = *p++; v |= (size_t)(b & 127) << s;
         if (!(b & 128)) return v <= 0xFFFFFFFFu; }
     return false;
 }
 
-// rev 26 dict_decode with bounds: the word list is read inside [p, end), the output never exceeds lim bytes
+struct BlkHdr { unsigned mode; size_t m; size_t hdr; std::vector<ModelX::Reg> regs; };   // hdr = bytes before the W1 / coded part
+inline bool parse_hdr(const uint8_t* blk, size_t len, size_t n, BlkHdr& h) {
+    if (len < 1) return false; h.mode = blk[0]; if (!mode_ok(h.mode)) return false;
+    h.m = n; h.hdr = 1; h.regs.clear();
+    if (h.mode & (M_DICT | M_CRLF)) { if (len < 5) return false;
+        h.m = (size_t)(blk[1] | (uint32_t)blk[2] << 8 | (uint32_t)blk[3] << 16 | (uint32_t)blk[4] << 24); h.hdr = 5; }
+    if (h.m > axcm_m_bound(n)) return false;
+    if (!(h.mode & (M_DICT | M_CRLF)) && h.m != n) return false;
+    if ((h.mode & M_CRLF) && !(h.mode & M_DICT) && h.m > n) return false;   // removing CRs only shortens
+    const bool recd = (h.mode & M_X86) && (h.mode & M_SQL), xc = h.mode & M_X86, qcd = (h.mode & M_SQL) && !recd;
+    if (REC && xc && !qcd) {   // rev 28 record regions: k, then (gap, length, stride) per region, in coded-stream positions
+        const uint8_t* q = blk + h.hdr; const uint8_t* qe = blk + len; size_t k;
+        if (!varint(q, qe, k) || k > h.m / 4096 + 1) return false;
+        uint64_t last = 0; h.regs.reserve(k);
+        for (size_t i = 0; i < k; ++i) { size_t d, l, st; if (!varint(q, qe, d) || !varint(q, qe, l) || !varint(q, qe, st)) return false;
+            if (st == 0 || st > 64 || l == 0 || last + d + l > h.m) return false;
+            h.regs.push_back({(U32)(last + d), (U32)l, (U32)st}); last += d + l; }
+        h.hdr = (size_t)(q - blk);
+    }
+    return true;
+}
+
+// Block buffers of this decoder (docs/CM-1.md 3), in two stages:
+//   stage 1 (the model is live): the model's history (m + 8), its output m unless the model writes the block itself, the
+//            record regions (twice: the parsed list and the model's copy)
+//   stage 2 (the model is freed): the model output m, the dictionary output (its length d), the case output (n)
+// The encoder writes the exact max(stage 1, stage 2) of each block (axcm_encode_block's need); the decoder checks stage 1
+// from the block header before allocating anything and keeps stage 2 inside the budget as it decodes.
+inline size_t stage1_of(const BlkHdr& h) {
+    const bool direct = !(h.mode & (M_DICT | M_CRLF));
+    return (h.m + 8) + (direct ? 0 : h.m) + 2 * h.regs.size() * sizeof(ModelX::Reg);
+}
+inline size_t axcm_stage1_bytes(size_t n, const uint8_t* blk, size_t len) { BlkHdr h; if (!parse_hdr(blk, len, n, h)) return 0; return stage1_of(h); }
+
+// header words: the plain list or rev 31's front-coded list (prefix length byte, then the rest); every word <= 32 bytes
+inline bool read_words(const U8*& p, const U8* end, size_t k, bool fc, std::vector<std::string>& v) {
+    std::string pv;
+    for (size_t i = 0; i < k; ++i) { size_t pre = 0; if (fc) { if (p >= end) return false; pre = *p++; if (pre > pv.size()) pre = pv.size(); }
+        const U8* s = p; while (p < end && *p != '\n') ++p; if (p >= end) return false;
+        if (pre + (size_t)(p - s) > 32) return false;
+        std::string w = pv.substr(0, pre) + std::string((const char*)s, p - s); v.push_back(w); pv.swap(w); ++p; }
+    return true;
+}
+// rev 31.1 dict_decode with bounds (output <= lim)
 inline bool dict_decode_b(const std::vector<U8>& in, std::vector<U8>& out, size_t lim) {
     if (in.size() < 33) return false;
     std::vector<U8> U; for (int c = 0; c < 256; ++c) if (in[c >> 3] >> (c & 7) & 1) U.push_back((U8)c);
     const int L2 = in[32]; const U8* p = in.data() + 33; const U8* end = in.data() + in.size();
     if (L2 < 1 || (size_t)L2 > U.size()) return false;
     const size_t n1 = U.size() - L2, n2 = (size_t)L2 * 256;
-    size_t k1, k2; if (!varint(p, end, k1) || !varint(p, end, k2) || k1 > n1 || k2 > n2) return false;
-    std::vector<std::string> w1, w2;
-    auto rd = [&](std::vector<std::string>& v, size_t k) { for (size_t i = 0; i < k; ++i) { const U8* s = p; while (p < end && *p != '\n') ++p;
-        if (p >= end) return false; v.emplace_back((const char*)s, p - s); ++p; } return true; };
-    if (!rd(w1, k1) || !rd(w2, k2)) return false;
+    size_t k1v, k2; if (!varint(p, end, k1v) || !varint(p, end, k2)) return false;
+    const bool fc = HFC && (k1v & 1); const size_t k1 = HFC ? k1v >> 1 : k1v; if (k1 > n1 || k2 > n2) return false;
+    std::vector<std::string> w1, w2; if (!read_words(p, end, k1, fc, w1) || !read_words(p, end, k2, fc, w2)) return false;
     int idx[256]; for (int c = 0; c < 256; ++c) idx[c] = -1; for (size_t k = 0; k < U.size(); ++k) idx[U[k]] = (int)k;
-    out.clear(); out.reserve(lim);
+    out.clear(); out.reserve(std::min(lim, (size_t)32 * in.size()));
     while (p < end) {
         const U8 c = *p++; const int k = idx[c];
         if (k < 0) { if (out.size() >= lim) return false; out.push_back(c); continue; }
@@ -819,15 +945,14 @@ inline bool dict_decode_b(const std::vector<U8>& in, std::vector<U8>& out, size_
     }
     return true;
 }
-// rev 26 esc_decode with bounds
+// rev 31.1 esc_decode with bounds
 inline bool esc_decode_b(const std::vector<U8>& in, std::vector<U8>& out, size_t lim) {
     if (in.size() < 3) return false;
     const int sch = in[0], e = in[1]; const U8* p = in.data() + 2; const U8* end = in.data() + in.size();
     if (sch < 1 || sch > 3) return false;
     size_t k; if (!varint(p, end, k) || k > 65280) return false;
-    std::vector<std::string> w;
-    for (size_t i = 0; i < k; ++i) { const U8* st = p; while (p < end && *p != '\n') ++p; if (p >= end) return false; w.emplace_back((const char*)st, p - st); ++p; }
-    out.clear(); out.reserve(lim);
+    std::vector<std::string> w; if (!read_words(p, end, k, false, w)) return false;
+    out.clear(); out.reserve(std::min(lim, (size_t)32 * in.size()));
     while (p < end) {
         const U8 c = *p++; if (c != e) { if (out.size() >= lim) return false; out.push_back(c); continue; }
         if (p >= end) return false; const U8 b = *p++;
@@ -841,9 +966,24 @@ inline bool esc_decode_b(const std::vector<U8>& in, std::vector<U8>& out, size_t
     }
     return true;
 }
-// rev 26 cap_decode with bounds
+// rev 31.1 cap_decode (and rev 27's escape form, header "E E 0") with bounds
 inline bool cap_decode_b(const std::vector<U8>& in, std::vector<U8>& out, size_t lim) {
-    if (in.empty()) return false; const U8 M = in[0]; const size_t n = in.size(); out.clear(); out.reserve(std::min(n, lim));
+    if (in.empty()) return false; const size_t n = in.size(); out.clear(); out.reserve(std::min(n, lim));
+    if (n >= 3 && in[1] == in[0] && in[2] == 0) {
+        const U8 E = in[0];
+        for (size_t i = 3; i < n;) {
+            if (out.size() >= lim) return false;
+            if (in[i] != E) { out.push_back(in[i++]); continue; }
+            if (i + 1 >= n) return false; const U8 k = in[i + 1]; i += 2;
+            if (k == 0) { out.push_back(E); continue; }
+            if (i >= n || !is_letter(in[i])) return false;
+            if (k == 1) out.push_back((U8)(in[i++] & 0xDF));
+            else if (k == 2) { while (i < n && is_letter(in[i])) { if (out.size() >= lim) return false; out.push_back((U8)(in[i++] & 0xDF)); } }
+            else return false;
+        }
+        return true;
+    }
+    const U8 M = in[0];
     for (size_t i = 1; i < n;) {
         if (out.size() >= lim) return false;
         if (in[i] != M) { out.push_back(in[i++]); continue; }
@@ -858,14 +998,16 @@ inline bool cap_decode_b(const std::vector<U8>& in, std::vector<U8>& out, size_t
 // the budget; -3 allocation failed
 inline int axcm_decode_block(const uint8_t* blk, size_t len, uint8_t* dst, size_t n, size_t budget) {
     axcm_init();
-    BlkHdr h; if (!parse_hdr(blk, len, n, h)) return -2;
-    if (axcm_stage1_bytes(n, blk, len) > budget) return -2;
-    const unsigned md = h.mode; const int w1 = md & M_W1, filt = md >> 1 & 1, dict = md >> 2 & 1, escd = md >> 3 & 1, xc = md >> 4 & 1;
-    const int qcd = md >> 5 & 1, capd = md >> 6 & 1, crlfd = md >> 7 & 1; const int nw = NW + (xc | qcd);
-    const U8* q = blk + h.hdr; const U8* end = blk + len; const size_t m = h.m;
     try {
+        BlkHdr h; if (!parse_hdr(blk, len, n, h)) return -2;
+        if (stage1_of(h) > budget) return -2;
+        const unsigned md = h.mode; const int w1 = md & M_W1, filt = md >> 1 & 1, dict = md >> 2 & 1, escd = md >> 3 & 1, xc = md >> 4 & 1;
+        const int crlfd = md >> 7 & 1, recd = xc && (md >> 5 & 1), capd = md >> 6 & 1, qcd = (md >> 5 & 1) && !recd; const int nw = NW + (xc | qcd);
+        const U8* q = blk + h.hdr; const U8* end = blk + len; const size_t m = h.m;
         MPtr mm((xc | qcd) != 0); Coder cd; mm->buf.reserve(m + 8);
         if (qcd) static_cast<ModelX*>(mm.get())->wk = 1;
+        if (recd) static_cast<ModelX*>(mm.get())->wk = 3;
+        if (xc && !qcd) static_cast<ModelX*>(mm.get())->regs = h.regs;
         if (w1) {
             if ((size_t)(end - q) < (size_t)(NROWS / 8)) return -2;
             const U8* hm = q; q += NROWS / 8; size_t used = 0;
@@ -904,26 +1046,24 @@ inline int axcm_decode_block(const uint8_t* blk, size_t len, uint8_t* dst, size_
     } catch (const std::bad_alloc&) { return -3; }
 }
 
-// encode n >= 1 bytes into blk (block layout of docs/CM-1.md 1): rev 26's c path, every candidate, the smallest kept
-inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need);
-// encode n >= 1 bytes into blk, need = the block buffers its decode takes (max of the two stages above); 0 = failed (the
-// coder tripwire); std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
+// encode n >= 1 bytes into blk (block layout of docs/CM-1.md 1): rev 31.1's c path, every candidate, the smallest kept;
+// need = the block buffers its decode takes (max of the two stages above). Returns the block size, 0 = failed (cannot happen:
+// rev 31.1 repeats an overflowing pass with its guaranteed bound); std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
 inline size_t axcm_encode_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need) {
-    try { return axcm_encode_block_(src, n, blk, need); } catch (const std::length_error&) { blk.clear(); need = 0; return 0; }
-}
-inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need) {
     axcm_init();
     std::vector<U8> in(src, src + n);
     bool crlf = false;
     if (CRLF && pure_crlf(in)) { std::vector<U8> s2; s2.reserve(in.size()); for (U8 c : in) if (c != '\r') s2.push_back(c); in.swap(s2); crlf = true; }
-    auto adaptive = [&](const std::vector<U8>& s, std::vector<long long>& acc, int xc) {
+    auto adaptive = [&](const std::vector<U8>& s, std::vector<long long>& acc, int xc, const std::vector<ModelX::Reg>* rg = nullptr) {
         const long long m = (long long)s.size();
-        CodeBuf cb((size_t)m); Coder c0; c0.op = cb.p;
-        if (xc) { std::unique_ptr<ModelX> m0(new ModelX()); m0->wk = xc == 2; m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 11, 0); code_bytes_x86<false, true, true>(*m0, c0, s.data(), nullptr, m, acc.data()); }
-        else { std::unique_ptr<Model> m0(new Model()); m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 10, 0); code_bytes<false, true, true>(*m0, c0, s.data(), nullptr, m, acc.data()); }
-        *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255;
-        const size_t used = (size_t)(c0.op - cb.p); if (used > cb.cap) throw std::length_error("axcm coder");   // a tripwire: 16 m + 1024 is above the coder's worst case
-        return std::vector<U8>(cb.p, cb.p + used); };
+        for (int pass = 0; ; ++pass) {   // rev 31.1: second pass only if the first buffer overflowed
+            const size_t cap = pass == 0 ? (size_t)m + (size_t)m / 4 + 64 : (size_t)m * 12 + 64;
+            std::vector<U8> o(cap); Coder c0; c0.op = o.data(); c0.oend = o.data() + cap - 8;
+            if (xc) { MPtr m0(true); ModelX& mx = *static_cast<ModelX*>(m0.get()); mx.wk = xc == 2 ? 1 : xc == 3 ? 3 : 0; if (rg) mx.regs = *rg; mx.buf.reserve(m + 8); acc.assign((size_t)NROWS * 11, 0); code_bytes_x86<false, true, true>(mx, c0, s.data(), nullptr, m, acc.data()); }
+            else { MPtr m0(false); m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 10, 0); code_bytes<false, true, true>(*m0, c0, s.data(), nullptr, m, acc.data()); }
+            if (c0.ovf && pass == 0) continue;
+            *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255; o.resize((size_t)(c0.op - o.data())); return o; } };
+    auto dict_enc = [&](const std::vector<U8>& din, std::vector<U8>& out, int div) { std::lock_guard<std::mutex> g(l2_mutex()); g_l2_div = div; const bool ok = dict_encode(din, out); g_l2_div = 4; return ok; };
     std::vector<U8> best_src, best_o; std::vector<long long> best_acc; int best_t = -1; size_t sz[5] = {0, 0, 0, 0, 0}; int esc_kind = 0, best_esc = 0; bool e8_changed = false;
     size_t dlen = 0, best_dlen = 0;   // the dictionary decoder's output length: the case-coded text (t 4) or the text (t 2)
     for (int t = 0; t < (CASEX ? 5 : 4); ++t) {
@@ -931,7 +1071,13 @@ inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8
         if (t == 0) s = in;
         else if (t == 1 || t == 3) { s = in; e8e9(s.data(), s.size(), true); if (RIP) rip_filter(s.data(), s.size(), true); if (t == 1) e8_changed = s != in; else if (!e8_changed) continue; }
         else if (t == 2 || t == 4) { bool ok = false; esc_kind = 0; std::vector<U8> cin; if (t == 4 && !cap_encode(in, cin)) continue; const std::vector<U8>& din = t == 4 ? cin : in;
-            if (DX_HYB && dict_encode(din, s)) ok = true; else if (esc_encode(din, s)) { ok = true; esc_kind = 1; } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, s)) ok = true;
+            if (DL2 && DX_HYB) {   // rev 31: try three lead-byte shares, keep the smallest coded size
+                size_t bsz = 0; std::vector<U8> bsrc;
+                for (int dv : {8, 4, 2}) { std::vector<U8> s2; if (!dict_enc(din, s2, dv)) continue; std::vector<long long> a2; const size_t z = adaptive(s2, a2, 0).size();
+                    if (bsrc.empty() || z < bsz) { bsz = z; bsrc.swap(s2); } }
+                if (!bsrc.empty()) { s.swap(bsrc); ok = true; }
+            }
+            if (ok) ; else if (DX_HYB && dict_enc(din, s, 4)) ok = true; else if (esc_encode(din, s)) { ok = true; esc_kind = 1; } else if (!DX_HYB && DX_SCHEME == 0 && dict_enc(din, s, 4)) ok = true;
             if (!ok) continue; dlen = din.size(); }
         std::vector<long long> acc; std::vector<U8> o = adaptive(s, acc, t == 3); sz[t] = o.size() + 9 + (t == 2 || t == 4 ? 8 : 0);
         if (t == 3 && !(sz[1] > 0 && sz[3] * 100 <= sz[1] * 99)) continue;
@@ -941,10 +1087,22 @@ inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8
     bool qc = false;
     { std::vector<long long> acc; std::vector<U8> o = adaptive(in, acc, 2); const size_t szq = o.size() + 9;
       if (szq * 100 <= sz[best_t] * 99) { qc = true; best_t = 0; best_esc = 0; best_src = in; best_o.swap(o); best_acc.swap(acc); } }
-    const long long m = (long long)best_src.size(); const bool xc = best_t == 3 || qc; const int nw = NW + (xc ? 1 : 0);
+    std::vector<ModelX::Reg> regs; bool rc = false;
+    if (REC && !qc) {   // rev 28: record regions; x86 blocks keep them if smaller, other blocks switch to record mode if >= 1 % smaller
+        find_regions(best_src, regs);
+        if (!regs.empty()) {
+            std::vector<long long> acc; std::vector<U8> o = adaptive(best_src, acc, best_t == 3 ? 1 : 3, &regs);
+            const size_t szr = o.size() + 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0);
+            const bool keep = best_t == 3 ? szr < sz[best_t] : szr * 100 <= sz[best_t] * 99;
+            if (keep) { best_o.swap(o); best_acc.swap(acc); rc = best_t != 3; } else regs.clear();
+        }
+    }
+    std::vector<U8> rgh; if (REC && (best_t == 3 || rc)) put_regions(rgh, regs);
+    const long long m = (long long)best_src.size(); const bool xc = best_t == 3 || qc || rc; const int nw = NW + (xc ? 1 : 0);
     std::vector<U8> o1;
     {
-        MPtr mm(xc); Coder cd; mm->buf.reserve(m + 8); const int as = xc ? 11 : 10; if (qc) static_cast<ModelX*>(mm.get())->wk = 1;
+        MPtr mm(xc); Coder cd; mm->buf.reserve(m + 8); const int as = xc ? 11 : 10;
+        if (qc) static_cast<ModelX*>(mm.get())->wk = 1; if (rc) static_cast<ModelX*>(mm.get())->wk = 3; if (xc && !qc) static_cast<ModelX*>(mm.get())->regs = regs;
         o1.assign(NROWS / 8, 0);
         for (int r = 0; r < NROWS; ++r) {
             const long long* a = &best_acc[(size_t)r * as]; if (a[as - 1] == 0) continue;
@@ -956,22 +1114,22 @@ inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8
                 mm->w[(size_t)r * NIN + i] = (int)qs * 16;
             }
         }
-        CodeBuf cb((size_t)m); cd.op = cb.p;
+        const size_t h = o1.size(); o1.resize(h + (size_t)m + (size_t)m / 4 + 64); cd.op = o1.data() + h; cd.oend = o1.data() + o1.size() - 8;
         if (xc) code_bytes_x86<false, false, false>(*static_cast<ModelX*>(mm.get()), cd, best_src.data(), nullptr, m, nullptr); else code_bytes<false, false, false>(*mm, cd, best_src.data(), nullptr, m, nullptr);
-        *cd.op++ = (U8)(cd.x1 >> 24); *cd.op++ = 255; *cd.op++ = 255; *cd.op++ = 255;
-        const size_t used = (size_t)(cd.op - cb.p); if (used > cb.cap) throw std::length_error("axcm coder");
-        o1.insert(o1.end(), cb.p, cb.p + used);
+        *cd.op++ = (U8)(cd.x1 >> 24); *cd.op++ = 255; *cd.op++ = 255; *cd.op++ = 255; o1.resize((size_t)(cd.op - o1.data()));
+        if (cd.ovf) o1.clear();   // rev 31.1: an overflowing W1 pass is not chosen
     }
     const int mode = !o1.empty() && o1.size() < best_o.size() ? 1 : 0;
     const std::vector<U8>& o = mode ? o1 : best_o;
-    const U8 mb = (U8)(mode | (best_t == 1 || best_t == 3) << 1 | (best_t == 2 || best_t == 4) << 2 | best_esc << 3 | (int)(best_t == 3) << 4 | (int)qc << 5 | (int)(best_t == 4) << 6 | (int)crlf << 7);
+    const U8 mb = (U8)(mode | (best_t == 1 || best_t == 3) << 1 | (best_t == 2 || best_t == 4) << 2 | best_esc << 3 | (int)(best_t == 3 || rc) << 4 | (int)(qc || rc) << 5 | (int)(best_t == 4) << 6 | (int)crlf << 7);
     blk.clear(); blk.push_back(mb);
     if (best_t == 2 || best_t == 4 || crlf) { if ((unsigned long long)m > 0xFFFFFFFFull) return 0;
         blk.push_back((U8)m); blk.push_back((U8)(m >> 8)); blk.push_back((U8)(m >> 16)); blk.push_back((U8)(m >> 24)); }
+    blk.insert(blk.end(), rgh.begin(), rgh.end());
     blk.insert(blk.end(), o.begin(), o.end());
-    // the decoder's buffers (axcm_stage1_bytes and stage 2 above), exact for this block
+    // the decoder's buffers (stage 1 and stage 2 above), exact for this block
     const bool dict = best_t == 2 || best_t == 4, capd = best_t == 4, direct = !dict && !crlf; const size_t mu = (size_t)m;
-    const size_t st1 = (mu + 8) + (direct ? 0 : mu), st2 = direct ? 0 : mu + (dict ? best_dlen : 0) + (capd ? n : 0);
+    const size_t st1 = (mu + 8) + (direct ? 0 : mu) + 2 * regs.size() * sizeof(ModelX::Reg), st2 = direct ? 0 : mu + (dict ? best_dlen : 0) + (capd ? n : 0);
     need = std::max(st1, st2);
     return blk.size();
 }

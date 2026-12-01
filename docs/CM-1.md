@@ -6,33 +6,31 @@ Branch `cm-1` from `dev` d4e4e0a. `release-2.6.7` and the J5 run are not touched
 
 ## 0. What is embedded
 
-- **The model.** The CM core of the private repository `yasha1971-coder/xqbpb`: `fast/evolve_fast.cpp`, "core0", at
-  **rev 26**.
-  - Commit `fba637e90eaa7fd45398bdb082c3994b075c9b30`, 2026-11-30.
-  - File sha256 `1e40cf93…88f3`; judged binary sha256 `a1600e60b653aff6…6910c` (`hold2/bin_sha256.txt`).
-  - Licence: MIT, (c) 2026 yasha1971-coder. The same owner as ACEAPEX (MIT).
-  - "TRINITY" is the name of the agent session that develops it, not of the codec.
-  - **rev 26 is the working snapshot for development, not the final model v1** (word of Yakiv 30.11). `model_version = 1`
-    goes to the last rev TRINITY has accepted on the day the 2.7.0 gates start. On 30.11 that is already rev 28 (HOLD-2
-    +1.90 % against kanzi 9, rev 26 +5.26 %). Everything below that names rev 26 is the snapshot in use now. Swapping the
-    snapshot is swapping one file and its reference archives (section 2a).
-- **What rev 26 is** (from its source and result files, not measured here):
-  - Single-threaded; integer arithmetic only, with a 32-bit binary arithmetic coder. The claim "output identical on
-    every platform" (`evolve_fast.cpp:26`) is untested for rev 26. Arm64 byte identity was shown only for its
-    predecessors evolve1/evolve2.
-  - Hashed tables of 2^22 states, set at compile time (HB = 22). Model state measured (heap bytes of `new Model` /
-    `new ModelX` after `init_tables`, glibc mallinfo2, the tagged source built `g++ -O2 -w`): **Model 34 054 128 B
-    (32.48 MiB), ModelX 38 213 104 B (36.44 MiB)**, structures 4 048 / 5 432 B, global tables 2 624 B.
-  - Decoder peak RSS by TRINITY (cm1/REPORT_CM1.md, xqbpb 5396237; 13 pieces of 4–8 MiB, x86-64 and aarch64): 46.6 –
-    66.3 MB; encoder 67 – 97.4 MB. Archives of model v1 are the same 13/13 on x86-64 and aarch64 (g++ 11.4).
-  - The encoder codes each transform candidate in full and keeps the smallest. Candidates: plain, E8/E9, dictionary,
-    x86 context, case + dictionary, SQLite context, fixed weights. That is 5–7 model passes.
-  - Results:
-    - DEV-2: 10 406 574 B, +2.354 % against kanzi 9; decode 153.3 cycles/bit against 198.5 (×1.295).
-    - HOLD-2: 8 823 920 B, +5.257 % against kanzi 9.
-- **Its stand-alone file format is not used as is.** It has no magic, version or checksum, it writes `n` and `m` in host
-  byte order, and its decoder allocates by the unbounded field `m` and reads varints without an end check. CM-1 keeps
-  the model and its coded bytes, and replaces the container with ACEPX2 (sections 1–2).
+- **Model v1 = xqbpb core0 rev 31.1** (word of Yakiv 01.12.2026: model v1 = rev 31). Tag `model-v1-r31` → 5446313,
+  `fast/evolve_fast.cpp` sha256 `b041f1ab…7f76`; rev 31.1 = rev 31 + the bounded encoder output of item 12 (archives
+  unchanged). MIT, (c) 2026 yasha1971-coder, the same owner as ACEAPEX. Reference archives: LAB/CM1/model_v1_r31_ref (13
+  pieces DEV-2 + HOLD-2; `verify/cm/ref_r31.sha256`). TRINITY (the agent session that develops the core):
+  - aarch64 = x86-64 13/13 (g++ 11.4);
+  - decoder peak 66 MB stand-alone;
+  - DEV-2 +1.916 %, HOLD-2 +1.527 % against kanzi 9.
+- **Development history.**
+  - rev 26 (fba637e) was the working snapshot. G1 on it: 13/13 both ways.
+  - The swap to rev 31.1 replaced one file (`src/ax_cm_model.h`, contract section rewritten for rev 27's case escape,
+    rev 28's record regions and rev 31's front-coded dictionary words) and the reference list. G1 on rev 31.1: 13/13
+    both ways (yasha-context ACEAPEX/cm1/G1_r31.log).
+- **Model state measured** (heap of `new Model` / `new ModelX` after `init_tables`, mallinfo2, `g++ -O2`): Model 34 054 128
+  B, ModelX 38 213 136 B, structures 4 048 / 5 464 B → `model_mem_kib` = 37 323.
+- **Not used as is: the stand-alone file format.** It has no magic, version or checksum, writes `n` / `m` in host byte
+  order, and its decoder:
+  - reads varints without an end check;
+  - does not bound the dictionary output;
+  - does not bound front-coded word length.
+  CM-1 keeps the model and its coded bytes and replaces the container (sections 1–2).
+- **Snapshot hazards handled in the contract section** (TRINITY items 12, 13):
+  - Encoder output — rev 31.1 bounds it itself.
+  - The one mutable global `g_l2_div` (rev 31's dictionary-split trial) is set and read under a mutex, because blocks
+    encode in parallel.
+  - A ModelX is deleted as a ModelX.
 
 ## 1. Profile: header version 4 (CM)
 
@@ -50,7 +48,7 @@ header is 68 bytes. All integers are little-endian on every host.
 | 36 | u32 | profile | **2 = CM** (1 = FAST in version 3) |
 | 40 | u32 | model_mem_kib | KiB of model state one block decoder holds; a constant of the model version (v1: **37 323**) |
 | 44 | u32 | block_mem_kib | KiB of block buffers the decoder needs for the largest block of this archive (section 3) |
-| 48 | u8 | model_version | **1 = the snapshot frozen at the start of the 2.7.0 gates** (development: rev 26) |
+| 48 | u8 | model_version | **1 = xqbpb core0 rev 31.1** (tag model-v1-r31) |
 | 49 | u8 | model_hb | log2 of the hashed tables; model v1: exactly 22 |
 | 50 | u16 | reserved | 0 |
 | 52 | u64 | payload_size | bytes of the payload |
@@ -70,8 +68,10 @@ Block i (bytes `boff[i] .. boff[i+1]`) holds original bytes `[i·block_size, min
 coded **with a fresh model**, so every block decodes alone, a region decodes from its blocks, and blocks decode in
 parallel (FORMAT_ACEPX2 §1.3).
 
-    u8   mode           rev 26 mode bits: 0 W1, 1 E8/E9, 2 dict, 3 escape dict, 4 x86 ctx, 5 SQLite ctx, 6 case, 7 CRLF
-    u32  m              present iff mode & (dict | CRLF): the length the model codes (rev 26: 8 bytes, host order)
+    u8   mode           mode bits: 0 W1, 1 E8/E9, 2 dict, 3 escape dict, 4 x86 ctx, 5 SQLite ctx (4 + 5 = record mode), 6 case, 7 CRLF
+    u32  m              present iff mode & (dict | CRLF): the length the model codes (stand-alone: 8 bytes, host order)
+    u8   regions[...]   present iff mode & x86 ctx (alone or in record mode): varint k <= m/4096 + 1, then k x (gap, length,
+                        stride) varints; stride 1..64, every region inside [0, m)
     u8   w1[...]        present iff mode & W1: 512-byte map of used mixer rows (4 096 rows), then per used row 9 int16
                         weights (10 with x86 / SQLite context), little-endian: at most 512 + 81 920 bytes
     u8   coded[]        the rev 26 arithmetic-coder bytes, to the block end

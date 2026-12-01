@@ -7,11 +7,12 @@
 // One line per piece; exit 1 on any difference. Negative control G1_CONTROL=1: one byte of the first piece is flipped
 // before encoding and one byte of the first reference archive before decoding - both ways must report a difference.
 // Build: g++ -std=c++17 -O2 -w -Isrc verify/cm/g1_cross.cpp -o g1_cross
-// Usage: g1_cross <ref dir (name.rev26 archives)> <pieces dir> name...
+// Usage: [G1_EXT=.m1] g1_cross <ref dir (name + G1_EXT archives)> <pieces dir> name...
 #include "ax_cm_model.h"
 #include <cstdio>
 #include <string>
 #include <vector>
+static const char* G1_EXT = getenv("G1_EXT") ? getenv("G1_EXT") : ".m1";   // the reference archives' suffix (rev 26: .rev26)
 static std::vector<uint8_t> rd(const std::string& f) {
     std::vector<uint8_t> v; FILE* p = fopen(f.c_str(), "rb"); if (!p) return v;
     fseek(p, 0, SEEK_END); long n = ftell(p); fseek(p, 0, SEEK_SET); v.resize(n > 0 ? (size_t)n : 0);
@@ -22,7 +23,7 @@ int main(int argc, char** argv) {
     const bool ctl = getenv("G1_CONTROL") != nullptr; int fails = 0, n_ok_a = 0, n_ok_b = 0, total = 0;
     printf("snapshot: %s\n", axcm::AXCM_SNAPSHOT);
     for (int i = 3; i < argc; ++i) {
-        const std::string name = argv[i]; std::vector<uint8_t> arc = rd(std::string(argv[1]) + "/" + name + ".rev26"), piece = rd(std::string(argv[2]) + "/" + name);
+        const std::string name = argv[i]; std::vector<uint8_t> arc = rd(std::string(argv[1]) + "/" + name + G1_EXT), piece = rd(std::string(argv[2]) + "/" + name);
         if (arc.size() < 9 || piece.empty()) { printf("%s\tMISSING\n", name.c_str()); ++fails; continue; }
         ++total;
         if (ctl && i == 3) { arc[arc.size() / 2] ^= 1; }
@@ -42,7 +43,7 @@ int main(int argc, char** argv) {
             if (eb[0] & (axcm::M_DICT | axcm::M_CRLF)) { const uint64_t em = (uint64_t)eb[1] | (uint64_t)eb[2] << 8 | (uint64_t)eb[3] << 16 | (uint64_t)eb[4] << 24;
                 for (int k = 0; k < 8; ++k) sa.push_back((uint8_t)(em >> (8 * k))); eo = 5; }
             sa.insert(sa.end(), eb.begin() + eo, eb.end()); }
-        std::vector<uint8_t> ref = rd(std::string(argv[1]) + "/" + name + ".rev26");
+        std::vector<uint8_t> ref = rd(std::string(argv[1]) + "/" + name + G1_EXT);
         const bool b = es && sa == ref; n_ok_b += b;
         printf("%s\tbytes %zu\tmode %u m %llu\t(a) snapshot->aceapex %s (rc %d)\t(b) aceapex->snapshot %s (%zu vs %zu B)\n", name.c_str(), piece.size(), md,
                (unsigned long long)m, a ? "equal" : "DIFFER", rc, b ? "equal" : "DIFFER", sa.size(), ref.size());
