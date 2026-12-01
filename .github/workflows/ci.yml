@@ -84,6 +84,98 @@ jobs:
       if: always()
       with: {name: results-HEAD, path: "results/HEAD*.json", if-no-files-found: ignore}
 
+  # CLANG-CI-1 (2.6.7, word of Yakiv 29.11): the same judge built with the runner's clang, and the archive bytes of clang and
+  # gcc builds compared on every conformance input and chr1 at levels 1-4, 11-18 (scripts/clang_gcc_bytes.sh, with its
+  # negative control). The format must not depend on the compiler (as LZ4 / zstd).
+  clang:
+    name: clang (ubuntu) - make test + archive bytes equal to gcc
+    runs-on: ubuntu-24.04
+    env: {CC: clang, CXX: clang++}
+    steps:
+    - uses: actions/checkout@v5
+    - name: Install dependencies
+      run: sudo apt-get update && sudo apt-get install -y clang build-essential libzstd-dev pkg-config python3-numpy samtools tabix && clang++ --version | head -1
+    - name: Build
+      run: make CC=clang CXX=clang++
+    - name: Cache chr1
+      uses: actions/cache@v5
+      with:
+        path: ~/golden/genome/chr1.fa
+        key: chr1-hg38-9465e0f0df6e2c6eb39729c39cee5465
+    - name: Fetch chr1
+      run: |
+        mkdir -p ~/golden/genome
+        if [ ! -s ~/golden/genome/chr1.fa ]; then
+          curl -sL -o /tmp/chr1.fa.gz https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr1.fa.gz
+          gunzip -c /tmp/chr1.fa.gz > ~/golden/genome/chr1.fa
+        fi
+        echo "9465e0f0df6e2c6eb39729c39cee5465  $HOME/golden/genome/chr1.fa" | md5sum -c -
+    - name: make test (verify.sh HEAD) with clang
+      run: |
+        make test CC=clang CXX=clang++
+        python3 -c "import json;p=json.load(open('results/HEAD.json'))['provenance'];print(p);raise SystemExit(p['fail']+p['build_failed'])"
+    - name: Failed claims
+      if: failure()
+      run: python3 -c "import json;d=json.load(open('results/HEAD.failed.json'));print('missing:',d['provenance'].get('missing'));[print(c['claim_id'],c['verdict'],'measured:',str(c.get('measured'))[:300]) for c in d['result']['claims'] if c['verdict'] not in ('pass','skipped','declared')]" || true
+    - name: archive bytes clang == gcc (conformance inputs + chr1, levels 1-4 and 11-18)
+      run: bash scripts/clang_gcc_bytes.sh ~/golden/genome/chr1.fa
+    - name: negative control of the byte comparison (another literal chunk size must differ)
+      run: |
+        if CONTROL=1 bash scripts/clang_gcc_bytes.sh > control.txt 2>&1; then cat control.txt; echo "negative control NOT caught"; exit 1; fi
+        tail -1 control.txt; echo "negative control caught"
+
+  # CLANG-CI-1: macOS on arm64 with Apple clang - where lzbench and TurboBench are built on a Mac. A pinned image, macos-15
+  # (macos-14 is no longer offered: "configuration not supported", 29.11), not macos-latest (it moves without a commit). GNU coreutils / sed from
+  # Homebrew first in PATH (the judge's scripts use GNU stat, timeout, md5sum, sed -i).
+  macos:
+    name: macos-15 (arm64, Apple clang) - make test
+    runs-on: macos-15
+    steps:
+    - uses: actions/checkout@v5
+    - name: Install dependencies
+      run: |
+        brew install zstd coreutils gnu-sed pkg-config
+        echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH
+        echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> $GITHUB_PATH
+        # the judge's scripts compile with ${CXX} ... -lzstd and no paths: Homebrew's prefix on arm64 (/opt/homebrew) is not
+        # in clang's default search (29.11: 'zstd.h' file not found); the Makefile itself uses pkg-config
+        echo "CPATH=$(brew --prefix)/include" >> $GITHUB_ENV
+        echo "LIBRARY_PATH=$(brew --prefix)/lib" >> $GITHUB_ENV
+        clang++ --version | head -2; uname -m
+    - name: Build
+      run: make CC=clang CXX=clang++
+    - name: make test (verify.sh HEAD)
+      run: |
+        make test CC=clang CXX=clang++
+        python3 -c "import json;p=json.load(open('results/HEAD.json'))['provenance'];print(p);raise SystemExit(p['fail']+p['build_failed'])"
+    - name: Failed claims
+      if: failure()
+      run: python3 -c "import json;d=json.load(open('results/HEAD.failed.json'));print('missing:',d['provenance'].get('missing'));[print(c['claim_id'],c['verdict'],'measured:',str(c.get('measured'))[:300]) for c in d['result']['claims'] if c['verdict'] not in ('pass','skipped','declared')]" || true
+
+  # CLANG-CI-1: the corrupted-archive test of the fuzz job, built with clang's ASan + UBSan (another compiler, other checks).
+  clang-sanitizers:
+    name: corrupted archives through the C API with clang (ASan+UBSan, 60 s) + negative control
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v5
+    - name: deps
+      run: sudo apt-get update && sudo apt-get install -y clang libzstd-dev && clang++ --version | head -1
+    - name: api_fuzz 60 s with clang (gate - verified-silent 0, ex-verified-silent 0, bad rc 0, no sanitizer report)
+      run: |
+        SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all"
+        clang++ $SAN -Isrc scripts/api_fuzz.cpp src/aceapex_api.cpp -o api_fuzz -lzstd -lpthread
+        ./api_fuzz 60 "$GITHUB_RUN_ID"
+    - name: negative control (a buffer one byte short must be reported)
+      run: |
+        if ./api_fuzz control > control.txt 2>&1; then cat control.txt; echo "negative control NOT caught"; exit 1; fi
+        grep -q 'ERROR: AddressSanitizer' control.txt && echo "negative control caught"
+    - name: fuzz/fuzz_api.cpp with clang (seeds + 60 s mutations)
+      run: |
+        SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all"
+        clang++ $SAN -Isrc -c src/aceapex_api.cpp -o api.o && mkdir seeds
+        clang++ $SAN -Isrc fuzz/make_seeds.cpp api.o -o make_seeds -lzstd -lpthread && ./make_seeds seeds
+        clang++ $SAN -Isrc fuzz/fuzz_api.cpp fuzz/standalone.cpp api.o -o fz -lzstd -lpthread && ./fz 60 seeds/*
+
   # A4: the C decoder and the CLI on aarch64 and armv7 under qemu-user, all fixtures bit-perfect,
   # and the ARM encoders must produce the same bytes as the x86 fixture of the same libzstd line.
   fuzz:

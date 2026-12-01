@@ -47,9 +47,11 @@ version as the current one (the CLI and the C99 decoder refused it); a DNA pack 
 decoded to wrong bytes in the C++ library, the C99 decoder and the Python package (the CLI writing a file and the GPU
 library refused it); the C99 decoder and the Python package accepted stream headers that the C++ library refuses; a
 damaged block table could make a block decode another block's literals with success (all CPU decoders; the CLI writing a
-file refused it by XXH3). Open in 2.6.6: the GPU decoder does not yet check that block slices follow each other
-or two stream-header rules (it refuses an unknown header version); fixed in the next release (until then:
-`ACEAPEX_GPU_VERIFY_XXH3`).
+file refused it by XXH3). Open in 2.6.6, fixed in 2.6.7: the GPU decoder did not check that block slices follow each
+other or two stream-header rules (it refused an unknown header version; until 2.6.7: `ACEAPEX_GPU_VERIFY_XXH3`).
+
+Open in 2.6.6, fixed in 2.6.7: on macOS the CLI reading an archive from a pipe (`d --in -`) failed with an error on
+archives whose literal stream is not chunked; Linux was not affected, no wrong bytes.
 
 Open in 2.6.4, fixed in 2.6.5 — security: a decoder built against a libzstd that has legacy-format support (the system
 libzstd of Debian and Ubuntu, likely Homebrew's) handed the bytes of a crafted archive to that library's legacy (v0.x)
@@ -274,9 +276,14 @@ Two guarantees, kept apart:
   literal stream; for untrusted archives, limit the memory of the process (see [Known issues](#known-issues)). It
   does **not** check the content: it does not hash its output, so a damaged archive can decode to the declared size with
   other bytes.
-- **The checked paths** - the CLI `aceapex d`, `aceapex_decompress_stream` with `ACEAPEX_STREAM_VERIFY`, and
-  `decompress()` of the aceapex-fast Python binding - compare the XXH3-64 of the output with the archive header and
-  report a mismatch (CLI: exit 1; stream: `ACEAPEX_ERR_DATA` after the bytes were handed out). Zero wrong bytes accepted.
+- **The checked paths** - the CLI `aceapex d`, `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3` (C++ library and C99
+  decoder, 2.6.7), `aceapex_decompress_stream` with `ACEAPEX_STREAM_VERIFY`, `Archive.decompress(verify=True)` of the
+  Python package and `decompress()` of the aceapex-fast Python binding - compare the XXH3-64 of the output with the
+  archive header and report a mismatch (CLI: exit 1; `_ex`: `ACEAPEX_ERR_DATA`, dst not to be used; stream:
+  `ACEAPEX_ERR_DATA` after the bytes were handed out). Zero wrong bytes accepted.
+- **For untrusted data, use a function with the check**: `aceapex_decompress_ex(..., ACEAPEX_VERIFY_XXH3)` or the CLI.
+  `aceapex_decompress` / `_mt` stay unchecked (and unchanged, for benchmarks and trusted data); region and range reads
+  cannot be checked (the hash covers the whole original).
 - `aceapex d --out FILE` decodes into a temporary file next to FILE and renames it to FILE only when the XXH3 matches:
   on a corrupt archive FILE is not created (an existing FILE is left as it was) and the exit status is 1 (claim
   `head_cli_atomic`). `--out -` (stdout) streams as before: the bytes go out first, the exit status is the verdict.
@@ -399,9 +406,8 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 
 ## Citation
 
-Software release v2.2.2 (2026-10-01): [10.5281/zenodo.23090998](https://doi.org/10.5281/zenodo.23090998);
-v2.2.1: [10.5281/zenodo.23070077](https://doi.org/10.5281/zenodo.23070077);
-v2.2.0: [10.5281/zenodo.23061934](https://doi.org/10.5281/zenodo.23061934).
+Software release v2.6.6 (2026-11-28): [10.5281/zenodo.24624720](https://doi.org/10.5281/zenodo.24624720);
+the DOIs of earlier releases (v2.2.0 … v2.6.5) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result
 comes from a paper, cite the paper (table above).

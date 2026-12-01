@@ -1,0 +1,16 @@
+# claim_id	reason - claims whose test cannot run on macOS (Darwin): read by verify.sh on that system only; a listed claim that
+# fails or prints nothing there becomes skipped-platform with this reason (CLANG-CI-1, word of Yakiv 29.11). A portable
+# harness for these is after 2.6.7; until then they run on Linux (every CI job but macos-15) as before.
+head_alloc_fail	glibc only: replaces malloc over __libc_malloc and friends (<malloc.h>)
+head_alloc_encode_leak	glibc only: verify/repro/alloc_fail/alloc_fail_test.cpp (__libc_*)
+head_alloc_lit_ctx	glibc only: verify/repro/alloc_fail/alloc_fail_test.cpp (__libc_*)
+head_alloc_ranges_span	glibc only: verify/repro/alloc_fail/alloc_fail_test.cpp (__libc_*)
+head_dec_err_call	glibc only: verify/repro/alloc_fail/alloc_fail_test.cpp (__libc_*)
+head_enc_mem	glibc only: <malloc.h> (verify/repro/enc_mem)
+head_cpp_alloc	glibc only: allocation cap over __libc_malloc (verify/repro/cpp_alloc)
+head_cpp_alloc_san	glibc only: as head_cpp_alloc, under sanitizers
+head_c99_alloc	GNU ld only: -Wl,--wrap=malloc,calloc,realloc (Apple ld has no --wrap)
+head_dec_budget	GNU ld only: -Wl,--wrap=pthread_create
+head_stream	Linux only: re-executes itself through /proc/self/exe and reads VmHWM from /proc/self/status
+head_stream_peak	Linux only: /proc/self/exe and VmHWM from /proc/self/status
+head_python_fuzz	Linux only: resource.setrlimit(RLIMIT_AS), which macOS does not apply

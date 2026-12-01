@@ -4,6 +4,43 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.6.7 — 2026-12-01
+
+- SPEC-VAL-1: the refusal rules of readers are one list, FORMAT_ACEPX2 8, and the C++ library, the C99 decoder (Python)
+  and the GPU host plan follow it. Changed: an empty archive is checked for version 2 and the block_size bound in the C++
+  in-memory paths (D1, D2); chunked literals need CH >= 65536, a multiple of 4096, at most 65535 chunks (D6, D7, D12); a zstd
+  chunk is exactly one frame (D8); a varint cut by its slice, of 6 bytes or above 31 bits is an error (D9: the partial
+  value was used); a DNA pack with no exceptions has no gap / value frames (D18); the C99 region read of 0 bytes checks the
+  archive (D13) and accepts a 4-part literal stream of 0 bytes (D5); the GPU plan has the bounds of the CPU decoders (D3)
+  and their LEGACY FSE_CHUNK rounding (D11). FORMAT also states: the literal FSE layout is LEGACY (no release wrote it)
+  and the streaming and GPU readers may refuse it; region readers check their span and its neighbours; bytes no block
+  slice references may stay unchecked. No archive of a release changes: 3 013 stored archives decode to the same bytes
+  before and after. Claims `head_spec_val`, `head_gpu_plan_267` (`verify/repro/spec_val`, negative controls).
+- API-CHK-1: `aceapex_decompress_ex(src, src_size, dst, dst_capacity, threads, flags)` - the whole decode with
+  `ACEAPEX_VERIFY_XXH3`: the output is hashed and compared with the archive's XXH3-64 of the original, a mismatch returns
+  `ACEAPEX_ERR_DATA`. In the C++ library and, with the same prototype (threads ignored), in the C99 decoder; the Python
+  package: `Archive.decompress(verify=True)`. For untrusted data use the checked call: `aceapex_decompress` / `_mt` do not
+  hash their output and are unchanged. Claim `head_api_verify` (`verify/repro/api_verify`: one flipped bit that both
+  decoders return as success with wrong bytes; negative control `-DAX_VERIFY_NO_CHECK`). xxhash.h is now also in `c/` and
+  `python/csrc/` (private to the decoder: no global XXH* symbols).
+- GPU library (`libaceapex_gpu`): the host plan refuses an archive whose block slices do not follow each other, bit 63 of a
+  token stream's first word and a tagged literal stream without the chunked layout - the rules the CPU decoders follow since
+  2.6.6 (fixes 4 and 5; the Known issues of 2.6.6). It already refused a header version other than 2. Claim
+  `head_gpu_plan_266` (host only; negative control `-DAX_BOFFS_CONTIG_NO_CHECK -DAX_STREAM_HDR_NO_CHECK`).
+- CLI on macOS (MAC-STDIN-1): `aceapex d --in -` (archive from a pipe) failed with "Cannot read: /dev/fd/N (shorter than
+  the header)" on archives whose literal stream is not chunked (the whole-file decode path): outside Linux the buffered
+  stdin is reopened as /dev/fd/N, which on macOS shares the offset left at the end of the buffer. The buffer is rewound
+  before use. An error, never wrong bytes; Linux was not affected. Claim `head_cli_stdin_rewind`.
+- Version strings: the C99 decoder's `ACEAPEX_DECODE_VERSION` and the Python package's `aceapex.__version__` said 2.6.4 in
+  2.6.5 and 2.6.6; they follow `ACEAPEX_VERSION_STRING` again (2.6.7).
+- CI: the judge also runs with clang on Ubuntu (archive bytes equal to the gcc build) and on macOS 15 arm64 (Apple clang;
+  the Linux-only claims are listed in `verify/platform/darwin.tsv` and reported as SKIP with the reason), and the C API
+  fuzzer runs under clang ASan+UBSan.
+- Performance: decompression speed against 2.6.6 is not measured. Gate J5's A/A check on 16 threads was outside its threshold
+  from the method's noise (two identical builds differ by up to 3.6 % between rounds on chr1, level 2, 16 threads; on 30.11 and
+  again on 01.12 on a quiet machine); the gates were accepted without J5 (word of the maintainer, 01.12). The decode path of
+  2.6.7 changes by header and stream-header checks only (SPEC-VAL-1); the checked call is a separate function.
+
 ## v2.6.6 — 2026-11-28
 
 Security (patch release: v2.6.5 + these five fixes only).
