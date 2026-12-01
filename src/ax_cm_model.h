@@ -22,6 +22,8 @@
 #include <unordered_map>
 #include <vector>
 namespace axcm_snap {
+#pragma push_macro("main")
+#undef main
 #define main axcm_snapshot_main
 // ==== BEGIN xqbpb fast/evolve_fast.cpp @ fba637e (verbatim) ====
 // evolve-fast core0 rev 26 = rev 25 + CRLF -> LF for blocks whose every line break is CRLF (key CRLF, default 1, 0 = rev 25; mode bit 7;
@@ -717,6 +719,7 @@ int main(int argc, char** argv) {
 
 // ==== END xqbpb fast/evolve_fast.cpp @ fba637e (verbatim) ====
 #undef main
+#pragma pop_macro("main")
 }   // namespace axcm_snap
 
 // ---- contract section (docs/CM-1.md 2a) for the development snapshot rev 26 -------------------------------------------
