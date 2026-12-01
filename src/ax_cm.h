@@ -11,10 +11,13 @@ static inline bool ax_cm_level(int level) { return level == 21; }
 namespace axc {
 constexpr uint32_t VERSION = 4, PROFILE = 2, BS_MAX = 1u << 23, BS_DEFAULT = 1u << 23;
 constexpr uint8_t MODEL_VERSION = 1;
-// per decoding thread: model + block buffers; PROVISIONAL until gate G4 measures the decoder on the 13 pieces
-// (docs/CM-1.md 3: the measured peak + 25 %, rounded up to MiB). An API parameter: -DACEAPEX_CM_MEM_LIMIT=<bytes>.
+// per decoding thread: model + block buffers as the header declares them (docs/CM-1.md 3). By measurement (G4, 01.12,
+// yasha-context ACEAPEX/cm1/PEAK.log, 13 pieces of 4-8 MiB): declared at most 58.93 MiB (real peak at most 44.74 MiB);
+// + 25 % = 73.7 MiB, raised to 80 MiB so that every archive the model-v1 encoder can write at 8 MiB blocks fits (its worst
+// case: ModelX + stage 2 with m and the case-coded text at their bounds = 77.5 MiB). An API parameter:
+// -DACEAPEX_CM_MEM_LIMIT=<bytes>.
 #ifndef ACEAPEX_CM_MEM_LIMIT
-#define ACEAPEX_CM_MEM_LIMIT (96ull << 20)
+#define ACEAPEX_CM_MEM_LIMIT (80ull << 20)
 #endif
 inline uint32_t model_kib() { return (uint32_t)((axcm::AXCM_MODEL_BYTES + 1023) / 1024); }
 // F_max(block_size): F with every stage on and m at the model's bound (docs/CM-1.md 3), in bytes
@@ -63,13 +66,12 @@ inline int open(const uint8_t* p, size_t n, Arc& a) {
 // before the model is allocated. 0 ok, -2 refused, -3 allocation failed
 inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, uint8_t* dst) {
     const size_t n = blen(a, b);
-    const size_t f = axcm::axcm_block_bytes(n, blk, len);
 #ifndef AX_CM_HDR_NO_CHECK
-    if (f == 0 || (uint64_t)f > (uint64_t)a.block_kib * 1024) return -2;
+    const size_t budget = (size_t)a.block_kib * 1024;   // the block buffers the header announced (stage 1 checked first)
 #else
-    (void)f;
+    const size_t budget = SIZE_MAX / 4;
 #endif
-    return axcm::axcm_decode_block(blk, len, dst, n);
+    return axcm::axcm_decode_block(blk, len, dst, n, budget);
 }
 inline size_t enc_bound(size_t n) { return 5 + n + n / 4 + 64; }   // the plain candidate's buffer (rev 26: m + m/4 + 64); the encoder keeps the smallest
 }   // namespace axc
@@ -83,9 +85,8 @@ static void* ax_cm_enc_worker(void* arg) {
         const size_t o = (size_t)b * j->bs, k = std::min<size_t>(j->bs, j->n - o);
         try {
             std::vector<uint8_t>& blk = (*j->blocks)[b];
-            if (!axcm::axcm_encode_block(j->src + o, k, blk)) { j->err = -2; break; }
-            const size_t f = axcm::axcm_block_bytes(k, blk.data(), blk.size()); if (!f) { j->err = -2; break; }
-            (*j->fneed)[b] = f;
+            size_t need = 0; if (!axcm::axcm_encode_block(j->src + o, k, blk, need)) { j->err = -2; break; }
+            (*j->fneed)[b] = need;
         } catch (const std::bad_alloc&) { j->err = -3; break; }
     }
     return nullptr;

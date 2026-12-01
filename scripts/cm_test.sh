@@ -10,6 +10,7 @@
 #                             same archive bytes (the inputs come from gen.py)
 #   head_cm_c99_reject        the C99 decoder refuses version 4 with ACEAPEX_ERR_DATA (2.7.0: no CM in C99, docs/CM-1.md 5)
 #   head_cm_python_reject     the Python package (ctypes over the C99 decoder) raises DecodeError on version 4
+#   head_cm_model_owner_asan  regression (api_fuzz 01.12): blocks that need a ModelX decode and encode under ASan+UBSan+LSan
 # Usage: bash scripts/cm_test.sh [aceapex binary]
 set -uo pipefail
 B=${1:-./aceapex}; T=$(mktemp -d); trap 'rm -rf $T' EXIT
@@ -27,6 +28,10 @@ if $CXX $F verify/repro/cm/cm_test.cpp -o $T/cm_test -lzstd -lpthread 2>$T/b.err
     [ -n "$l" ] && echo "$l" || printf '%s\tfail\tno result line: %s\n' "$n" "$(echo "$o" | tail -1 | head -c 150)"; done
   for m in reject mem; do o=$($T/cm_ctl $m 2>&1); l=$(echo "$o" | grep -m1 '^head_cm_'); [ -n "$l" ] && echo "$l" || printf 'head_cm_%s_control\tfail\tno result line\n' "$([ $m = reject ] && echo reject || echo memlimit)"; done
 else for c in roundtrip reject reject_control memlimit memlimit_control; do printf 'head_cm_%s\tfail\tbuild failed: %s\n' $c "$(head -c 150 $T/b.err | tr '\n\t' '  ')"; done; fi
+# regression of the 01.12 api_fuzz finding: a ModelX deleted through Model* (verify/repro/cm/model_owner_test.cpp, ASan)
+if $CXX -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc verify/repro/cm/model_owner_test.cpp -o $T/mo 2>$T/mo.err; then
+  o=$($T/mo 2>&1); l=$(echo "$o" | grep -m1 '^head_cm_model_owner_asan'); [ -n "$l" ] && echo "$l" || printf 'head_cm_model_owner_asan\tfail\t%s\n' "$(echo "$o" | grep -m1 -E 'ERROR|runtime error' | head -c 150)"
+else printf 'head_cm_model_owner_asan\tfail\tbuild failed: %s\n' "$(head -c 150 $T/mo.err | tr '\n\t' '  ')"; fi
 # fixtures: decode to the input, re-encode to the same bytes
 python3 verify/fixtures/cm/gen.py $T; bad=""; n=0
 while IFS=$'\t' read -r name osha asha bs; do n=$((n+1)); f=verify/fixtures/cm/$name.aet

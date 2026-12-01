@@ -149,11 +149,21 @@ The file is TRINITY's source verbatim (its `main` renamed by a macro, everything
      F with every stage on and m at its bound (`axc::fmax_bytes`);
   3. (model_mem_kib + block_mem_kib) · 1024 ≤ the per-thread limit;
   4. per block, F(n, m, mode) ≤ block_mem_kib (a block cannot ask for more than the header announced).
-- **Limit.** Per decoding thread, by measurement. TRINITY's peak is 46.6–66.3 MB over the 13 pieces, the stand-alone
-  program with its whole input and output buffers. The default is set after G4 measures the aceapex decoder on the same 13
-  pieces: the measured peak plus 25 %, rounded up to MiB. It is an API parameter (as `ACEAPEX_MAX_BLOCK` is for C99).
-  T threads hold T models: the thread count is cut to fit (the ADR-014 budget); the decoder never allocates first
-  and fails later.
+- **Block buffers, exact (01.12).** The encoder writes per block the exact need of this decoder in two stages:
+  - stage 1, while the model is live: `(m + 8) + (direct ? 0 : m)`;
+  - stage 2, after the model is freed: `m + d + (case ? n : 0)`, with d the length of the dictionary output.
+  `block_mem_kib` is the maximum over the blocks. The decoder checks stage 1 from the block header before allocating, and
+  keeps stage 2 inside the budget as it decodes (the dictionary output may not exceed `budget − m − (case ? n : 0)`).
+  The first draft's sum of all stages overstated the need: 61.8 MB declared against 46.9 MB real on h2_src_pg.
+- **Limit: 80 MiB per decoding thread, by measurement** (`ACEAPEX_CM_MEM_LIMIT`, an API parameter).
+  - Measured 01.12 (yasha-context ACEAPEX/cm1/PEAK.log) on the 13 pieces, 1-thread decode, live bytes of operator new:
+    the real peak is at most 46.91 MB (44.74 MiB, h2_src_pg); the declared model + block is at most 61.79 MB (58.93 MiB).
+    No piece exceeds its declaration, and the bytes are equal.
+  - The check compares the declared amount with the limit, so the limit is set from the declared maximum: 58.93 MiB +
+    25 % = 73.7 MiB.
+  - It is raised to 80 MiB so that every archive the model-v1 encoder can write at 8 MiB blocks fits. The worst case
+    is ModelX plus stage 2 with m and the case-coded text at their bounds: 77.5 MiB; stage 1 at its bound is 70.6 MiB.
+  - T threads hold T models; the thread count is cut to fit (the ADR-014 budget), never allocate-then-fail.
 - **Encoder output buffer** (hardening, 30.11). rev 26 codes into `m + m/4 + 64` bytes through an unbounded pointer. Its
   probabilities are clamped to 1/4096, so an input built against the deterministic model can reach about 12 bytes per byte
   — a heap overflow when compressing untrusted data. The contract section codes into 16·m + 1024 bytes from `malloc`

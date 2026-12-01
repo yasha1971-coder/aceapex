@@ -135,3 +135,4 @@ head_cm_memlimit_control	always
 head_cm_fixtures	always
 head_cm_c99_reject	always
 head_cm_python_reject	always
+head_cm_model_owner_asan	always

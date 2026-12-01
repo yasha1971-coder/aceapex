@@ -741,6 +741,14 @@ constexpr unsigned AXCM_HB = 22;
 // bytes do not depend on the buffer's size.
 struct CodeBuf { U8* p = nullptr; size_t cap = 0; explicit CodeBuf(size_t m) : cap(16 * m + 1024) { p = (U8*)malloc(cap); if (!p) throw std::bad_alloc(); }
     ~CodeBuf() { free(p); } CodeBuf(const CodeBuf&) = delete; CodeBuf& operator=(const CodeBuf&) = delete; };
+// Owner of a Model or a ModelX: Model has no virtual destructor, so a ModelX is deleted as a ModelX (as rev 26's main does)
+// - a unique_ptr<Model> holding a ModelX would be undefined and leak its 8th-order table (found by api_fuzz under ASan, 01.12)
+struct MPtr { Model* p = nullptr; bool x = false;
+    explicit MPtr(bool ex) : p(ex ? static_cast<Model*>(new ModelX()) : new Model()), x(ex) {}
+    ~MPtr() { reset(); }
+    void reset() { if (x) delete static_cast<ModelX*>(p); else delete p; p = nullptr; }
+    Model* get() const { return p; } Model* operator->() const { return p; } Model& operator*() const { return *p; }
+    MPtr(const MPtr&) = delete; MPtr& operator=(const MPtr&) = delete; };
 enum : unsigned { M_W1 = 1, M_E8 = 2, M_DICT = 4, M_ESC = 8, M_X86 = 16, M_SQL = 32, M_CASE = 64, M_CRLF = 128 };
 
 inline void axcm_init() { static const bool once = (init_tables(), true); (void)once; }
@@ -764,14 +772,16 @@ inline bool parse_hdr(const uint8_t* blk, size_t len, size_t n, BlkHdr& h) {
     return true;
 }
 
-// the buffers the decoder needs for this block (docs/CM-1.md 3: F); 0 = invalid header
-inline size_t axcm_block_bytes(size_t n, const uint8_t* blk, size_t len) {
+// Block buffers of this decoder (docs/CM-1.md 3), in two stages:
+//   stage 1 (the model is live): the model's history (m + 8) and its output m, unless the model writes the block itself
+//   stage 2 (the model is freed): the model output m, the dictionary output (its length d), the case output (n)
+// The encoder writes the exact max(stage 1, stage 2) of each block (axcm_encode_block's need); the decoder checks stage 1
+// from the block header before allocating anything and keeps stage 2 inside the budget as it decodes (the dictionary
+// output may not exceed budget - m - (case ? n : 0)).
+inline size_t axcm_stage1_bytes(size_t n, const uint8_t* blk, size_t len) {
     BlkHdr h; if (!parse_hdr(blk, len, n, h)) return 0;
-    size_t f = (h.m + 8) + h.m;
-    if (h.mode & M_DICT) f += n;
-    if (h.mode & M_CASE) f += n;
-    if (h.mode & M_CRLF) f += n + n / 16;
-    return f;
+    const bool direct = !(h.mode & (M_DICT | M_CRLF));
+    return (h.m + 8) + (direct ? 0 : h.m);
 }
 
 // bounded varint: at most 5 groups (< 2^35), never past end
@@ -841,15 +851,17 @@ inline bool cap_decode_b(const std::vector<U8>& in, std::vector<U8>& out, size_t
     return true;
 }
 
-// decode one block to exactly n bytes into dst: 0 on success; -2 malformed; -3 allocation failed
-inline int axcm_decode_block(const uint8_t* blk, size_t len, uint8_t* dst, size_t n) {
+// decode one block to exactly n bytes into dst, the block buffers within budget bytes: 0 on success; -2 malformed or over
+// the budget; -3 allocation failed
+inline int axcm_decode_block(const uint8_t* blk, size_t len, uint8_t* dst, size_t n, size_t budget) {
     axcm_init();
     BlkHdr h; if (!parse_hdr(blk, len, n, h)) return -2;
+    if (axcm_stage1_bytes(n, blk, len) > budget) return -2;
     const unsigned md = h.mode; const int w1 = md & M_W1, filt = md >> 1 & 1, dict = md >> 2 & 1, escd = md >> 3 & 1, xc = md >> 4 & 1;
     const int qcd = md >> 5 & 1, capd = md >> 6 & 1, crlfd = md >> 7 & 1; const int nw = NW + (xc | qcd);
     const U8* q = blk + h.hdr; const U8* end = blk + len; const size_t m = h.m;
     try {
-        std::unique_ptr<Model> mm((xc | qcd) ? new ModelX() : new Model()); Coder cd; mm->buf.reserve(m + 8);
+        MPtr mm((xc | qcd) != 0); Coder cd; mm->buf.reserve(m + 8);
         if (qcd) static_cast<ModelX*>(mm.get())->wk = 1;
         if (w1) {
             if ((size_t)(end - q) < (size_t)(NROWS / 8)) return -2;
@@ -872,7 +884,9 @@ inline int axcm_decode_block(const uint8_t* blk, size_t len, uint8_t* dst, size_
         if (direct) return 0;
         if (dict) {
             const size_t lim = n;   // after the dictionary (and case): n, or n minus the CRs
-            std::vector<U8> r; if (!(escd ? esc_decode_b(o, r, capd ? axcm_m_bound(n) : lim) : dict_decode_b(o, r, capd ? axcm_m_bound(n) : lim))) return -2;
+            const size_t held = m + (capd ? n : 0); if (held > budget) return -2;
+            const size_t dlim = std::min(capd ? axcm_m_bound(n) : lim, budget - held);   // stage 2 inside the budget
+            std::vector<U8> r; if (!(escd ? esc_decode_b(o, r, dlim) : dict_decode_b(o, r, dlim))) return -2;
             if (capd) { std::vector<U8> r2; if (!cap_decode_b(r, r2, lim)) return -2; r.swap(r2); }
             o.swap(r);
         }
@@ -888,12 +902,13 @@ inline int axcm_decode_block(const uint8_t* blk, size_t len, uint8_t* dst, size_
 }
 
 // encode n >= 1 bytes into blk (block layout of docs/CM-1.md 1): rev 26's c path, every candidate, the smallest kept
-inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8_t>& blk);
-// encode n >= 1 bytes into blk; 0 = failed (the coder tripwire); std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
-inline size_t axcm_encode_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk) {
-    try { return axcm_encode_block_(src, n, blk); } catch (const std::length_error&) { blk.clear(); return 0; }
+inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need);
+// encode n >= 1 bytes into blk, need = the block buffers its decode takes (max of the two stages above); 0 = failed (the
+// coder tripwire); std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
+inline size_t axcm_encode_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need) {
+    try { return axcm_encode_block_(src, n, blk, need); } catch (const std::length_error&) { blk.clear(); need = 0; return 0; }
 }
-inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8_t>& blk) {
+inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need) {
     axcm_init();
     std::vector<U8> in(src, src + n);
     bool crlf = false;
@@ -907,16 +922,17 @@ inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8
         const size_t used = (size_t)(c0.op - cb.p); if (used > cb.cap) throw std::length_error("axcm coder");   // a tripwire: 16 m + 1024 is above the coder's worst case
         return std::vector<U8>(cb.p, cb.p + used); };
     std::vector<U8> best_src, best_o; std::vector<long long> best_acc; int best_t = -1; size_t sz[5] = {0, 0, 0, 0, 0}; int esc_kind = 0, best_esc = 0; bool e8_changed = false;
+    size_t dlen = 0, best_dlen = 0;   // the dictionary decoder's output length: the case-coded text (t 4) or the text (t 2)
     for (int t = 0; t < (CASEX ? 5 : 4); ++t) {
-        std::vector<U8> s;
+        std::vector<U8> s; dlen = in.size();
         if (t == 0) s = in;
         else if (t == 1 || t == 3) { s = in; e8e9(s.data(), s.size(), true); if (RIP) rip_filter(s.data(), s.size(), true); if (t == 1) e8_changed = s != in; else if (!e8_changed) continue; }
         else if (t == 2 || t == 4) { bool ok = false; esc_kind = 0; std::vector<U8> cin; if (t == 4 && !cap_encode(in, cin)) continue; const std::vector<U8>& din = t == 4 ? cin : in;
             if (DX_HYB && dict_encode(din, s)) ok = true; else if (esc_encode(din, s)) { ok = true; esc_kind = 1; } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, s)) ok = true;
-            if (!ok) continue; }
+            if (!ok) continue; dlen = din.size(); }
         std::vector<long long> acc; std::vector<U8> o = adaptive(s, acc, t == 3); sz[t] = o.size() + 9 + (t == 2 || t == 4 ? 8 : 0);
         if (t == 3 && !(sz[1] > 0 && sz[3] * 100 <= sz[1] * 99)) continue;
-        if (best_t < 0 || sz[t] < sz[best_t]) { best_t = t; best_src.swap(s); best_o.swap(o); best_acc.swap(acc); best_esc = (t == 2 || t == 4) ? esc_kind : 0; }
+        if (best_t < 0 || sz[t] < sz[best_t]) { best_t = t; best_src.swap(s); best_o.swap(o); best_acc.swap(acc); best_esc = (t == 2 || t == 4) ? esc_kind : 0; best_dlen = dlen; }
     }
     if (best_t < 0) return 0;
     bool qc = false;
@@ -925,7 +941,7 @@ inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8
     const long long m = (long long)best_src.size(); const bool xc = best_t == 3 || qc; const int nw = NW + (xc ? 1 : 0);
     std::vector<U8> o1;
     {
-        std::unique_ptr<Model> mm(xc ? new ModelX() : new Model()); Coder cd; mm->buf.reserve(m + 8); const int as = xc ? 11 : 10; if (qc) static_cast<ModelX*>(mm.get())->wk = 1;
+        MPtr mm(xc); Coder cd; mm->buf.reserve(m + 8); const int as = xc ? 11 : 10; if (qc) static_cast<ModelX*>(mm.get())->wk = 1;
         o1.assign(NROWS / 8, 0);
         for (int r = 0; r < NROWS; ++r) {
             const long long* a = &best_acc[(size_t)r * as]; if (a[as - 1] == 0) continue;
@@ -950,6 +966,10 @@ inline size_t axcm_encode_block_(const uint8_t* src, size_t n, std::vector<uint8
     if (best_t == 2 || best_t == 4 || crlf) { if ((unsigned long long)m > 0xFFFFFFFFull) return 0;
         blk.push_back((U8)m); blk.push_back((U8)(m >> 8)); blk.push_back((U8)(m >> 16)); blk.push_back((U8)(m >> 24)); }
     blk.insert(blk.end(), o.begin(), o.end());
+    // the decoder's buffers (axcm_stage1_bytes and stage 2 above), exact for this block
+    const bool dict = best_t == 2 || best_t == 4, capd = best_t == 4, direct = !dict && !crlf; const size_t mu = (size_t)m;
+    const size_t st1 = (mu + 8) + (direct ? 0 : mu), st2 = direct ? 0 : mu + (dict ? best_dlen : 0) + (capd ? n : 0);
+    need = std::max(st1, st2);
     return blk.size();
 }
 }   // namespace axcm

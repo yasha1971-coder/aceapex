@@ -32,11 +32,11 @@ int main(int argc, char** argv) {
         if (md & (axcm::M_DICT | axcm::M_CRLF)) { m = le64(arc.data() + 9); off = 17; for (int k = 0; k < 4; ++k) blk.push_back((uint8_t)(m >> (8 * k))); }
         blk.insert(blk.end(), arc.begin() + off, arc.end());
         std::vector<uint8_t> out(piece.size(), 0xA5);
-        const int rc = n == piece.size() ? axcm::axcm_decode_block(blk.data(), blk.size(), out.data(), out.size()) : -9;
+        const int rc = n == piece.size() ? axcm::axcm_decode_block(blk.data(), blk.size(), out.data(), out.size(), SIZE_MAX / 4) : -9;
         const bool a = rc == 0 && out == piece; n_ok_a += a;
         // (b) aceapex encode -> stand-alone archive -> compare with the reference archive
         std::vector<uint8_t> src = piece; if (ctl && i == 3) src[src.size() / 3] ^= 1;
-        std::vector<uint8_t> eb; const size_t es = axcm::axcm_encode_block(src.data(), src.size(), eb);
+        std::vector<uint8_t> eb; size_t need = 0; const size_t es = axcm::axcm_encode_block(src.data(), src.size(), eb, need);
         std::vector<uint8_t> sa;
         if (es) { for (int k = 0; k < 8; ++k) sa.push_back((uint8_t)((uint64_t)piece.size() >> (8 * k))); sa.push_back(eb[0]); size_t eo = 1;
             if (eb[0] & (axcm::M_DICT | axcm::M_CRLF)) { const uint64_t em = (uint64_t)eb[1] | (uint64_t)eb[2] << 8 | (uint64_t)eb[3] << 16 | (uint64_t)eb[4] << 24;

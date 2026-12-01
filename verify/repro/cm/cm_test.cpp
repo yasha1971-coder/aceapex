@@ -164,8 +164,30 @@ static int mode_mem() {
 #endif
     return ok ? 0 : 1;
 }
+// cm_test peak FILE...  (measurement for the default ACEAPEX_CM_MEM_LIMIT, gate G4): each file compressed at level 21
+// (1 thread, default blocks), decoded on 1 thread with operator new tracked; one PEAK line per file
+static std::vector<uint8_t> rdfile(const char* f) { std::vector<uint8_t> v; FILE* p = fopen(f, "rb"); if (!p) return v; fseek(p, 0, SEEK_END); long n = ftell(p); fseek(p, 0, SEEK_SET); v.resize(n > 0 ? (size_t)n : 0); if (n > 0 && fread(v.data(), 1, v.size(), p) != v.size()) v.clear(); fclose(p); return v; }
+static int mode_peak(int argc, char** argv) {
+    size_t maxpeak = 0; uint64_t maxdecl = 0; int bad = 0;
+    for (int i = 2; i < argc; i++) {
+        const std::vector<uint8_t> in = rdfile(argv[i]); if (in.empty()) { printf("PEAK\t%s\tMISSING\n", argv[i]); ++bad; continue; }
+        const std::vector<uint8_t> z = compress21(in, 1);
+        const uint64_t decl = ((uint64_t)axc::rd32(z.data() + 40) + axc::rd32(z.data() + 44)) * 1024;
+        std::vector<uint8_t> o(in.size());
+        g_live = 0; g_peak = 0; g_track = true;
+        const int64_t r = aceapex_decompress_mt(z.data(), z.size(), o.data(), o.size(), 1);
+        g_track = false; const size_t pk = g_peak.load(); const bool eq = r == (int64_t)in.size() && o == in;
+        const char* nm = strrchr(argv[i], '/'); nm = nm ? nm + 1 : argv[i];
+        printf("PEAK\t%s\tbytes %zu\tarchive %zu\tmode %u\tpeak %zu B\tdeclared model+block %llu B\t%s\t%s\n", nm, in.size(), z.size(), (unsigned)z[68 + 16],
+               pk, (unsigned long long)decl, pk <= decl ? "within" : "OVER", eq ? "bytes equal" : "BYTES DIFFER");
+        fflush(stdout); maxpeak = std::max(maxpeak, pk); maxdecl = std::max(maxdecl, decl); if (pk > decl || !eq) ++bad;
+    }
+    printf("PEAK\tmax\tpeak %zu B (%.2f MiB)\tdeclared %llu B (%.2f MiB)\t%s\n", maxpeak, maxpeak / 1048576.0, (unsigned long long)maxdecl, maxdecl / 1048576.0, bad ? "FAIL" : "pass");
+    return bad ? 1 : 0;
+}
 int main(int argc, char** argv) {
     const std::string m = argc > 1 ? argv[1] : "";
+    if (m == "peak") return mode_peak(argc, argv);
     if (m == "api") return mode_api();
     if (m == "reject") return mode_reject();
     if (m == "mem") return mode_mem();
