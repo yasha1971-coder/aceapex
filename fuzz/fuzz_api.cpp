@@ -45,7 +45,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         return 0;
     }
     if (size < 26) return 0;
-    static const int levels[16] = {1, 2, 3, 11, 12, 13, 14, 15, 16, 17, 18, 1, 2, 3, 11, 14};
+    static const int levels[16] = {1, 2, 3, 11, 12, 13, 14, 15, 16, 17, 18, 1, 2, 3, 11, 21};   // 15: the CM profile (2.7.0)
     const int lv = levels[data[0] & 15];
     const uint8_t* in = data + 26; size_t n = size - 26; if (n > (256u << 10)) n = 256u << 10;
     std::vector<uint8_t> z(aceapex_compress_bound(n));

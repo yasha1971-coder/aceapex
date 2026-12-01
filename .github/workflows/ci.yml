@@ -225,7 +225,7 @@ jobs:
       run: |
         bash scripts/arm_test.sh | tee /tmp/arm.tsv
         grep -q fail /tmp/arm.tsv && exit 1
-        [ "$(grep -c pass /tmp/arm.tsv)" = 4 ] || { echo "expected 4 pass"; exit 1; }
+        [ "$(grep -c pass /tmp/arm.tsv)" = 6 ] || { echo "expected 6 pass (4 + head_arm64_cm_bytes, head_armv7_cm_bytes)"; exit 1; }
 
   # The library TU as lzbench and TurboBench compile it, with the compilers that broke inside lzbench's CI (#355):
   # MinGW-w64 x86_64/i686, gcc 10, 32-bit ARMv5 (no __atomic_*_8 in the object). Must pass before any release.
