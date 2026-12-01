@@ -27,6 +27,7 @@ lzbench/
 # cross-version fixtures are tracked on purpose
 !verify/fixtures/*.aet
 !verify/fixtures/conf/*.aet
+!verify/fixtures/cm/*.aet
 
 # python package build artefacts
 python/build/

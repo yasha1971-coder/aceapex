@@ -126,3 +126,12 @@ head_fast_api	always
 head_fast_fuzz	always
 head_fast_v2_reader	always
 head_region_200	always
+head_cm_model_verbatim	always
+head_cm_roundtrip	always
+head_cm_reject	always
+head_cm_reject_control	always
+head_cm_memlimit	always
+head_cm_memlimit_control	always
+head_cm_fixtures	always
+head_cm_c99_reject	always
+head_cm_python_reject	always

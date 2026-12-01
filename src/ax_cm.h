@@ -39,9 +39,11 @@ inline int open_header(const uint8_t* h, Arc& a) {
     a.model_kib = rd32(h + 40); a.block_kib = rd32(h + 44);
     if (h[48] != MODEL_VERSION || h[49] != axcm::AXCM_HB || h[50] || h[51]) return -2;
     a.payload = rd64(h + 52); if (rd64(h + 60) != 0) return -2;
+#ifndef AX_CM_HDR_NO_CHECK   // negative control of verify/repro/cm (head_cm_reject, head_cm_memlimit) only
     if (a.model_kib != model_kib()) return -2;                                   // a constant of the model version
     if (a.block_kib == 0 || (uint64_t)a.block_kib * 1024 > fmax_bytes(a.bs) + 1023) return -2;
     if (((uint64_t)a.model_kib + a.block_kib) * 1024 > (uint64_t)ACEAPEX_CM_MEM_LIMIT) return -2;   // over the per-thread limit
+#endif
     if (a.payload < a.nb || a.payload > ((uint64_t)1 << 62)) return -2;          // every block has >= 1 byte
     return 0;
 }
@@ -62,7 +64,11 @@ inline int open(const uint8_t* p, size_t n, Arc& a) {
 inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, uint8_t* dst) {
     const size_t n = blen(a, b);
     const size_t f = axcm::axcm_block_bytes(n, blk, len);
+#ifndef AX_CM_HDR_NO_CHECK
     if (f == 0 || (uint64_t)f > (uint64_t)a.block_kib * 1024) return -2;
+#else
+    (void)f;
+#endif
     return axcm::axcm_decode_block(blk, len, dst, n);
 }
 inline size_t enc_bound(size_t n) { return 5 + n + n / 4 + 64; }   // the plain candidate's buffer (rev 26: m + m/4 + 64); the encoder keeps the smallest
