@@ -140,6 +140,25 @@ on the same host in `release/v2.4.0.md`.
 What it does not have: the DNA transform (use the default profile for genomes), the GPU path (2.4.0 reads version 3
 on the CPU only), `aceapex_decode_streams`.
 
+## CM profile (2.7.0)
+
+The same container, every block independent (8 MiB blocks, each coded with a fresh model), a context-mixing model with a
+binary arithmetic coder: the densest profile of the project and the slowest (a few MB/s per thread). Library level 21
+(`--profile cm` in the CLI). The model is a frozen snapshot of the CM core of xqbpb (core0 rev 31.2, MIT, the same owner),
+model version 1; a later model gets a new version number and readers keep every model they shipped.
+Specification: [docs/FORMAT_CM.md](docs/FORMAT_CM.md); design and gates: [docs/CM-1.md](docs/CM-1.md).
+
+```bash
+./aceapex c --in file --out file.aet --profile cm     # = --level 21
+./aceapex d --in file.aet --out file                  # the version is in the header
+```
+
+Memory is announced in the header and checked before anything is allocated: the model state (37 323 KiB for model 1) and
+the block buffers of the largest block; the default limit is 80 MiB per decoding thread (`ACEAPEX_CM_MEM_LIMIT`). The
+C++ library and the CLI read and write version 4; the C99 decoder, the Python package and the GPU library refuse it with
+`ACEAPEX_ERR_DATA` in 2.7.0. Archive bytes are the same on x86-64, aarch64, armv7 and macOS 15 (CI). Speed and density on
+the reference corpora: in the 2.7.0 release notes, measured on the candidate.
+
 ---
 
 ## lzbench 2.3 / 2.4

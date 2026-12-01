@@ -4,6 +4,18 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.7.0)
+
+- CM profile, header version 4 (CM-1, docs/CM-1.md, docs/FORMAT_CM.md): library level 21, CLI `--profile cm`. A
+  context-mixing model per 8 MiB block (blocks independent: regions, ranges, streaming and parallel decode as in the other
+  profiles). Model version 1 = xqbpb core0 rev 31.2 (MIT, same owner), verbatim in `src/ax_cm_model.h` with a contract section
+  that bounds every read of the archive. The header announces the model state (`model_mem_kib`, a constant of the model
+  version) and the block buffers (`block_mem_kib`, exact per archive); a reader checks both against its limit (default 80 MiB
+  per thread, by measurement) before allocating. The C99 decoder, the Python package and the GPU library refuse version 4
+  (`ACEAPEX_ERR_DATA`). Gates: G1 cross decoding with the model's own archives on 13 pieces (byte for byte both ways), G2 the
+  same archive bytes on x86-64, aarch64, armv7 and macOS 15, G3 fuzzing, G4 judge claims `head_cm_*` and the memory limit.
+- `aceapex_compress_bound` covers the CM profile (n + n/4 + 64 per block, larger than the other profiles' bounds).
+
 ## v2.6.7 — 2026-12-01
 
 - SPEC-VAL-1: the refusal rules of readers are one list, FORMAT_ACEPX2 8, and the C++ library, the C99 decoder (Python)
