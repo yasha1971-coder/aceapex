@@ -39,5 +39,15 @@ for tgt in aarch64-linux-gnu:qemu-aarch64-static:arm64 arm-linux-gnueabihf:qemu-
     same="no x86 fixture for libzstd $ZV"; for fx in $F/chr1_4MiB.zstd-*.aet; do cmp -s $T/s.aet $fx && same="bytes == $(basename $fx)"; done
     printf 'head_%s_cli_roundtrip\t%s\tdecode 1.4.8 fixture, encode (libzstd %s) + decode round-trip; %s\n' "$short" "$r" "$ZV" "$same"
   else printf 'head_%s_cli_roundtrip\tfail\tCLI could not decode the 1.4.8 fixture under %s\n' "$short" "$q"; fi
+  # CM profile (header version 4, 2.7.0, gate G2): the encoder on this target writes the bytes of the x86 fixtures, and
+  # decodes them back (verify/fixtures/cm: manifest name, input sha256, archive sha256, ACEAPEX_BS)
+  python3 $F/cm/gen.py $T; okc=0; nc=0; badc=""
+  while IFS=$'\t' read -r name osha asha bs; do nc=$((nc+1)); E=""; [ "$bs" != "-" ] && E="ACEAPEX_BS=$bs"
+    env -i PATH="$PATH" $E $q $T/ace_$short c --in $T/$name --out $T/$name.aet --profile cm --threads 2 >/dev/null 2>&1
+    $q $T/ace_$short d --in $F/cm/$name.aet --out $T/$name.out --threads 2 >/dev/null 2>&1
+    [ "$(sha256sum < $T/$name.aet 2>/dev/null | cut -c1-64)" = "$asha" ] && [ "$(sha256sum < $T/$name.out 2>/dev/null | cut -c1-64)" = "$osha" ] && okc=$((okc+1)) || badc="$badc $name"
+  done < $F/cm/manifest.tsv
+  [ $okc = $nc ] && [ $nc -gt 0 ] && r=pass || r=fail
+  printf 'head_%s_cm_bytes\t%s\t%d/%d CM archives (level 21) encoded on %s = the x86 fixture bytes, and decoded%s\n' "$short" "$r" $okc $nc "$q" "${badc:+; failed:$badc}"
 done
 rm -rf $T

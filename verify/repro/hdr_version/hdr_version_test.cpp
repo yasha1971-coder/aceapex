@@ -5,7 +5,10 @@
 // Inputs: the eight archives of this directory (gen.py: two conformance fixtures with versions 0, 1, 4, 0xCE02) and the two
 // fixtures themselves (version 2: must decode).
 //   default build:             the 8 refused on all 6 entry points (48 calls), the 2 fixtures decode on all 6   -> pass
-//   -DAX_HDR_VERSION_NO_CHECK: the control - the 8 decode to their fixture's bytes, or they do not test the check
+//   -DAX_HDR_VERSION_NO_CHECK: the control - the 6 of versions 0, 1, 0xCE02 decode to their fixture's bytes, or they do not
+//                              test the check. Version 4 is the CM profile since 2.7.0: a version-2 body under version 4 is
+//                              refused by the CM header rules (docs/CM-1.md 1) whatever the version-2 check does, so its 2
+//                              archives are refused in both builds (12 calls).
 // Every call in a child process. Prints: hdr_version_cpp <check|control> <pass|fail> <detail>.
 // Usage: hdr_version_test <repro dir> <fixtures dir>
 #include "aceapex_api.cpp"
@@ -55,9 +58,9 @@ int main(int argc, char** argv) {
             const std::vector<uint8_t> a = slurp(std::string(argv[1]) + "/" + f + "_" + v + ".aet");
             for (int ep = 0; ep < 6; ep++) { const int s = call(ep, a, want); calls++;
                 if (s == 0) refused++; else if (s == 1) decoded++; if (s >= 100) sig++;
-                if (!control && s != 0) bad_refuse++; } }
+                if ((!control || !strcmp(v, "v4")) && s != 0) bad_refuse++; } }
     }
-    const bool pass = sig == 0 && bad_fixture == 0 && (control ? decoded == 48 : bad_refuse == 0 && refused == 48);
+    const bool pass = sig == 0 && bad_fixture == 0 && bad_refuse == 0 && (control ? decoded == 36 && refused == 12 : refused == 48);
     printf("hdr_version_cpp\t%s\t%s\t%d calls: fixtures (version 2) whole on 12 of 12 needed (failed %d); 8 other versions x 6 entry points: %d refused, %d decoded to the fixture's bytes, %d signals\n",
            control ? "control" : "check", pass ? "pass" : "fail", calls, bad_fixture, refused, decoded, sig);
     return pass ? 0 : 1;

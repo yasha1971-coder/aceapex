@@ -307,9 +307,10 @@ output.
 
 `version` is 2 and has been since the first release; this document freezes what version
 2 means. Version 3 (ACEAPEX 2.4.0) is the FAST profile, a different block layout under the
-same magic and the same first 36 header bytes: [FORMAT_FAST.md](FORMAT_FAST.md). A future
+same magic and the same first 36 header bytes: [FORMAT_FAST.md](FORMAT_FAST.md). Version 4 (ACEAPEX 2.7.0) is the CM
+profile, the same way: [FORMAT_CM.md](FORMAT_CM.md). A future
 incompatible change increments `version`; readers MUST reject versions
-they do not implement (the 2.4.0 readers reject anything but 2 and 3). Flag bits in stream words are reserved: unknown set bits are an
+they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4). Flag bits in stream words are reserved: unknown set bits are an
 error, not a hint. Compatibility rule: a reader of version N reads every archive of
 version <= N; a writer writes only the version it declares.
 

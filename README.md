@@ -140,6 +140,29 @@ on the same host in `release/v2.4.0.md`.
 What it does not have: the DNA transform (use the default profile for genomes), the GPU path (2.4.0 reads version 3
 on the CPU only), `aceapex_decode_streams`.
 
+## CM profile (2.7.0)
+
+The same container, every block independent (8 MiB blocks, each coded with a fresh model), a context-mixing model with a
+binary arithmetic coder. Library level 21
+(`--profile cm` in the CLI). The model is a frozen snapshot of the CM core of xqbpb (core0 rev 31.2, MIT, the same owner),
+model version 1; a later model gets a new version number and readers keep every model they shipped.
+Specification: [docs/FORMAT_CM.md](docs/FORMAT_CM.md); design and gates: [docs/CM-1.md](docs/CM-1.md).
+
+```bash
+./aceapex c --in file --out file.aet --profile cm     # = --level 21
+./aceapex d --in file.aet --out file                  # the version is in the header
+```
+
+Memory is announced in the header and checked before anything is allocated: the model state (37 323 KiB for model 1) and
+the block buffers of the largest block; the default limit is 80 MiB per decoding thread (`ACEAPEX_CM_MEM_LIMIT`). The
+C++ library and the CLI read and write version 4; the C99 decoder, the Python package and the GPU library refuse it with
+`ACEAPEX_ERR_DATA` in 2.7.0. Archive bytes are the same on x86-64, aarch64, armv7 and macOS 15 (CI).
+
+Measured on the 2.7.0 release package (AMD EPYC 4344P, every run byte-checked, 2 runs): silesia.tar 211 947 520 B →
+44 379 278 B (20.94 %), compression 2.47 MB/s and decompression 23.1–23.9 MB/s on 16 threads, decompression 4.0–4.3 MB/s
+on 1 thread. On 13 pieces of mixed data (92 097 318 B), 1 thread: 20.49 %, compression 0.43 MB/s, decompression 4.62 MB/s.
+For scale on the same machine, zstd 22 writes 52 288 827 B (24.67 %) on silesia.tar.
+
 ---
 
 ## lzbench 2.3 / 2.4
@@ -406,8 +429,8 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 
 ## Citation
 
-Software release v2.6.6 (2026-11-28): [10.5281/zenodo.24624720](https://doi.org/10.5281/zenodo.24624720);
-the DOIs of earlier releases (v2.2.0 … v2.6.5) are listed in [CITATION.cff](CITATION.cff).
+Software release v2.6.7 (2026-12-01): [10.5281/zenodo.24713010](https://doi.org/10.5281/zenodo.24713010);
+the DOIs of earlier releases (v2.2.0 … v2.6.6) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result
 comes from a paper, cite the paper (table above).

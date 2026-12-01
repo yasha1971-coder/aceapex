@@ -2109,6 +2109,7 @@ static int ax_cli_close_out(FILE* f, const char* out_path) {
     const bool bad = ferror(f) != 0; const int c = f == stdout ? fflush(f) : fclose(f);
     if (bad || c) { fprintf(stderr, "Cannot write: %s\n", out_path); return 1; } return 0; }
 #include "ax_fast_glue.h"   // FAST profile (header version 3): levels 11..18, ax_fast_* (2.4.0)
+#include "ax_cm.h"          // CM profile (header version 4): level 21, ax_cm_* (2.7.0, docs/CM-1.md)
 // the fast profile in the CLI: src -> archive file; level 11..18
 static int ax_cli_fast_compress(const char* in_path, const char* out_path, const uint8_t* src, size_t src_size, int threads, int level) {
     const double t0 = now_sec();
@@ -2158,6 +2159,23 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
     t_fread=now_sec()-t_fread;
 
     fprintf(stderr,"[*] Compress: %s (%.2f MB) threads=%d\n",in_path,src_size/1e6,threads);
+    if (ax_cm_level(level)) {                         // CM profile (header version 4, 2.7.0): blocks of 8 MiB on the pool
+        const double t0 = now_sec(); std::vector<uint8_t> arc(ax_cm_bound(src_size));
+        const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads); const double t_enc = now_sec() - t0;
+        int rc = 1;
+        if (total < 0) fprintf(stderr, "CM encode failed (%lld)\n", (long long)total);
+        else { FILE* fout = ax_cli_open_out(out_path);
+            if (!fout) fprintf(stderr, "Cannot write: %s\n", out_path);
+            else { fwrite(arc.data(), 1, (size_t)total, fout); rc = ax_cli_close_out(fout, out_path);
+                fprintf(stderr, "  Profile:    CM model v%u (%s), blocks of %u\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs, %d threads)\n",
+                        (unsigned)axc::MODEL_VERSION, axcm::AXCM_SNAPSHOT, axc::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
+#ifdef _WIN32
+        free((void*)src);
+#else
+        if (src_is_mmap) munmap((void*)src, src_size); else free((void*)src);
+#endif
+        return rc;
+    }
     if (ax_fast_level(level)) {
         const int rc = ax_cli_fast_compress(in_path, out_path, src, src_size, threads, level);
 #ifdef _WIN32
@@ -2347,8 +2365,25 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         if (!ok_dec) fprintf(stderr,"  Status: ❌ DECODE ERROR (corrupt block)\n"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
         free(dst); free(arc); return ok ? 0 : 1;
     }
+    if (axc::is_v4((const uint8_t*)&hdr, sizeof hdr)) {   // CM profile (2.7.0): the whole file in memory, blocks on the pool
+        fprintf(stderr,"[*] Decompress: %s -> %s (CM profile)\n",in_path,out_path);
+        fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
+        if (fsz < 68) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        const size_t ssz = (size_t)fsz; std::vector<uint8_t> arc(ssz);
+        if (fread(arc.data(), 1, ssz, fin) != ssz) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        fclose(fin);
+        axc::Arc a; if (axc::open(arc.data(), ssz, a) != 0) { fprintf(stderr,"Corrupt archive (header, block table or model memory over the limit)\n"); return 1; }
+        uint8_t* dst = ax_big_malloc((size_t)a.orig); if (!dst) return 1;
+        const int T = ax_decode_budget(threads, a.orig);
+        const double t0 = now_sec(); const int dr = ax_cm_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
+        const bool ok = dr == 0 && OUR_CHECKSUM(dst, (size_t)a.orig) == a.xxh;
+        if (ok) { FILE* fout = fopen(out_path, "wb"); if (!fout || fwrite(dst, 1, (size_t)a.orig, fout) != (size_t)a.orig) { fprintf(stderr,"Cannot write: %s\n",out_path); if (fout) fclose(fout); free(dst); return 1; } if (fclose(fout)) { free(dst); return 1; } }
+        fprintf(stderr,"  Profile: CM model v%u, %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", (unsigned)axc::MODEL_VERSION, a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time);
+        if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
+        free(dst); return ok ? 0 : 1;
+    }
     if (axf_le32(hdr.version) != 2) {
-        fprintf(stderr,"Unsupported format version %u (this build reads 2 and 3)\n", axf_le32(hdr.version));
+        fprintf(stderr,"Unsupported format version %u (this build reads 2, 3 and 4)\n", axf_le32(hdr.version));
         return 1;
     }
     fprintf(stderr,"[*] Decompress: %s -> %s\n",in_path,out_path);
@@ -2488,6 +2523,15 @@ static int do_test(const char* in_path, int threads, int level=2) {
     fclose(fin);
     fprintf(stderr,"[*] Test: %s (%.2f MB) threads=%d\n",in_path,src_size/1e6,threads);
     double t_total_t=now_sec();
+    if (ax_cm_level(level)) {                         // CM profile: encode to memory, decode, compare
+        std::vector<uint8_t> arc(ax_cm_bound(src_size)); const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads);
+        const double t_enc = now_sec() - t_total_t; std::vector<uint8_t> dst(src_size ? src_size : 1);
+        const double t0 = now_sec(); const int64_t r = total > 0 ? ax_cm_decompress(arc.data(), (size_t)total, dst.data(), dst.size(), threads) : -2; const double t_dec = now_sec() - t0;
+        const bool ok = r == (int64_t)src_size && memcmp(dst.data(), src, src_size) == 0;
+        fprintf(stderr,"\n  ACEAPEX CM PROFILE TEST: model v%u (%s)\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.3fs, %d threads)\n  Status: %s\n",
+                (unsigned)axc::MODEL_VERSION, axcm::AXCM_SNAPSHOT, src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
+        free(src); return ok ? 0 : 1;
+    }
     if (ax_fast_level(level)) {                       // fast profile: encode to memory, decode, compare
         std::vector<std::vector<uint8_t>> blocks; axf::Params P; uint32_t bs;
         if (!ax_fast_encode(src, src_size, ax_fast_level(level), threads, blocks, P, bs)) { free(src); return 1; }
@@ -2718,7 +2762,7 @@ int main(int argc, char** argv) {
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
-    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false;
+    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false;
     uint64_t reg_off=0,reg_len=0;
     for(int i=2;i<argc;i++) {
         if (!strcmp(argv[i],"--in")&&i+1<argc) in=argv[++i];
@@ -2727,13 +2771,15 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"--threads")&&i+1<argc) thr=atoi(argv[++i]);
         else if (!strcmp(argv[i],"--level")&&i+1<argc) level=atoi(argv[++i]);
         else if (!strcmp(argv[i],"--fast")) level=1;
-        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (strcmp(p,"default")) { fprintf(stderr,"unknown profile %s (default, fast)\n",p); return 1; } }
+        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (strcmp(p,"default")) { fprintf(stderr,"unknown profile %s (default, fast, cm)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
     // --profile fast (or AX_PROFILE=fast in tuning builds) with --level 1..8 = the fast profile's levels (library levels
     // 11..18, which --level also takes directly); the default profile keeps its levels 1..3, default 2
     { const char* e = ax_getenv("AX_PROFILE"); if (e && !strcmp(e,"fast")) fast=true; }
     if (fast && level >= 0 && level <= 8) level = 10 + (level ? level : 1);
+    // --profile cm with --level 1 (or none) = library level 21, the CM profile model v1 (2.7.0); --level 21 also works
+    if (cm) { if (level == 0 || level == 1) level = 21; else if (level != 21) { fprintf(stderr,"--profile cm has level 1 only\n"); return 1; } }
     if (level == 0) level = 2;
     if (!in) { fprintf(stderr,"--in required\n"); return 1; }
 #ifndef _WIN32

@@ -1,5 +1,6 @@
 // make_seeds.cpp - seed corpus for fuzz_api (see fuzz_api.cpp for the input layout): raw-path seeds are byte 0 = 0
-// followed by a valid archive (levels 1, 2, 3, 11, 14, 18 of text, DNA lines, zeros, random; 300 B .. 70 KB);
+// followed by a valid archive (levels 1, 2, 3, 11, 14, 18, 21 of text, DNA lines, zeros, random; 300 B .. 70 KB; 21 = the
+// CM profile, header version 4, 2.7.0);
 // VERIFY-path seeds are byte 0 = 0x80 | level index, 25 zero bytes (no edit, no cut), then the original.
 // Usage: make_seeds DIR
 #include "aceapex.h"
@@ -24,10 +25,10 @@ static void put(const std::string& path, const std::vector<uint8_t>& b) {
 }
 int main(int argc, char** argv) {
     if (argc < 2) return 1;
-    static const int lv[] = {1, 2, 3, 11, 14, 18}, li[] = {0, 1, 2, 3, 6, 10};
+    static const int lv[] = {1, 2, 3, 11, 14, 18, 21}, li[] = {0, 1, 2, 3, 6, 10, 15};
     static const size_t sz[] = {300, 70000};
     int k = 0;
-    for (int kind = 0; kind < 4; kind++) for (size_t n : sz) for (int j = 0; j < 6; j++) {
+    for (int kind = 0; kind < 4; kind++) for (size_t n : sz) for (int j = 0; j < 7; j++) {
         const std::vector<uint8_t> in = gen(kind, n);
         std::vector<uint8_t> z(aceapex_compress_bound(n));
         const int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), lv[j], 1);
