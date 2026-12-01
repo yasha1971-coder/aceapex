@@ -4,7 +4,7 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased (2.6.7)
+## v2.6.7 — 2026-12-01
 
 - SPEC-VAL-1: the refusal rules of readers are one list, FORMAT_ACEPX2 8, and the C++ library, the C99 decoder (Python)
   and the GPU host plan follow it. Changed: an empty archive is checked for version 2 and the block_size bound in the C++
@@ -36,6 +36,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 - CI: the judge also runs with clang on Ubuntu (archive bytes equal to the gcc build) and on macOS 15 arm64 (Apple clang;
   the Linux-only claims are listed in `verify/platform/darwin.tsv` and reported as SKIP with the reason), and the C API
   fuzzer runs under clang ASan+UBSan.
+- Performance: decompression speed against 2.6.6 is not measured. Gate J5's A/A check on 16 threads was outside its threshold
+  from the method's noise (two identical builds differ by up to 3.6 % between rounds on chr1, level 2, 16 threads; on 30.11 and
+  again on 01.12 on a quiet machine); the gates were accepted without J5 (word of the maintainer, 01.12). The decode path of
+  2.6.7 changes by header and stream-header checks only (SPEC-VAL-1); the checked call is a separate function.
 
 ## v2.6.6 — 2026-11-28
 
