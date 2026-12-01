@@ -4,7 +4,7 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased (2.6.7)
+## v2.6.7 — 2026-12-01
 
 - SPEC-VAL-1: the refusal rules of readers are one list, FORMAT_ACEPX2 8, and the C++ library, the C99 decoder (Python)
   and the GPU host plan follow it. Changed: an empty archive is checked for version 2 and the block_size bound in the C++
@@ -27,6 +27,19 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   token stream's first word and a tagged literal stream without the chunked layout - the rules the CPU decoders follow since
   2.6.6 (fixes 4 and 5; the Known issues of 2.6.6). It already refused a header version other than 2. Claim
   `head_gpu_plan_266` (host only; negative control `-DAX_BOFFS_CONTIG_NO_CHECK -DAX_STREAM_HDR_NO_CHECK`).
+- CLI on macOS (MAC-STDIN-1): `aceapex d --in -` (archive from a pipe) failed with "Cannot read: /dev/fd/N (shorter than
+  the header)" on archives whose literal stream is not chunked (the whole-file decode path): outside Linux the buffered
+  stdin is reopened as /dev/fd/N, which on macOS shares the offset left at the end of the buffer. The buffer is rewound
+  before use. An error, never wrong bytes; Linux was not affected. Claim `head_cli_stdin_rewind`.
+- Version strings: the C99 decoder's `ACEAPEX_DECODE_VERSION` and the Python package's `aceapex.__version__` said 2.6.4 in
+  2.6.5 and 2.6.6; they follow `ACEAPEX_VERSION_STRING` again (2.6.7).
+- CI: the judge also runs with clang on Ubuntu (archive bytes equal to the gcc build) and on macOS 15 arm64 (Apple clang;
+  the Linux-only claims are listed in `verify/platform/darwin.tsv` and reported as SKIP with the reason), and the C API
+  fuzzer runs under clang ASan+UBSan.
+- Performance: decompression speed against 2.6.6 is not measured. Gate J5's A/A check on 16 threads was outside its threshold
+  from the method's noise (two identical builds differ by up to 3.6 % between rounds on chr1, level 2, 16 threads; on 30.11 and
+  again on 01.12 on a quiet machine); the gates were accepted without J5 (word of the maintainer, 01.12). The decode path of
+  2.6.7 changes by header and stream-header checks only (SPEC-VAL-1); the checked call is a separate function.
 
 ## v2.6.6 — 2026-11-28
 
