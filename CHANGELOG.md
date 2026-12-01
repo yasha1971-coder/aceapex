@@ -4,7 +4,7 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased (2.7.0)
+## v2.7.0 — 2026-12-01
 
 - CM profile, header version 4 (CM-1, docs/CM-1.md, docs/FORMAT_CM.md): library level 21, CLI `--profile cm`. A
   context-mixing model per 8 MiB block (blocks independent: regions, ranges, streaming and parallel decode as in the other
@@ -15,6 +15,15 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   (`ACEAPEX_ERR_DATA`). Gates: G1 cross decoding with the model's own archives on 13 pieces (byte for byte both ways), G2 the
   same archive bytes on x86-64, aarch64, armv7 and macOS 15, G3 fuzzing, G4 judge claims `head_cm_*` and the memory limit.
 - `aceapex_compress_bound` covers the CM profile (n + n/4 + 64 per block, larger than the other profiles' bounds).
+- CM profile measured on the release package's CLI (AMD EPYC 4344P, ace-core; every run byte-checked, 2 runs):
+  - 13 pieces (DEV-2 + HOLD-2: text, source, x86, tables, image, XML; 92 097 318 B), 1 thread: 18 874 169 B (20.49 %),
+    compression 0.43 MB/s, decompression 4.62 MB/s;
+  - silesia.tar (211 947 520 B): 44 379 278 B (20.94 %); 16 threads: compression 2.47 MB/s, decompression 23.1–23.9 MB/s;
+    1 thread: decompression 4.0–4.3 MB/s;
+  - for scale, on the same machine: zstd 22 52 288 827 B (24.67 %) on silesia.tar (TurboBench 05a7bf0, -i1,3).
+- Performance of the other levels (gate J5, 2.7.0 against 2.6.7, the per-row noise method): decompression within ±1 % on
+  six of eight rows; the two 16-thread rows at level 2 within their own noise thresholds (−0.39 %, +0.06 %). Archive bytes
+  of levels 1–4 and 11–18 are those of 2.6.7 (gate J6).
 
 ## v2.6.7 — 2026-12-01
 

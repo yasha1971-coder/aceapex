@@ -156,8 +156,12 @@ Specification: [docs/FORMAT_CM.md](docs/FORMAT_CM.md); design and gates: [docs/C
 Memory is announced in the header and checked before anything is allocated: the model state (37 323 KiB for model 1) and
 the block buffers of the largest block; the default limit is 80 MiB per decoding thread (`ACEAPEX_CM_MEM_LIMIT`). The
 C++ library and the CLI read and write version 4; the C99 decoder, the Python package and the GPU library refuse it with
-`ACEAPEX_ERR_DATA` in 2.7.0. Archive bytes are the same on x86-64, aarch64, armv7 and macOS 15 (CI). Speed and density on
-the reference corpora: in the 2.7.0 release notes, measured on the candidate.
+`ACEAPEX_ERR_DATA` in 2.7.0. Archive bytes are the same on x86-64, aarch64, armv7 and macOS 15 (CI).
+
+Measured on the 2.7.0 release package (AMD EPYC 4344P, every run byte-checked, 2 runs): silesia.tar 211 947 520 B →
+44 379 278 B (20.94 %), compression 2.47 MB/s and decompression 23.1–23.9 MB/s on 16 threads, decompression 4.0–4.3 MB/s
+on 1 thread. On 13 pieces of mixed data (92 097 318 B), 1 thread: 20.49 %, compression 0.43 MB/s, decompression 4.62 MB/s.
+For scale on the same machine, zstd 22 writes 52 288 827 B (24.67 %) on silesia.tar.
 
 ---
 
