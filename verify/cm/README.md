@@ -1,8 +1,9 @@
 # verify/cm — CM-1 reference data (docs/CM-1.md 2a, 7)
 
 - `model.sha256` — sha256 of the snapshot part of `src/ax_cm_model.h` (claim `head_cm_model_verbatim`): model v1 = xqbpb
-  core0 rev 31.1, tag model-v1-r31 (5446313).
-- `ref_r31.sha256` — model v1's stand-alone reference archives (`*.m1`) of the 13 pieces (DEV-2 7 + HOLD-2 6) and its
+  core0 rev 31.2, tag model-v1-r31.2 (96836de); its archives are those of rev 31.1.
+- `ref_r31.sha256` — model v1's stand-alone reference archives (rev 31.1; rev 31.2 writes the same 13, TRINITY
+  cm1/v2_base/arc_sha256_rev312_x86.txt) (`*.m1`) of the 13 pieces (DEV-2 7 + HOLD-2 6) and its
   source, as delivered by TRINITY (LAB/CM1/model_v1_r31_ref, 19 MB, not in git).
 - `pieces.sha256` — the 13 pieces: equal to the DEV-2 lock (xqbpb dev2/LOCK.md) and the HOLD-2 list (xqbpb
   hold2/blocks_sha256.txt). Both the rev 26 and the rev 31.1 decoders, built from their tagged sources (`g++ -O2 -w`),

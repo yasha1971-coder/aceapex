@@ -6,9 +6,12 @@ Branch `cm-1` from `dev` d4e4e0a. `release-2.6.7` and the J5 run are not touched
 
 ## 0. What is embedded
 
-- **Model v1 = xqbpb core0 rev 31.1** (word of Yakiv 01.12.2026: model v1 = rev 31). Tag `model-v1-r31` → 5446313,
-  `fast/evolve_fast.cpp` sha256 `b041f1ab…7f76`; rev 31.1 = rev 31 + the bounded encoder output of item 12 (archives
-  unchanged). MIT, (c) 2026 yasha1971-coder, the same owner as ACEAPEX. Reference archives: LAB/CM1/model_v1_r31_ref (13
+- **Model v1 = xqbpb core0 rev 31.2** (word of Yakiv 01.12.2026: model v1 = rev 31, re-frozen at rev 31.2). Tag
+  `model-v1-r31.2` → 96836de, `fast/evolve_fast.cpp` sha256 `de6fc9ec…6ea4`.
+  - rev 31.1 = rev 31 + the bounded encoder output of item 12.
+  - rev 31.2 = rev 31.1 + the decoder-side fixes of items 13–14: no global divisor, bounded header varints, words ≤ 32
+    bytes, header length bounds, W1 table bound, model freed on every return.
+  - The archives are those of rev 31.1, byte for byte; G1 13/13 on rev 31.1 and again on rev 31.2. MIT, (c) 2026 yasha1971-coder, the same owner as ACEAPEX. Reference archives: LAB/CM1/model_v1_r31_ref (13
   pieces DEV-2 + HOLD-2; `verify/cm/ref_r31.sha256`). TRINITY (the agent session that develops the core):
   - aarch64 = x86-64 13/13 (g++ 11.4);
   - decoder peak 66 MB stand-alone;
@@ -26,11 +29,9 @@ Branch `cm-1` from `dev` d4e4e0a. `release-2.6.7` and the J5 run are not touched
   - does not bound the dictionary output;
   - does not bound front-coded word length.
   CM-1 keeps the model and its coded bytes and replaces the container (sections 1–2).
-- **Snapshot hazards handled in the contract section** (TRINITY items 12, 13):
-  - Encoder output — rev 31.1 bounds it itself.
-  - The one mutable global `g_l2_div` (rev 31's dictionary-split trial) is set and read under a mutex, because blocks
-    encode in parallel.
-  - A ModelX is deleted as a ModelX.
+- **Snapshot hazards** (TRINITY items 12–14): fixed in the snapshot itself since rev 31.2 (encoder output bound, no
+  mutable global, decoder input bounds). The contract section keeps its own bounds as a second layer; a ModelX is deleted as
+  a ModelX.
 
 ## 1. Profile: header version 4 (CM)
 

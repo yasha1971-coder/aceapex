@@ -1,10 +1,11 @@
 // ax_cm_model.h - the CM model file of ACEAPEX (docs/CM-1.md 2a): ONE snapshot of the xqbpb CM core + its contract section.
 // Swapping the snapshot = replacing this file and the reference list (verify/cm/); nothing else in ACEAPEX names the model.
 //
-// Snapshot = model v1 (word of Yakiv 01.12.2026: model v1 = rev 31): xqbpb (github.com/yasha1971-coder/xqbpb, private) tag
-// model-v1-r31 = 5446313ea2a9d152ac47154c7ff9245b8ec46174, fast/evolve_fast.cpp, sha256
-// b041f1abffa8f93efa208fdc81680727cf1dafd91c9c08d313f5b188a47c7f76 = core0 rev 31.1 (rev 31 + the bounded encoder output of
-// ACEAPEX item 12). Below, between the BEGIN / END lines, that file verbatim (its own `main` renamed by a macro, everything in
+// Snapshot = model v1 (word of Yakiv 01.12.2026: model v1 = rev 31, re-frozen at rev 31.2): xqbpb
+// (github.com/yasha1971-coder/xqbpb, private) tag model-v1-r31.2 = 96836de76eae58e7ea6214577910b984833802c7,
+// fast/evolve_fast.cpp, sha256 de6fc9ec151c62d52fdd1f95dfdb6a878446f0eed8e1440f3f9843c9d5b46ea4 = core0 rev 31.2: rev 31.1 + the
+// decoder-side fixes of ACEAPEX items 13-14 (no global divisor, bounded header varints, words <= 32 bytes, header length bounds,
+// W1 table bound, model freed on every return); the archives are those of rev 31.1 byte for byte. Below, between the BEGIN / END lines, that file verbatim (its own `main` renamed by a macro, everything in
 // namespace axcm_snap). MIT License, Copyright (c) 2026 yasha1971-coder (xqbpb fast/LICENSE); ACEAPEX is MIT, same owner.
 // Built in ACEAPEX only through src/ax_cm.h. Not for MSVC (the snapshot uses __attribute__ / __builtin_prefetch).
 #pragma once
@@ -15,7 +16,6 @@
 #include <algorithm>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <new>
 #include <set>
 #include <stdexcept>
@@ -26,8 +26,12 @@ namespace axcm_snap {
 #pragma push_macro("main")
 #undef main
 #define main axcm_snapshot_main
-// ==== BEGIN xqbpb fast/evolve_fast.cpp @ model-v1-r31 (verbatim) ====
-// evolve-fast core0 rev 31.1 = rev 31 + bounded encoder output ([ACEAPEX] item 12): Coder carries oend; the encoder stops writing at
+// ==== BEGIN xqbpb fast/evolve_fast.cpp @ model-v1-r31.2 (verbatim) ====
+// evolve-fast core0 rev 31.2 (model v2 base) = rev 31.1 + [ACEAPEX] item 13 and decoder input checks: the lead-byte divisor is a
+// parameter (no global), header varints are read with an end bound, dictionary words longer than 32 bytes are rejected.
+// Decoder also: header lengths bounded (0 <= n <= 2^34, m <= 2n + 2^20), W1 weight table bounded, model freed on every return.
+// Encoder output unchanged (model v1 archives identical).
+// rev 31.1 = rev 31 + bounded encoder output ([ACEAPEX] item 12): Coder carries oend; the encoder stops writing at
 // oend and flags overflow; the pass is then repeated with the guaranteed bound 12 m + 64 (p is clamped to [1, 4095] / 4096, so at most
 // 12 bits per bit); a W1 pass that overflows is not chosen. Archives are unchanged whenever the first buffer suffices.
 // rev 31 = rev 28 + dictionary split and order chosen by the encoder (defaults DL2=1, DORD=2, HFC=1; all 0 = rev 28; DL2: L2 in {free/8, /4, /2}
@@ -450,11 +454,10 @@ struct WordDict { std::vector<U8> U; int L2 = 0; std::vector<std::string> w1, w2
 #ifndef HFC
 #define HFC 1
 #endif
-static int g_l2_div = 4;   // rev 31: lead-byte share free / g_l2_div (encoder trial)
-static void dict_codes(const U8* b, size_t n, WordDict& d) {   // U and L2 for this block
+static void dict_codes(const U8* b, size_t n, WordDict& d, int l2div = 4) {   // U and L2 for this block; L2 = free / l2div (rev 31: encoder trial)
   bool seen[256] = {false}; for (size_t i = 0; i < n; ++i) seen[b[i]] = true;
   d.U.clear(); for (int c = 0; c < 256; ++c) if (!seen[c]) d.U.push_back((U8)c);
-  d.L2 = d.U.size() >= 2 ? (int)std::min<size_t>(d.U.size() - 1, std::max<size_t>(1, d.U.size() / g_l2_div)) : 0;
+  d.L2 = d.U.size() >= 2 ? (int)std::min<size_t>(d.U.size() - 1, std::max<size_t>(1, d.U.size() / (size_t)l2div)) : 0;
 }
 template <class F> static void for_runs(const U8* b, size_t n, F f) {   // f(start, len) for every maximal letter run
   for (size_t i = 0; i < n;) { if (!is_letter(b[i])) { ++i; continue; } size_t j = i; while (j < n && is_letter(b[j])) ++j; f(i, j - i); i = j; }
@@ -484,10 +487,12 @@ static void fixed_words(size_t n1, size_t n2, std::vector<std::string>& w1, std:
 }
 #endif
 static void put_varint(std::vector<U8>& o, size_t v) { while (v >= 128) { o.push_back((U8)(v | 128)); v >>= 7; } o.push_back((U8)v); }
+// rev 31.2: bounded read for archive headers (false on overrun or more than 9 groups)
+static bool get_varint_b(const U8*& p, const U8* end, size_t& v) { v = 0; for (int s = 0; s < 63; s += 7) { if (p >= end) return false; const U8 c = *p++; v |= (size_t)(c & 127) << s; if (!(c & 128)) return true; } return false; }
 static size_t get_varint(const U8*& p) { size_t v = 0; int s = 0; while (*p & 128) { v |= (size_t)(*p++ & 127) << s; s += 7; } v |= (size_t)*p++ << s; return v; }
 // returns false if not applicable
-static bool dict_encode(const std::vector<U8>& in, std::vector<U8>& out) {
-  WordDict d; dict_codes(in.data(), in.size(), d); if (d.L2 == 0) return false;
+static bool dict_encode(const std::vector<U8>& in, std::vector<U8>& out, int l2div = 4) {
+  WordDict d; dict_codes(in.data(), in.size(), d, l2div); if (d.L2 == 0) return false;
   const size_t n1 = d.U.size() - d.L2, n2 = (size_t)d.L2 * 256;
 #ifdef DICT_FIXED
   fixed_words(n1, n2, d.w1, d.w2);
@@ -601,10 +606,12 @@ static bool dict_decode(const std::vector<U8>& in, std::vector<U8>& out) {
 #ifdef DICT_FIXED
   fixed_words(n1, n2, d.w1, d.w2);
 #else
-  const size_t k1v = get_varint(p); const bool fc = HFC && (k1v & 1); const size_t k1 = HFC ? k1v >> 1 : k1v, k2 = get_varint(p); if (k1 > n1 || k2 > n2) return false;
-  auto rd = [&](std::vector<std::string>& v, size_t k) { std::string pv; for (size_t i = 0; i < k; ++i) { size_t pre = 0; if (fc) { if (p >= end) return; pre = *p++; if (pre > pv.size()) pre = pv.size(); }
-      const U8* s = p; while (p < end && *p != '\n') ++p; std::string w = pv.substr(0, pre) + std::string((const char*)s, p - s); v.push_back(w); pv = w; ++p; } };
-  rd(d.w1, k1); rd(d.w2, k2);
+  size_t k1v = 0, k2 = 0; if (!get_varint_b(p, end, k1v) || !get_varint_b(p, end, k2)) return false;
+  const bool fc = HFC && (k1v & 1); const size_t k1 = HFC ? k1v >> 1 : k1v; if (k1 > n1 || k2 > n2) return false;
+  auto rd = [&](std::vector<std::string>& v, size_t k) { std::string pv; for (size_t i = 0; i < k; ++i) { size_t pre = 0; if (fc) { if (p >= end) return false; pre = *p++; if (pre > pv.size()) pre = pv.size(); }
+      const U8* s = p; while (p < end && *p != '\n') ++p; if (p >= end) return false; if (pre + (size_t)(p - s) > 32) return false;   // words are 2..32 bytes
+      std::string w = pv.substr(0, pre) + std::string((const char*)s, p - s); v.push_back(w); pv = w; ++p; } return true; };
+  if (!rd(d.w1, k1) || !rd(d.w2, k2)) return false;
 #endif
   int idx[256]; for (int c = 0; c < 256; ++c) idx[c] = -1; for (size_t k = 0; k < d.U.size(); ++k) idx[d.U[k]] = (int)k;
   out.clear();
@@ -678,8 +685,8 @@ static bool esc_decode(const std::vector<U8>& in, std::vector<U8>& out) {
   if (in.size() < 3) return false;
   const int sch = in[0], e = in[1]; const U8* p = in.data() + 2; const U8* end = in.data() + in.size();
   if (sch < 1 || sch > 3) return false;
-  const size_t k = get_varint(p); std::vector<std::string> w;
-  for (size_t i = 0; i < k; ++i) { const U8* st = p; while (p < end && *p != '\n') ++p; if (p >= end) return false; w.emplace_back((const char*)st, p - st); ++p; }
+  size_t k = 0; if (!get_varint_b(p, end, k) || k > (size_t)(end - p)) return false; std::vector<std::string> w;
+  for (size_t i = 0; i < k; ++i) { const U8* st = p; while (p < end && *p != '\n') ++p; if (p >= end || p - st > 32) return false; w.emplace_back((const char*)st, p - st); ++p; }
   out.clear();
   while (p < end) {
     const U8 c = *p++; if (c != e) { out.push_back(c); continue; }
@@ -743,9 +750,9 @@ int main(int argc, char** argv) {
       else if (t == 2 || t == 4) { bool ok = false; esc_kind = 0; std::vector<U8> cin; if (t == 4 && !cap_encode(in, cin)) continue; const std::vector<U8>& din = t == 4 ? cin : in;
         if (DL2 && DX_HYB) {   // rev 31: try three lead-byte shares, keep the smallest coded size
           size_t bsz = 0; std::vector<U8> bsrc; int bdiv = 4;
-          for (int dv : {8, 4, 2}) { g_l2_div = dv; std::vector<U8> s2; if (!dict_encode(din, s2)) continue; std::vector<long long> a2; const size_t z = adaptive(s2, a2, 0).size();
+          for (int dv : {8, 4, 2}) { std::vector<U8> s2; if (!dict_encode(din, s2, dv)) continue; std::vector<long long> a2; const size_t z = adaptive(s2, a2, 0).size();
             if (bsrc.empty() || z < bsz) { bsz = z; bsrc.swap(s2); bdiv = dv; } }
-          g_l2_div = 4; if (!bsrc.empty()) { src.swap(bsrc); ok = true; (void)bdiv; }
+          if (!bsrc.empty()) { src.swap(bsrc); ok = true; (void)bdiv; }
         }
         if (ok) ; else if (DX_HYB && dict_encode(din, src)) ok = true; else if (esc_encode(din, src)) { ok = true; esc_kind = 1; } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, src)) ok = true;
         if (!ok) continue; }
@@ -801,15 +808,20 @@ int main(int argc, char** argv) {
     long long n = 0; if (in.size() < 9) return 3; memcpy(&n, in.data(), 8); const int mode = in[8] & 1, filt = in[8] >> 1 & 1, dict = in[8] >> 2 & 1, escd = in[8] >> 3 & 1, xc = in[8] >> 4 & 1;
     const int crlfd = in[8] >> 7 & 1; const int recd = (in[8] >> 4 & 1) && (in[8] >> 5 & 1); if (((in[8] >> 5) & 1 && !recd && (in[8] & 0x5E)) || ((in[8] >> 6) & 1 && !((in[8] >> 2) & 1))) return 3; const int capd = in[8] >> 6 & 1; const int qcd = (in[8] >> 5 & 1) && !recd; const int nw = NW + (xc | qcd);
     long long m = n; const U8* q = in.data() + 9;
-    if (dict || crlfd) { if (in.size() < 17) return 3; memcpy(&m, q, 8); q += 8; }
+    if (n < 0 || n > (1LL << 34)) return 3;   // rev 31.2: declared length bound (callers embedding the codec should cap it further)
+    if (dict || crlfd) { if (in.size() < 17) return 3; memcpy(&m, q, 8); q += 8; if (m < 0 || m > 2 * n + (1LL << 20)) return 3; }
     std::vector<ModelX::Reg> regs;
-    if (REC && xc && !qcd) { const U8* qe = in.data() + in.size(); if (q >= qe) return 3; const size_t k = get_varint(q); if (k > (size_t)m / 4096 + 1) return 3; U32 last = 0;
-      for (size_t i = 0; i < k; ++i) { if (q + 3 > qe) return 3; const U32 d = (U32)get_varint(q), l = (U32)get_varint(q), st = (U32)get_varint(q);
+    if (REC && xc && !qcd) { const U8* qe = in.data() + in.size(); size_t k = 0; if (!get_varint_b(q, qe, k) || k > (size_t)m / 4096 + 1) return 3; U32 last = 0;
+      for (size_t i = 0; i < k; ++i) { size_t dv = 0, lv = 0, sv = 0; if (!get_varint_b(q, qe, dv) || !get_varint_b(q, qe, lv) || !get_varint_b(q, qe, sv) || dv > 0xFFFFFFFFu || lv > 0xFFFFFFFFu) return 3;
+        const U32 d = (U32)dv, l = (U32)lv, st = (U32)sv;
         if (st == 0 || st > 64 || l == 0 || (long long)last + d + l > m) return 3; regs.push_back({last + d, l, st}); last += d + l; } }
-    Model* mm = (xc | qcd) ? new ModelX() : new Model(); Coder cd; mm->buf.reserve(m + 8); if (qcd) static_cast<ModelX*>(mm)->wk = 1; if (recd) static_cast<ModelX*>(mm)->wk = 3; if (xc && !qcd) static_cast<ModelX*>(mm)->regs = regs;
+    Model* mm = (xc | qcd) ? new ModelX() : new Model();
+    struct MFree { Model* p; bool x; ~MFree() { if (x) delete static_cast<ModelX*>(p); else delete p; } } mfree{mm, (bool)(xc | qcd)};   // rev 31.2
+    Coder cd; mm->buf.reserve(m + 8); if (qcd) static_cast<ModelX*>(mm)->wk = 1; if (recd) static_cast<ModelX*>(mm)->wk = 3; if (xc && !qcd) static_cast<ModelX*>(mm)->regs = regs;
     if (mode == 1) {
       if ((size_t)(in.data() + in.size() - q) < (size_t)(NROWS / 8)) return 3;
-      const U8* h = q; q += NROWS / 8;
+      const U8* h = q; q += NROWS / 8; size_t used = 0; for (int r = 0; r < NROWS; ++r) used += h[r >> 3] >> (r & 7) & 1;
+      if ((size_t)(in.data() + in.size() - q) < used * (size_t)nw * 2) return 3;   // rev 31.2: weight table inside the input
       for (int r = 0; r < NROWS; ++r) if (h[r >> 3] >> (r & 7) & 1)
         for (int i = 0; i < nw; ++i, q += 2) mm->w[(size_t)r * NIN + i] = (int)(int16_t)(q[0] | q[1] << 8) * 16;
     }
@@ -827,26 +839,26 @@ int main(int argc, char** argv) {
   fclose(out); return 0;
 }
 
-// ==== END xqbpb fast/evolve_fast.cpp @ model-v1-r31 (verbatim) ====
+// ==== END xqbpb fast/evolve_fast.cpp @ model-v1-r31.2 (verbatim) ====
 #undef main
 #pragma pop_macro("main")
 }   // namespace axcm_snap
 
-// ---- contract section (docs/CM-1.md 2a) for model v1 = xqbpb core0 rev 31.1 (tag model-v1-r31) --------------------------
-// Written in ACEAPEX from rev 31.1's own main() (the c and d paths) on memory buffers instead of files, with bounded parsing:
+// ---- contract section (docs/CM-1.md 2a) for model v1 = xqbpb core0 rev 31.2 (tag model-v1-r31.2) ------------------------
+// Written in ACEAPEX from rev 31.1's own main() (the c and d paths) on memory buffers instead of files, with bounded parsing
+// (kept as a second layer over rev 31.2's own decoder checks, word of Yakiv 01.12):
 // every read is checked against the block, every write against n, m against axcm_m_bound(n), the record regions and the W1
 // weights against the bytes left, the dictionary / escape / case decoders against the buffer budget as they go, header
 // words against 32 bytes (the encoder's words are 2..32 letters; rev 31's front coding would otherwise let a word grow without
 // bound), varints against the block end and 2^32. The coded bytes are rev 31.1's: axcm_encode_block writes exactly what rev
 // 31.1 writes after its n / mode / m header, axcm_decode_block reads what rev 31.1 reads. No test switch (EVF_MODE,
-// EVF_TRANSFORM, EVF_SQL, EVF_REC) is read here. The snapshot's one mutable global, g_l2_div (the encoder's dictionary-split
-// trial, rev 31), is set and read under a mutex: aceapex encodes blocks on several threads.
+// EVF_TRANSFORM, EVF_SQL, EVF_REC) is read here. rev 31.2 has no mutable global (its dictionary-split divisor is a parameter of
+// dict_encode), so blocks encode on several threads without a lock.
 // A later snapshot replaces the whole file, contract section included.
-#include <mutex>
 namespace axcm {
 using namespace axcm_snap;
 
-constexpr const char* AXCM_SNAPSHOT = "xqbpb core0 rev 31.1 (model-v1-r31, 5446313)";
+constexpr const char* AXCM_SNAPSHOT = "xqbpb core0 rev 31.2 (model-v1-r31.2, 96836de)";
 // model state of one block decoder: heap of new ModelX after init_tables (mallinfo2, g++ -O2) + sizeof(ModelX), measured 01.12
 constexpr size_t AXCM_MODEL_BYTES = 38213136u + 5464u;
 constexpr unsigned AXCM_HB = 22;
@@ -861,7 +873,6 @@ struct MPtr { Model* p = nullptr; bool x = false;
 enum : unsigned { M_W1 = 1, M_E8 = 2, M_DICT = 4, M_ESC = 8, M_X86 = 16, M_SQL = 32, M_CASE = 64, M_CRLF = 128 };
 
 inline void axcm_init() { static const bool once = (init_tables(), true); (void)once; }
-inline std::mutex& l2_mutex() { static std::mutex m; return m; }
 
 // m (the length the model codes) for an n-byte block: the case transform at most doubles (a marker per single capital), the
 // dictionaries add at most their word list (<= 16 640 words of <= 32 B + separators + headers)
@@ -1063,7 +1074,7 @@ inline size_t axcm_encode_block(const uint8_t* src, size_t n, std::vector<uint8_
             else { MPtr m0(false); m0->buf.reserve(m + 8); acc.assign((size_t)NROWS * 10, 0); code_bytes<false, true, true>(*m0, c0, s.data(), nullptr, m, acc.data()); }
             if (c0.ovf && pass == 0) continue;
             *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255; o.resize((size_t)(c0.op - o.data())); return o; } };
-    auto dict_enc = [&](const std::vector<U8>& din, std::vector<U8>& out, int div) { std::lock_guard<std::mutex> g(l2_mutex()); g_l2_div = div; const bool ok = dict_encode(din, out); g_l2_div = 4; return ok; };
+    auto dict_enc = [&](const std::vector<U8>& din, std::vector<U8>& out, int div) { return dict_encode(din, out, div); };   // rev 31.2: divisor as a parameter
     std::vector<U8> best_src, best_o; std::vector<long long> best_acc; int best_t = -1; size_t sz[5] = {0, 0, 0, 0, 0}; int esc_kind = 0, best_esc = 0; bool e8_changed = false;
     size_t dlen = 0, best_dlen = 0;   // the dictionary decoder's output length: the case-coded text (t 4) or the text (t 2)
     for (int t = 0; t < (CASEX ? 5 : 4); ++t) {
