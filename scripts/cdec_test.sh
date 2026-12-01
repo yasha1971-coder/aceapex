@@ -52,8 +52,9 @@ if cmp -s c/aceapex_decode.c python/csrc/aceapex_decode.c && cmp -s c/aceapex_de
    && cmp -s src/ax_rans.h c/ax_rans.h && cmp -s src/ax_rans.h python/csrc/ax_rans.h \
    && cmp -s src/ax_lit_open.h c/ax_lit_open.h && cmp -s src/ax_lit_open.h python/csrc/ax_lit_open.h \
    && cmp -s src/ax_fast.h c/ax_fast.h && cmp -s src/ax_fast.h python/csrc/ax_fast.h \
-   && cmp -s src/ax_zframe.h c/ax_zframe.h && cmp -s src/ax_zframe.h python/csrc/ax_zframe.h; then r=pass; else r=fail; fi
-printf 'head_python_csrc_in_sync\t%s\tpython/csrc == c/ (aceapex_decode.c, .h); ax_rans.h, ax_lit_open.h, ax_fast.h and ax_zframe.h identical in src/, c/, python/csrc/\n' "$r"
+   && cmp -s src/ax_zframe.h c/ax_zframe.h && cmp -s src/ax_zframe.h python/csrc/ax_zframe.h \
+   && cmp -s src/xxhash.h c/xxhash.h && cmp -s src/xxhash.h python/csrc/xxhash.h; then r=pass; else r=fail; fi
+printf 'head_python_csrc_in_sync\t%s\tpython/csrc == c/ (aceapex_decode.c, .h); ax_rans.h, ax_lit_open.h, ax_fast.h, ax_zframe.h and xxhash.h identical in src/, c/, python/csrc/\n' "$r"
 # the GPU rANS chunk decoder (k_rans, per-lane steps in src/ax_rans_warp.h) run on the CPU
 # lane by lane against axr_decode: round-trips, the conformance rANS chunks, mutations
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/rans_emu scripts/rans_warp_emu.cpp 2>$T/emu.err; then
@@ -184,6 +185,111 @@ for m in check control; do D=; [ $m = control ] && D=-DAX_ZFRAME_NO_CHECK
   else zl="$zl | py $m build failed"; zlf=1; fi
 done
 printf 'head_zstd_legacy_reject\t%s\t%s (control on libzstd with legacy frames: %s)\n' "$([ $zlf = 0 ] && echo pass || echo fail)" "${zl# | }" "$([ "${LG:-0}" = 1 ] && echo yes || echo no)"
+# SEC-DEC-2 (27.11): a block whose tokens end before its size is an error on every C++ entry point (decompress, mt 1/2,
+# region, ranges, stream) - the four archives of verify/repro/short_block, every call in a child process. Negative control
+# -DAX_SHORT_BLOCK_NO_CHECK (the decoder before the fix): every call must return the full size, or the archives do not test it
+sb=""; sbf=0; SBD=verify/repro/short_block
+for m in check control; do D=; [ $m = control ] && D=-DAX_SHORT_BLOCK_NO_CHECK
+  if ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/sb_$m $SBD/short_block_test.cpp -lzstd -lpthread 2>$T/sb.err; then
+    r=$($T/sb_$m $SBD 2>/dev/null); sb="$sb | $(echo "$r" | cut -f2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || sbf=1
+  else sb="$sb | $m build failed"; sbf=1; fi
+done
+printf 'head_short_block_reject\t%s\t%s\n' "$([ $sbf = 0 ] && echo pass || echo fail)" "${sb# | }"
+# 2.6.6 (J3 of the 2.6.6 gates): a header version other than 2 (3 = the fast profile) is refused by every C++ entry point -
+# verify/repro/hdr_version (gen.py: two fixtures with versions 0, 1, 4, 0xCE02), each call in a child process; the fixtures
+# themselves decode. Negative control -DAX_HDR_VERSION_NO_CHECK (the library before 2.6.6): the eight decode to the fixtures' bytes
+hv=""; hvf=0; HVD=verify/repro/hdr_version
+for m in check control; do D=; [ $m = control ] && D=-DAX_HDR_VERSION_NO_CHECK
+  if ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/hv_$m $HVD/hdr_version_test.cpp -lzstd -lpthread 2>$T/hv.err; then
+    r=$($T/hv_$m $HVD verify/fixtures/conf 2>/dev/null); hv="$hv | $(echo "$r" | cut -f2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || hvf=1
+  else hv="$hv | $m build failed"; hvf=1; fi
+done
+printf 'head_hdr_version_reject\t%s\t%s\n' "$([ $hvf = 0 ] && echo pass || echo fail)" "${hv# | }"
+# 2.6.6 (J3-K of the 2.6.6 gates): a DNA pack (literal chunk mode 1) with exceptions but no gap or val frame is refused -
+# C++ on six entry points (dna_exc_test.cpp), C99 = the Python decoder on three (dna_exc_c99.c); before, C++ read the
+# exceptions from unwritten heap and C99 put zeros. Negative control -DAX_DNA_EXC_NO_CHECK: the damaged archive returns the full size
+de=""; def=0; DED=verify/repro/dna_exc
+for m in check control; do D=; [ $m = control ] && D=-DAX_DNA_EXC_NO_CHECK
+  if ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/de_$m $DED/dna_exc_test.cpp -lzstd -lpthread 2>$T/de.err; then
+    r=$($T/de_$m $DED 2>/dev/null); de="$de | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || def=1
+  else de="$de | cpp $m build failed"; def=1; fi
+  if ${CC:-gcc} -std=c99 -O2 $D -Ic -o $T/dec_$m $DED/dna_exc_c99.c c/aceapex_decode.c -lzstd 2>$T/de.err; then
+    r=$($T/dec_$m $DED 2>/dev/null); de="$de | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || def=1
+  else de="$de | c99 $m build failed"; def=1; fi
+done
+printf 'head_dna_exc_reject\t%s\t%s\n' "$([ $def = 0 ] && echo pass || echo fail)" "${de# | }"
+# 2.6.6 (J3-K): stream-header rules (token word bit 63, literal stored sizes with bit 63, tagged without chunked) - the
+# C99 decoder refuses the four archives of verify/repro/stream_hdr as the C++ decoder does. Negative control
+# -DAX_STREAM_HDR_NO_CHECK (the 2.6.5 C99 decoder): all four decode to the full size; the C++ part checks the two agree
+sh=""; shf=0; SHD=verify/repro/stream_hdr
+for m in check control; do D=; [ $m = control ] && D=-DAX_STREAM_HDR_NO_CHECK
+  if ${CC:-gcc} -std=c99 -O2 $D -Ic -o $T/sh_$m $SHD/stream_hdr_c99.c c/aceapex_decode.c -lzstd 2>$T/sh.err; then
+    r=$($T/sh_$m $SHD verify/fixtures/conf 2>/dev/null); sh="$sh | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || shf=1
+  else sh="$sh | c99 $m build failed"; shf=1; fi
+done
+if ${CXX:-g++} -std=c++17 -O1 -Isrc -o $T/shx $SHD/stream_hdr_test.cpp -lzstd -lpthread 2>$T/sh.err; then
+  r=$($T/shx $SHD verify/fixtures/conf 2>/dev/null); sh="$sh | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || shf=1
+else sh="$sh | cpp build failed"; shf=1; fi
+printf 'head_stream_hdr_reject\t%s\t%s\n' "$([ $shf = 0 ] && echo pass || echo fail)" "${sh# | }"
+# 2.6.6 (J3-K): block b's slices start where block b-1's end (block 0's at 0) - the three archives of verify/repro/boffs_contig
+# are refused by C++ (decompress, mt 1/2, region, ranges, stream; region and ranges over the damaged block alone) and C99
+# (decompress, region, dec_open). Negative control -DAX_BOFFS_CONTIG_NO_CHECK (2.6.5): success with wrong bytes
+bc=""; bcf=0; BCD=verify/repro/boffs_contig
+for m in check control; do D=; [ $m = control ] && D=-DAX_BOFFS_CONTIG_NO_CHECK
+  if ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/bc_$m $BCD/boffs_contig_test.cpp -lzstd -lpthread 2>$T/bc.err; then
+    r=$($T/bc_$m $BCD verify/fixtures/conf 2>/dev/null); bc="$bc | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || bcf=1
+  else bc="$bc | cpp $m build failed"; bcf=1; fi
+  if ${CC:-gcc} -std=c99 -O2 $D -Ic -o $T/bcc_$m $BCD/boffs_contig_c99.c c/aceapex_decode.c -lzstd 2>$T/bc.err; then
+    r=$($T/bcc_$m $BCD verify/fixtures/conf 2>/dev/null); bc="$bc | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || bcf=1
+  else bc="$bc | c99 $m build failed"; bcf=1; fi
+done
+printf 'head_boffs_contig_reject\t%s\t%s\n' "$([ $bcf = 0 ] && echo pass || echo fail)" "${bc# | }"
+# 2.6.7 (PORT-266): the GPU library's host plan refuses the 2.6.6 regression archives as the CPU decoders do (block slices
+# in order, token bit 63, tagged literal stream only chunked - new; header version, literal sizes, DNA pack - before);
+# host only. Negative control -DAX_BOFFS_CONTIG_NO_CHECK -DAX_STREAM_HDR_NO_CHECK (the plan of 2.6.6): the 5 new ones plan
+gp=""; gpf=0
+for m in check control; do D=; [ $m = control ] && D="-DAX_BOFFS_CONTIG_NO_CHECK -DAX_STREAM_HDR_NO_CHECK"
+  if ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/gp_$m verify/repro/gpu_plan_266/gpu_plan_266_test.cpp 2>$T/gp.err; then
+    r=$($T/gp_$m verify/repro verify/fixtures/conf 2>/dev/null); gp="$gp | $(echo "$r" | head -1 | cut -f2,3,4 | tr '\t' ' ')"; echo "$r" | head -1 | grep -q "	pass	" || gpf=1
+  else gp="$gp | $m build failed"; gpf=1; fi
+done
+printf 'head_gpu_plan_266\t%s\t%s\n' "$([ $gpf = 0 ] && echo pass || echo fail)" "${gp# | }"
+# 2.6.7 (API-CHK-1): aceapex_decompress_ex with ACEAPEX_VERIFY_XXH3 - C++, C99 and Python - refuses the three archives of
+# verify/repro/api_verify (one flipped bit: the unchecked calls return success with wrong bytes) and verifies every
+# conformance fixture. Negative control -DAX_VERIFY_NO_CHECK: the flag ignored, the wrong bytes come back with success
+av=""; avf=0; AVD=verify/repro/api_verify
+for m in check control; do D=; [ $m = control ] && D=-DAX_VERIFY_NO_CHECK
+  if ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/av_$m $AVD/api_verify_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/av.err; then
+    r=$($T/av_$m $AVD verify/fixtures/conf 2>/dev/null); av="$av | $(echo "$r" | tail -1 | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | tail -1 | grep -q "	pass	" || avf=1
+  else av="$av | cpp $m build failed"; avf=1; fi
+  if ${CC:-gcc} -std=c99 -O2 $D -Ic -o $T/avc_$m $AVD/api_verify_c99.c c/aceapex_decode.c -lzstd 2>$T/av.err; then
+    r=$($T/avc_$m $AVD verify/fixtures/conf 2>/dev/null); av="$av | $(echo "$r" | tail -1 | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | tail -1 | grep -q "	pass	" || avf=1
+  else av="$av | c99 $m build failed"; avf=1; fi
+  if ${CC:-gcc} -std=c99 -O2 -fPIC -shared $D -Ic -o $T/libav_$m.so c/aceapex_decode.c -lzstd 2>$T/av.err; then
+    r=$(ACEAPEX_DECODE_SO=$T/libav_$m.so PYTHONPATH=python python3 $AVD/api_verify_py.py $AVD verify/fixtures/conf $m 2>/dev/null); av="$av | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || avf=1
+  else av="$av | py $m build failed"; avf=1; fi
+done
+printf 'head_api_verify\t%s\t%s\n' "$([ $avf = 0 ] && echo pass || echo fail)" "${av# | }"
+# 2.6.7 (SPEC-VAL-1, FORMAT_ACEPX2 8): the reader rules made one rule - verify/repro/spec_val, one archive per rule, refused by
+# every C++ entry point and the C99 decoder; negative controls (the readers of 2.6.6) decode them with the original bytes
+sv=""; svf=0; SVD=verify/repro/spec_val
+for m in check control; do D=; E=; [ $m = control ] && { D="-DAX_EMPTY_HDR_NO_CHECK -DAX_LITCH_NO_CHECK -DAX_ZFRAME_MULTI_NO_CHECK -DAX_VARINT_NO_CHECK -DAX_DNA_NOEXC_NO_CHECK"; E="-DAX_LITCH_NO_CHECK -DAX_ZFRAME_MULTI_NO_CHECK -DAX_VARINT_NO_CHECK -DAX_DNA_NOEXC_NO_CHECK -DAX_REGION0_NO_CHECK"; }
+  if ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/svx_$m $SVD/spec_val_test.cpp -lzstd -lpthread 2>$T/sv.err; then
+    r=$($T/svx_$m $SVD verify/fixtures/conf 2>/dev/null); sv="$sv | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || svf=1
+  else sv="$sv | cpp $m build failed"; svf=1; fi
+  if ${CC:-gcc} -std=c99 -O2 $E -Ic -o $T/svc_$m $SVD/spec_val_c99.c c/aceapex_decode.c -lzstd 2>$T/sv.err; then
+    r=$($T/svc_$m $SVD verify/fixtures/conf 2>/dev/null); sv="$sv | $(echo "$r" | cut -f1,2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || svf=1
+  else sv="$sv | c99 $m build failed"; svf=1; fi
+done
+printf 'head_spec_val\t%s\t%s\n' "$([ $svf = 0 ] && echo pass || echo fail)" "${sv# | }"
+# 2.6.7 (SPEC-VAL-1): the GPU host plan - the CPU bounds (D3), chunked literal CH (D6, D7), DNA pack frames for no exceptions (D18)
+g7=""; g7f=0
+for m in check control; do D=; [ $m = control ] && D="-DAX_GPU_BOUNDS_NO_CHECK -DAX_LITCH_NO_CHECK -DAX_DNA_NOEXC_NO_CHECK"
+  if ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/g7_$m $SVD/gpu_plan_267_test.cpp 2>$T/g7.err; then
+    r=$($T/g7_$m $SVD verify/fixtures/conf 2>/dev/null); g7="$g7 | $(echo "$r" | cut -f2,3,4 | tr '\t' ' ')"; echo "$r" | grep -q "	pass	" || g7f=1
+  else g7="$g7 | $m build failed"; g7f=1; fi
+done
+printf 'head_gpu_plan_267\t%s\t%s\n' "$([ $g7f = 0 ] && echo pass || echo fail)" "${g7# | }"
 # 2.6.4 step 2: fuzz/fuzz_region.cpp (region, ranges, decode_streams) without libFuzzer, 20 s of mutants of the same seeds
 # + cpp_alloc under ASan+UBSan, allocations above 128 MiB abort; v2.6.3 aborts on the conformance fixtures alone
 FZR_SEEDS="$FZ_SEEDS $(ls verify/repro/cpp_alloc/*.aet)"
@@ -305,4 +411,7 @@ fi
 # GUARD-1: run_template.sh starts a run only with a committed CALIBRATION line carrying the prediction fields, the killer
 # criterion and the counting rule (scratch git repository, 8 cases; the previous template passes 0 of them)
 bash scripts/run_template_test.sh 2>/dev/null || true
+# RT-PG-1 (28.11.2026): the watchdog of run_template.sh ends the command's whole process group (a grandchild included);
+# negative control RT_NO_PGROUP=1 (the template before) leaves the grandchild alive
+bash scripts/run_template_pg_test.sh 2>/dev/null || true
 rm -rf $T

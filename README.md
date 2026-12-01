@@ -39,6 +39,20 @@ GPU: [`aceapex_gpu.cu`](aceapex_gpu.cu) reads the same archive on the device thr
 
 ## Known issues
 
+Open in 2.6.5, fixed in 2.6.6 — security: the C++ library could return success with part of a block not written when it
+decoded a damaged or crafted archive. Affected: the C++ library and what embeds it (lzbench, TurboBench), the CLI when it
+writes to stdout (`d --out -`). Not affected: the CLI writing a file (checked by the archive's XXH3), the C99 decoder, the
+Python package, the GPU library, the fast profile. Also fixed in 2.6.6: the C++ library read an archive with an unknown header
+version as the current one (the CLI and the C99 decoder refused it); a DNA pack declaring exceptions without their frames
+decoded to wrong bytes in the C++ library, the C99 decoder and the Python package (the CLI writing a file and the GPU
+library refused it); the C99 decoder and the Python package accepted stream headers that the C++ library refuses; a
+damaged block table could make a block decode another block's literals with success (all CPU decoders; the CLI writing a
+file refused it by XXH3). Open in 2.6.6, fixed in 2.6.7: the GPU decoder did not check that block slices follow each
+other or two stream-header rules (it refused an unknown header version; until 2.6.7: `ACEAPEX_GPU_VERIFY_XXH3`).
+
+Open in 2.6.6, fixed in 2.6.7: on macOS the CLI reading an archive from a pipe (`d --in -`) failed with an error on
+archives whose literal stream is not chunked; Linux was not affected, no wrong bytes.
+
 Open in 2.6.4, fixed in 2.6.5 — security: a decoder built against a libzstd that has legacy-format support (the system
 libzstd of Debian and Ubuntu, likely Homebrew's) handed the bytes of a crafted archive to that library's legacy (v0.x)
 decoders. Affected: the C99 decoder, the Python package and the CLI or library built with `make` on such a libzstd. Not
@@ -125,6 +139,29 @@ on the same host in `release/v2.4.0.md`.
 
 What it does not have: the DNA transform (use the default profile for genomes), the GPU path (2.4.0 reads version 3
 on the CPU only), `aceapex_decode_streams`.
+
+## CM profile (2.7.0)
+
+The same container, every block independent (8 MiB blocks, each coded with a fresh model), a context-mixing model with a
+binary arithmetic coder. Library level 21
+(`--profile cm` in the CLI). The model is a frozen snapshot of the CM core of xqbpb (core0 rev 31.2, MIT, the same owner),
+model version 1; a later model gets a new version number and readers keep every model they shipped.
+Specification: [docs/FORMAT_CM.md](docs/FORMAT_CM.md); design and gates: [docs/CM-1.md](docs/CM-1.md).
+
+```bash
+./aceapex c --in file --out file.aet --profile cm     # = --level 21
+./aceapex d --in file.aet --out file                  # the version is in the header
+```
+
+Memory is announced in the header and checked before anything is allocated: the model state (37 323 KiB for model 1) and
+the block buffers of the largest block; the default limit is 80 MiB per decoding thread (`ACEAPEX_CM_MEM_LIMIT`). The
+C++ library and the CLI read and write version 4; the C99 decoder, the Python package and the GPU library refuse it with
+`ACEAPEX_ERR_DATA` in 2.7.0. Archive bytes are the same on x86-64, aarch64, armv7 and macOS 15 (CI).
+
+Measured on the 2.7.0 release package (AMD EPYC 4344P, every run byte-checked, 2 runs): silesia.tar 211 947 520 B →
+44 379 278 B (20.94 %), compression 2.47 MB/s and decompression 23.1–23.9 MB/s on 16 threads, decompression 4.0–4.3 MB/s
+on 1 thread. On 13 pieces of mixed data (92 097 318 B), 1 thread: 20.49 %, compression 0.43 MB/s, decompression 4.62 MB/s.
+For scale on the same machine, zstd 22 writes 52 288 827 B (24.67 %) on silesia.tar.
 
 ---
 
@@ -262,9 +299,14 @@ Two guarantees, kept apart:
   literal stream; for untrusted archives, limit the memory of the process (see [Known issues](#known-issues)). It
   does **not** check the content: it does not hash its output, so a damaged archive can decode to the declared size with
   other bytes.
-- **The checked paths** - the CLI `aceapex d`, `aceapex_decompress_stream` with `ACEAPEX_STREAM_VERIFY`, and
-  `decompress()` of the aceapex-fast Python binding - compare the XXH3-64 of the output with the archive header and
-  report a mismatch (CLI: exit 1; stream: `ACEAPEX_ERR_DATA` after the bytes were handed out). Zero wrong bytes accepted.
+- **The checked paths** - the CLI `aceapex d`, `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3` (C++ library and C99
+  decoder, 2.6.7), `aceapex_decompress_stream` with `ACEAPEX_STREAM_VERIFY`, `Archive.decompress(verify=True)` of the
+  Python package and `decompress()` of the aceapex-fast Python binding - compare the XXH3-64 of the output with the
+  archive header and report a mismatch (CLI: exit 1; `_ex`: `ACEAPEX_ERR_DATA`, dst not to be used; stream:
+  `ACEAPEX_ERR_DATA` after the bytes were handed out). Zero wrong bytes accepted.
+- **For untrusted data, use a function with the check**: `aceapex_decompress_ex(..., ACEAPEX_VERIFY_XXH3)` or the CLI.
+  `aceapex_decompress` / `_mt` stay unchecked (and unchanged, for benchmarks and trusted data); region and range reads
+  cannot be checked (the hash covers the whole original).
 - `aceapex d --out FILE` decodes into a temporary file next to FILE and renames it to FILE only when the XXH3 matches:
   on a corrupt archive FILE is not created (an existing FILE is left as it was) and the exit status is 1 (claim
   `head_cli_atomic`). `--out -` (stdout) streams as before: the bytes go out first, the exit status is the verdict.
@@ -387,9 +429,8 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 
 ## Citation
 
-Software release v2.2.2 (2026-10-01): [10.5281/zenodo.23090998](https://doi.org/10.5281/zenodo.23090998);
-v2.2.1: [10.5281/zenodo.23070077](https://doi.org/10.5281/zenodo.23070077);
-v2.2.0: [10.5281/zenodo.23061934](https://doi.org/10.5281/zenodo.23061934).
+Software release v2.6.7 (2026-12-01): [10.5281/zenodo.24713010](https://doi.org/10.5281/zenodo.24713010);
+the DOIs of earlier releases (v2.2.0 … v2.6.6) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result
 comes from a paper, cite the paper (table above).

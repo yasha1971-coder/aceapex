@@ -25,6 +25,8 @@
  *   off, reps shift. Distances never leave the block (that is the whole point).
  */
 #include "aceapex_decode.h"
+#define XXH_INLINE_ALL   /* 2.6.7: XXH3 for aceapex_decompress_ex, private to this file */
+#include "xxhash.h"
 #include "ax_env.h"      /* ax_getenv: FSE_CHUNK of legacy archives only with ACEAPEX_ENV_TUNING */
 #include "ax_rans.h"   /* rANS token chunks (entry bit 62); identical copy of src/ax_rans.h */
 #include "ax_lit_open.h" /* zstd-free literal chunks, modes 2/3; identical copy of src/ax_lit_open.h */
@@ -80,6 +82,15 @@ static int open_arc(const void* src, size_t n, Arc* a){
       for(int i=0;i<4;i++){ if(z[i]>n-need) return ACEAPEX_ERR_DATA; need+=z[i]; } }
     a->bo=p+68; a->zl=p+68+(size_t)a->nb*64;
     a->zo=a->zl+a->zls; a->zn=a->zo+a->zos; a->zc=a->zn+a->zns;
+#ifndef AX_BOFFS_CONTIG_NO_CHECK
+    /* 2.6.6 (J3-K of the 2.6.6 gates): block b's slices start where block b-1's end, block 0's at 0 (every encoder writes the
+     * running sums). Until 2.6.5 a damaged offset made a block decode another block's slices: success with wrong bytes.
+     * The sums are unsigned (a damaged size wraps, defined, and then no later offset equals it). Whole table, once per open. */
+    { uint64_t ex[4]={0,0,0,0};
+      for(size_t b=0;b<a->nb;b++){ BO o=bo_at(a->bo,b);
+          if(o.lit_off!=ex[0] || o.off_off!=ex[1] || o.len_off!=ex[2] || o.cmd_off!=ex[3]) return ACEAPEX_ERR_DATA;
+          ex[0]=o.lit_off+o.lit_sz; ex[1]=o.off_off+o.off_sz; ex[2]=o.len_off+o.len_sz; ex[3]=o.cmd_off+o.cmd_sz; } }
+#endif
     return ACEAPEX_OK;
 }
 
@@ -103,7 +114,11 @@ static uint64_t fse_default_chunk(void){
 /* compressed size of chunk i (the table was checked by cur_open) */
 static size_t cur_csize(const Cur* c, size_t i){
     uint64_t e=rd64(c->tab+8*i);
+#ifdef AX_STREAM_HDR_NO_CHECK
     if(c->kind){ return (size_t)(e&~((uint64_t)1<<63)); }
+#else
+    if(c->kind){ return (size_t)e; }   /* 2.6.6: literal chunk sizes carry no flag (FORMAT 3.2); bit 63 was masked, now the size check refuses it */
+#endif
     if(e>>63){ uint64_t o=(uint64_t)i*c->chunk, raw=c->chunk; if(o>=c->size) raw=0; else if(o+raw>c->size) raw=c->size-o; return (size_t)raw; }
     return (size_t)(e&(((uint64_t)1<<48)-1));
 }
@@ -123,13 +138,31 @@ static int cur_open(Cur* c, const uint8_t* z, size_t zsz, int is_lit, int index)
     memset(c,0,sizeof *c); c->z=z; c->zsz=zsz; for(int k=0;k<4;k++) c->cc[k].idx=(size_t)-1;
     if(zsz<8){ c->size=0; c->nc=0; return ACEAPEX_OK; }   /* empty stream (tiny inputs) */
     uint64_t h=rd64(z);
+#ifndef AX_STREAM_HDR_NO_CHECK
+    /* 2.6.6 (J3-K of the 2.6.6 gates): the stream header rules of the C++ decoder (ax_fse_check, ax_lit_chunks; FORMAT 3.1:
+     * bit 63 = 0). Literal streams: tagged only with chunked; the legacy layout (bit 62 clear) carries no chunk field. Until
+     * 2.6.5 this decoder ignored these bits and decoded archives the C++ decoder refused (some to wrong bytes). */
+    if(h>>63) return ACEAPEX_ERR_DATA;
+    if(is_lit && (h&((uint64_t)1<<62)) && ((h>>60)&1) && !((h>>61)&1)) return ACEAPEX_ERR_DATA;
+    if(is_lit && !(h&((uint64_t)1<<62)) && ((h>>48)&0x7FFF)) return ACEAPEX_ERR_DATA;
+#endif
     if(is_lit && (h&((uint64_t)1<<62))){
         int chunked=(h>>61)&1; c->tagged=(h>>60)&1; c->kind=chunked?1:2;
         c->size=h&~(((uint64_t)1<<62)|((uint64_t)1<<61)|((uint64_t)1<<60));
-        if(chunked){ if(zsz<16) return ACEAPEX_ERR_DATA; c->chunk=rd64(z+8); c->tab=z+16; }
-        else { c->chunk=(c->size+3)/4; c->tab=z+8; }
+        if(chunked){ if(zsz<16) return ACEAPEX_ERR_DATA; c->chunk=rd64(z+8); c->tab=z+16;
+#ifndef AX_LITCH_NO_CHECK
+            /* SPEC-VAL-1 (2.6.7, D6, D7): CH a multiple of 4096 and >= 65536 (FORMAT 3.2.2), as the C++ decoder */
+            if(c->chunk<65536 || c->chunk%4096) return ACEAPEX_ERR_DATA;
+#endif
+        }
+        else { c->chunk=(c->size+3)/4; c->tab=z+8;
+            if(!c->size) c->chunk=1;   /* SPEC-VAL-1 (2.6.7, D5): 4 parts of a stream of 0 bytes - 4 empty parts, as C++ / GPU (was refused) */
+        }
         if(!c->chunk) return ACEAPEX_ERR_DATA;
         c->nc=chunked?(size_t)((c->size+c->chunk-1)/c->chunk):4;
+#ifndef AX_LITCH_NO_CHECK
+        if(chunked && c->nc>65535) return ACEAPEX_ERR_DATA;   /* SPEC-VAL-1 (2.6.7, D12): at most 65535 chunks */
+#endif
     } else {
         c->kind=0; c->size=h&(((uint64_t)1<<48)-1); uint64_t f=(h>>48)&0x7FFF;
         c->chunk=f?f<<12:fse_default_chunk(); c->tab=z+8;
@@ -150,7 +183,11 @@ static int cur_open(Cur* c, const uint8_t* z, size_t zsz, int is_lit, int index)
     } else {
         uint64_t sum=0;
         for(size_t t0=0;t0<c->nc;t0+=4096){ const size_t t1=c->nc-t0<4096?c->nc:t0+4096; uint64_t mx=0, s=0, bad=0;
+#ifdef AX_STREAM_HDR_NO_CHECK
             if(c->kind) for(size_t i=t0;i<t1;i++){ uint64_t n=rd64(c->tab+8*i)&~((uint64_t)1<<63); mx=n>mx?n:mx; s+=n; }
+#else
+            if(c->kind) for(size_t i=t0;i<t1;i++){ uint64_t n=rd64(c->tab+8*i); mx=n>mx?n:mx; s+=n; }   /* 2.6.6: unmasked, as the C++ lit_table_check */
+#endif
             else for(size_t i=t0;i<t1;i++){ uint64_t e=rd64(c->tab+8*i);
                 /* bits 48..61 reserved; raw (63) and rANS (62) exclusive */
                 bad|=((e>>48)&0x3FFF)|((e>>63)&(e>>62)&1);
@@ -174,6 +211,12 @@ static int dna_unpack(ZSTD_DCtx* x, const uint8_t* s, size_t n, uint8_t* dst, si
     uint32_t nexc=rd32(s),h1=rd32(s+4),h2=rd32(s+8),h3=rd32(s+12),h4=rd32(s+16);
     if(20+(uint64_t)h1+h2+h3+h4>n) return 0;
     if(nexc>raw) return 0;                     /* at most one exception per base (2.6.4: was unbounded - 16 + 4 GiB) */
+#ifndef AX_DNA_EXC_NO_CHECK
+    if(nexc && (!h3 || !h4)) return 0;         /* 2.6.6: exceptions need both their frames (FORMAT 3.3; was: zeros put in) */
+#endif
+#ifndef AX_DNA_NOEXC_NO_CHECK
+    if(!nexc && (h3 || h4)) return 0;          /* SPEC-VAL-1 (2.6.7, D18): FORMAT 3.3, h3 = h4 = 0 when nexc = 0 */
+#endif
     size_t np=(raw+3)/4, nq=(raw+7)/8; const uint8_t* p=s+20; int ok=1;
     uint8_t* seq=(uint8_t*)malloc(np+1); uint8_t* cse=(uint8_t*)malloc(nq+1);
     uint32_t* gap=(uint32_t*)malloc((size_t)nexc*4+4); uint8_t* val=(uint8_t*)malloc((size_t)nexc+1);
@@ -249,10 +292,19 @@ static const uint8_t* cur_get(Cur* c, uint64_t off, uint64_t sz, int* err){
 }
 
 /* ---- one block: literals + matches ----------------------------------------------- */
+/* SPEC-VAL-1 (2.6.7, D9), as the C++ read_varint: a varint cut by the slice end, longer than 5 bytes or above 31 bits reads
+   as AX_VARINT_BAD (0x7FFFFFFF) - as a distance > out, as a length past the block: decode_block refuses it. Until 2.6.6 the
+   partial value was used and lv + 6 could wrap. AX_VARINT_NO_CHECK: negative control of verify/repro/varint only. */
+#define AX_VARINT_BAD 0x7FFFFFFFu
 static uint32_t varint(const uint8_t* b, size_t* p, size_t lim){
     uint32_t v=0, sh=0;
+#ifndef AX_VARINT_NO_CHECK
+    while(*p<lim){ uint8_t x=b[(*p)++]; if(sh==28 && (x&0xF8)) return AX_VARINT_BAD; v|=(uint32_t)(x&0x7F)<<sh; if(!(x&0x80)) return v; sh+=7; }
+    return AX_VARINT_BAD;
+#else
     while(*p<lim){ uint8_t x=b[(*p)++]; v|=(uint32_t)(x&0x7F)<<sh; if(!(x&0x80)) break; sh+=7; if(sh>28) break; }
     return v;
+#endif
 }
 static void copy_match(uint8_t* d, size_t out, uint32_t dist, uint32_t len){
     uint8_t* t=d+out; const uint8_t* s=t-dist;
@@ -332,6 +384,21 @@ int64_t aceapex_decompress(const void* src, size_t n, void* dst, size_t cap){
     dec_close(&d); return r?r:(int64_t)d.a.orig;
 }
 
+/* 2.6.7 (API-CHK-1): the whole decode, then XXH3-64 of the output against the header (offset 28 in both profiles).
+   xxHash is included private to this file (XXH_INLINE_ALL: static, no global XXH* symbols). AX_VERIFY_NO_CHECK: negative
+   control of verify/repro/api_verify only (the flag accepted and ignored). */
+int64_t aceapex_decompress_ex(const void* src, size_t n, void* dst, size_t cap, int threads, unsigned flags){
+    (void)threads;
+    if(flags & ~ACEAPEX_VERIFY_XXH3) return ACEAPEX_ERR_BUFFER;
+    const int64_t r=aceapex_decompress(src,n,dst,cap);
+    if(r<0 || !(flags & ACEAPEX_VERIFY_XXH3)) return r;
+#ifndef AX_VERIFY_NO_CHECK
+    if(n<36) return ACEAPEX_ERR_DATA;   /* unreachable after a successful decode: the bound of the read below */
+    if(XXH3_64bits(dst,(size_t)r)!=rd64((const uint8_t*)src+28)) return ACEAPEX_ERR_DATA;
+#endif
+    return r;
+}
+
 /* ranges are served from a block cache: each distinct block decoded once */
 typedef struct { size_t b; uint8_t* buf; } Cached;
 /* a block never holds more than the original: the buffer is min(bs, orig) (2.6.4: was bs, up to 4 GiB for any archive) */
@@ -367,7 +434,13 @@ static int64_t serve(Dec* d, aceapex_range_t* rg, size_t count){
     free(order); free(blk); return okn;
 }
 int64_t aceapex_decompress_region(const void* src, size_t n, void* dst, size_t cap, uint64_t off, uint64_t len){
+#ifndef AX_REGION0_NO_CHECK
+    /* SPEC-VAL-1 (2.6.7, D13): a read of 0 bytes still checks the archive (FORMAT 1.2 / 4), as the C++ library; until
+       2.6.6 it returned 0 for any input. AX_REGION0_NO_CHECK: negative control of verify/repro/region0 only. */
+    if(len==0){ Arc a; return open_arc(src,n,&a) ? ACEAPEX_ERR_DATA : 0; }
+#else
     if(len==0) return 0;
+#endif
     if(cap<len) return ACEAPEX_ERR_BUFFER;
     Dec d; int r=dec_open(&d,src,n,0); if(r){ dec_close(&d); return r; }   /* one region: no chunk index */
     aceapex_range_t rg={off,len,dst,0}; int64_t k=serve(&d,&rg,1); dec_close(&d);

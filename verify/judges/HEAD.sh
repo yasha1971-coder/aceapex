@@ -15,9 +15,11 @@ bash scripts/fixture_test.sh > /tmp/_vh_fx.tsv 2>/dev/null
 bash scripts/cdec_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null
 bash scripts/arm_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null
 bash scripts/stdin_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null
+bash scripts/stdin_rewind_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # MAC-STDIN-1 (2.6.7)
 python3 scripts/cli_atomic_test.py ./aceapex >> /tmp/_vh_fx.tsv 2>/dev/null
 bash scripts/portability_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null
 bash scripts/fast_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null
+bash scripts/cm_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # CM profile, header version 4 (2.7.0, docs/CM-1.md G4)
 python3 - "$V" "$M" "$HA" "$HB" <<'PY'
 import json,sys
 d=json.load(open('results.json')); c=d.setdefault('claims',[])

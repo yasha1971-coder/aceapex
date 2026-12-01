@@ -4,6 +4,133 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.7.0 — 2026-12-01
+
+- CM profile, header version 4 (CM-1, docs/CM-1.md, docs/FORMAT_CM.md): library level 21, CLI `--profile cm`. A
+  context-mixing model per 8 MiB block (blocks independent: regions, ranges, streaming and parallel decode as in the other
+  profiles). Model version 1 = xqbpb core0 rev 31.2 (MIT, same owner), verbatim in `src/ax_cm_model.h` with a contract section
+  that bounds every read of the archive. The header announces the model state (`model_mem_kib`, a constant of the model
+  version) and the block buffers (`block_mem_kib`, exact per archive); a reader checks both against its limit (default 80 MiB
+  per thread, by measurement) before allocating. The C99 decoder, the Python package and the GPU library refuse version 4
+  (`ACEAPEX_ERR_DATA`). Gates: G1 cross decoding with the model's own archives on 13 pieces (byte for byte both ways), G2 the
+  same archive bytes on x86-64, aarch64, armv7 and macOS 15, G3 fuzzing, G4 judge claims `head_cm_*` and the memory limit.
+- `aceapex_compress_bound` covers the CM profile (n + n/4 + 64 per block, larger than the other profiles' bounds).
+- CM profile measured on the release package's CLI (AMD EPYC 4344P, ace-core; every run byte-checked, 2 runs):
+  - 13 pieces (DEV-2 + HOLD-2: text, source, x86, tables, image, XML; 92 097 318 B), 1 thread: 18 874 169 B (20.49 %),
+    compression 0.43 MB/s, decompression 4.62 MB/s;
+  - silesia.tar (211 947 520 B): 44 379 278 B (20.94 %); 16 threads: compression 2.47 MB/s, decompression 23.1–23.9 MB/s;
+    1 thread: decompression 4.0–4.3 MB/s;
+  - for scale, on the same machine: zstd 22 52 288 827 B (24.67 %) on silesia.tar (TurboBench 05a7bf0, -i1,3).
+- Performance of the other levels (gate J5, 2.7.0 against 2.6.7, the per-row noise method): decompression within ±1 % on
+  six of eight rows; the two 16-thread rows at level 2 within their own noise thresholds (−0.39 %, +0.06 %). Archive bytes
+  of levels 1–4 and 11–18 are those of 2.6.7 (gate J6).
+
+## v2.6.7 — 2026-12-01
+
+- SPEC-VAL-1: the refusal rules of readers are one list, FORMAT_ACEPX2 8, and the C++ library, the C99 decoder (Python)
+  and the GPU host plan follow it. Changed: an empty archive is checked for version 2 and the block_size bound in the C++
+  in-memory paths (D1, D2); chunked literals need CH >= 65536, a multiple of 4096, at most 65535 chunks (D6, D7, D12); a zstd
+  chunk is exactly one frame (D8); a varint cut by its slice, of 6 bytes or above 31 bits is an error (D9: the partial
+  value was used); a DNA pack with no exceptions has no gap / value frames (D18); the C99 region read of 0 bytes checks the
+  archive (D13) and accepts a 4-part literal stream of 0 bytes (D5); the GPU plan has the bounds of the CPU decoders (D3)
+  and their LEGACY FSE_CHUNK rounding (D11). FORMAT also states: the literal FSE layout is LEGACY (no release wrote it)
+  and the streaming and GPU readers may refuse it; region readers check their span and its neighbours; bytes no block
+  slice references may stay unchecked. No archive of a release changes: 3 013 stored archives decode to the same bytes
+  before and after. Claims `head_spec_val`, `head_gpu_plan_267` (`verify/repro/spec_val`, negative controls).
+- API-CHK-1: `aceapex_decompress_ex(src, src_size, dst, dst_capacity, threads, flags)` - the whole decode with
+  `ACEAPEX_VERIFY_XXH3`: the output is hashed and compared with the archive's XXH3-64 of the original, a mismatch returns
+  `ACEAPEX_ERR_DATA`. In the C++ library and, with the same prototype (threads ignored), in the C99 decoder; the Python
+  package: `Archive.decompress(verify=True)`. For untrusted data use the checked call: `aceapex_decompress` / `_mt` do not
+  hash their output and are unchanged. Claim `head_api_verify` (`verify/repro/api_verify`: one flipped bit that both
+  decoders return as success with wrong bytes; negative control `-DAX_VERIFY_NO_CHECK`). xxhash.h is now also in `c/` and
+  `python/csrc/` (private to the decoder: no global XXH* symbols).
+- GPU library (`libaceapex_gpu`): the host plan refuses an archive whose block slices do not follow each other, bit 63 of a
+  token stream's first word and a tagged literal stream without the chunked layout - the rules the CPU decoders follow since
+  2.6.6 (fixes 4 and 5; the Known issues of 2.6.6). It already refused a header version other than 2. Claim
+  `head_gpu_plan_266` (host only; negative control `-DAX_BOFFS_CONTIG_NO_CHECK -DAX_STREAM_HDR_NO_CHECK`).
+- CLI on macOS (MAC-STDIN-1): `aceapex d --in -` (archive from a pipe) failed with "Cannot read: /dev/fd/N (shorter than
+  the header)" on archives whose literal stream is not chunked (the whole-file decode path): outside Linux the buffered
+  stdin is reopened as /dev/fd/N, which on macOS shares the offset left at the end of the buffer. The buffer is rewound
+  before use. An error, never wrong bytes; Linux was not affected. Claim `head_cli_stdin_rewind`.
+- Version strings: the C99 decoder's `ACEAPEX_DECODE_VERSION` and the Python package's `aceapex.__version__` said 2.6.4 in
+  2.6.5 and 2.6.6; they follow `ACEAPEX_VERSION_STRING` again (2.6.7).
+- CI: the judge also runs with clang on Ubuntu (archive bytes equal to the gcc build) and on macOS 15 arm64 (Apple clang;
+  the Linux-only claims are listed in `verify/platform/darwin.tsv` and reported as SKIP with the reason), and the C API
+  fuzzer runs under clang ASan+UBSan.
+- Performance: decompression speed against 2.6.6 is not measured. Gate J5's A/A check on 16 threads was outside its threshold
+  from the method's noise (two identical builds differ by up to 3.6 % between rounds on chr1, level 2, 16 threads; on 30.11 and
+  again on 01.12 on a quiet machine); the gates were accepted without J5 (word of the maintainer, 01.12). The decode path of
+  2.6.7 changes by header and stream-header checks only (SPEC-VAL-1); the checked call is a separate function.
+
+## v2.6.6 — 2026-11-28
+
+Security (patch release: v2.6.5 + these five fixes only).
+
+1. A block whose tokens end before its size is an error on every C++ entry point. The C++ match decoder (`decompress_streams`) stopped silently on a bad token or on a command stream that ran out: the
+block's tail stayed unwritten and the call returned the full size, so the output carried the old bytes of the caller's buffer
+or, through `region` / `ranges` and the streaming decoder, uninitialized heap. In every release from v2.0 to v2.6.5 (checked
+on the tags). Affected: the C++ library (`aceapex_decompress`, `_mt`, `_region`, `_ranges`, `_stream`) and what embeds it
+(lzbench, TurboBench); the CLI `aceapex d --out -` (streaming to stdout) handed out the block's bytes before it reported the
+error. Not affected: the CLI writing a file (its XXH3 check of the whole output writes no file on a mismatch), the C99 decoder
+(`axdec`, `libaceapex_decode.so`) and the Python package (they already refused such a block), the GPU library (status
+`_MATCH`), the fast profile. Only damaged or crafted archives reach this path; intact archives decode to the same bytes, and
+the archives written are byte for byte those of 2.6.5.
+
+2. The C++ library refuses a header version it does not read. Until 2.6.5 it read any version other than 3 (the fast profile)
+as version 2, so an archive of a later format version, or one with a damaged version field, was decoded silently; the CLI
+and the C99 decoder already refused it. Now `ax_header_ok` and the streaming decoder accept version 2 only on that path.
+Regression `verify/repro/hdr_version` (claim `head_hdr_version_reject`): two conformance fixtures with versions 0, 1, 4 and
+0xCE02 refused on decompress, mt, region, ranges, stream and decode_streams; the negative control decodes them.
+
+3. A DNA pack (literal chunk mode 1) that declares exceptions but carries no exception frames is refused (FORMAT_ACEPX2 3.3:
+the gap and value frames are empty only when there are no exceptions). Until 2.6.5 the C++ decoder took the exception
+positions and bytes from a heap buffer it never wrote, the C99 decoder (and the Python package) put zeros - both returned
+success with bytes different from the original and from each other. Affected: the C++ library, the C99 decoder, the Python
+package; not affected: the CLI writing a file (XXH3), the GPU library (it refused it already). Found by the J3-K gate of
+2.6.6 (C++ against C99 on fuzz mutants). Regression `verify/repro/dna_exc` (claim `head_dna_exc_reject`): refused by six
+C++ and three C99 entry points; the negative control `-DAX_DNA_EXC_NO_CHECK` returns the full size.
+
+4. The C99 decoder and the Python package check the stream headers as the C++ decoder does: bit 63 of a token stream's
+first word must be 0, a literal stored size carries no flag bit (bit 63 was masked off), and a literal stream may be tagged
+only in the chunked layout. Until 2.6.5 they decoded such archives, which the C++ library refused, in the fuzz mutants to
+wrong bytes. Affected: the C99 decoder and the Python package only. Regression `verify/repro/stream_hdr` (claim
+`head_stream_hdr_reject`): four archives refused by three C99 and six C++ entry points; the negative control
+`-DAX_STREAM_HDR_NO_CHECK` decodes all four.
+
+5. Block slices must follow each other: block b's slices start where block b-1's end, block 0's at 0 (the running sums
+every encoder writes; 2 485 stored archives of all versions, 3.69 M blocks, all of them so). Until 2.6.5 a damaged
+BlockOffsets entry whose slices stayed inside their streams made a block decode another block's literals: success with
+wrong bytes. Affected: the C++ library (`decompress`, `_mt`, `_stream`; `_region` / `_ranges` when the damaged block was
+inside the span), the CLI `d --out -`, the C99 decoder and the Python package; not affected: the CLI writing a file (XXH3).
+All J3-K silent outputs on candidate 18e6da5 were of this kind. The C++ whole-archive paths and the C99 decoder check the
+whole table; C++ region and ranges check the span and its two neighbours. FORMAT_ACEPX2 §1.3 states the rule (readers
+MUST reject any other table). Regression `verify/repro/boffs_contig` (claim `head_boffs_contig_reject`); negative control
+`-DAX_BOFFS_CONTIG_NO_CHECK` (2.6.5): the wrong bytes come back with success. Not yet in the GPU library (Known issues).
+
+- CLI streaming: `aceapex d --out -` checks the archive's XXH3 at the end of the stream - by then the bytes have been handed
+  out; a mismatch gives exit code 1 after the output. To get only verified bytes, decode to a file (written only on a match).
+- Regression `verify/repro/short_block` (claim `head_short_block_reject`): four archives found by `scripts/api_fuzz.cpp`,
+  refused by decompress, mt (1 and 2 threads), region, ranges and stream; with the check compiled out
+  (`-DAX_SHORT_BLOCK_NO_CHECK`, the negative control) all 24 calls return the full size.
+- What the format checks: one XXH3-64 of the whole original, in the header. The CLI checks it by default (before writing a
+  file; at the end when streaming). The C++ API checks it only in `aceapex_decompress_stream` with `ACEAPEX_STREAM_VERIFY`,
+  the GPU library with `ACEAPEX_GPU_VERIFY_XXH3`; `decompress`, `_mt`, `region`, `ranges`, GPU ranges and windows and the
+  C99 / Python decoders do not (a range cannot: the hash covers the whole file). For archives from others, decode with the
+  CLI to a file or with `stream + VERIFY`.
+- zstd: zstd 1.6.0 (2026-11-23) fixes CVE-2026-124851 in streaming decompression; ACEAPEX calls only the one-shot
+  `ZSTD_decompress` / `ZSTD_decompressDCtx`. Builds on a system libzstd should still use libzstd >= 1.6.0; the release
+  binaries link zstd 1.6.0 statically (since 2.6.5).
+
+Performance (2.6.6 against 2.6.5, same build, ace-core EPYC 4344P, 1 thread pinned, paired runs; gate J5): decompression of
+silesia at level 2 with 1 thread -0.5...-0.8 % (the block integrity check of fix 1, SEC-DEC-2); chr1 at level 2 +2 %
+(fix 3, 18e6da5); the fast profile and 16 threads unchanged within 1 %. Archives are byte for byte those of 2.6.5.
+
+Known issues: the GPU decoder (`libaceapex_gpu`) does not yet check that block slices follow each other (fix 5), nor two
+stream-header rules of fix 4 (bit 63 of a token stream's first word; a tagged literal stream without the chunked layout); a
+damaged archive of these kinds can decode there with success. It already refuses a header version other than 2 (its host
+plan, checked on `verify/repro/hdr_version`). Fixed in the next release. Until then, decode archives from others on the GPU
+with `ACEAPEX_GPU_VERIFY_XXH3`, or with the CLI to a file.
+
 ## v2.6.5 — 2026-11-26
 
 Security: only zstd v1 frames reach libzstd. `ZSTD_decompress` / `ZSTD_decompressDCtx` decode every concatenated frame,

@@ -510,6 +510,13 @@ static inline void copy_match(uint8_t* dst, size_t out_ptr, uint32_t dist, uint3
     if (done < len) memcpy(d + done, s, len - done);
 }
  
+// SPEC-VAL-1 (2.6.7, D9): FORMAT_ACEPX2 2 - a varint is at most 5 bytes, inside its slice, of at most 31 bits. A varint cut
+// by the slice end, longer than 5 bytes or above 31 bits reads as AX_VARINT_BAD: as a distance it is > out, as a length
+// (lv + 6, or 15 + lv + 6, no u32 wrap) it writes past the block (block_size <= 64 MiB) - the checks of the match loop
+// refuse the block. Until 2.6.6 the partial value was used (a cut varint) and lv + 6 could wrap to a short match. Only
+// the slow path changes: the 1- and 2-byte varints of the fast path are complete by construction. AX_VARINT_NO_CHECK:
+// negative control of verify/repro/varint only.
+#define AX_VARINT_BAD 0x7FFFFFFFu
 static inline uint32_t read_varint(const uint8_t* buf, size_t& ptr, size_t limit) {
     if (__builtin_expect(ptr < limit, 1)) {
         uint8_t b0 = buf[ptr];
@@ -524,10 +531,18 @@ static inline uint32_t read_varint(const uint8_t* buf, size_t& ptr, size_t limit
     }
     uint32_t val=0, shift=0;
     while (ptr<limit && shift<=28) {                 // a valid varint has <= 5 bytes; a corrupt one must not shift past 31 (UBSan)
-        uint8_t b=buf[ptr++]; val|=(uint32_t)(b&0x7F)<<shift;
+        uint8_t b=buf[ptr++];
+#ifndef AX_VARINT_NO_CHECK
+        if (shift==28 && (b&0xF8)) return AX_VARINT_BAD;   // a 5th byte with more than 3 value bits or a continuation
+#endif
+        val|=(uint32_t)(b&0x7F)<<shift;
         if (!(b&0x80)) return val; shift+=7;
     }
+#ifndef AX_VARINT_NO_CHECK
+    return AX_VARINT_BAD;                             // cut by the slice end (FORMAT 2: "reading past the slice end is an error")
+#else
     return val;
+#endif
 }
  
 
@@ -651,7 +666,16 @@ static inline void ax_match_fast(uint8_t* d, uint32_t dist, uint32_t len) {
 // and their order are those of the checked zone, so a corrupt block stops at the same token with the same bytes.
 // out0 > 0 (AX_REFSEG prototype only): dst[0, out0) already holds the block's reference prefix, the block is written
 // after it and its matches may reach into it; the bounds checks stay (dist <= out, out + l <= dst_size).
-static void decompress_streams(
+// Returns true only when the block decoded to exactly dst_size bytes (SEC-DEC-2, 27.11: a bad token or a command
+// stream that ran out used to end the block silently - its tail was left unwritten and the call reported success, so the
+// output carried the old bytes of the caller's buffer or, through region / ranges, uninitialized heap; the C99 decoder
+// and the GPU match kernel already refused such a block). Every caller turns false into an error.
+#ifdef AX_SHORT_BLOCK_NO_CHECK   /* negative control of verify/repro/short_block only: a short block reported as whole */
+#define AX_BLOCK_DONE(ok) return true
+#else
+#define AX_BLOCK_DONE(ok) return (ok)
+#endif
+static bool decompress_streams(
     uint8_t* dst, size_t dst_size,
     const uint8_t* lit, size_t lit_sz,
     const uint8_t* off, size_t off_sz,
@@ -682,7 +706,7 @@ static void decompress_streams(
             l=lv+6; dist=read_varint(off,op,off_sz);
             rep[3]=rep[2];rep[2]=rep[1];rep[1]=rep[0];rep[0]=dist;
         }
-        if (!dist||dist>out||out+l>dst_size) return;
+        if (!dist||dist>out||out+l>dst_size) AX_BLOCK_DONE(false);
         if (out+l+SL<=dst_size) ax_match_fast(dst+out,dist,l); else copy_match(dst,out,dist,l);
         out+=l;
     }
@@ -716,6 +740,7 @@ static void decompress_streams(
             out+=l;
         }
     }
+    AX_BLOCK_DONE(out==dst_size);
 }
  
 
@@ -969,10 +994,6 @@ struct AetHeader {
 // num_blocks == 0, orig_size == 0, all four stream sizes 0, block_size nonzero
 // (encoders write 65536). Before this the API returned 0 bytes for an empty input,
 // which is "no archive" - a caller could not round-trip it (lzbench CI, tiny inputs).
-static inline bool ax_is_empty_archive(const AetHeader& h) {
-    return h.num_blocks == 0 && h.orig_size == 0 && h.block_size != 0 &&
-           h.zlit_sz == 0 && h.zoff_sz == 0 && h.zlen_sz == 0 && h.zcmd_sz == 0;
-}
 static inline void ax_empty_header(AetHeader& h) {
     // little-endian fields: the empty archive (written for an empty input at every level, fast ones included) is the
     // same bytes on every host (2.6.1); its zero fields read the same either way
@@ -990,8 +1011,30 @@ static inline bool ax_block_size_ok(uint64_t bs) { return bs != 0 && (!ACEAPEX_M
 // The one header check of a version-2 archive of src_size bytes (2.6.4: every decode path; until 2.6.3 region, ranges
 // and the CLI summed the four u64 stream sizes, which a crafted archive made wrap): the blocks cover orig_size exactly
 // (the last one not empty), block_size within the bound, header + table + each stream size against the bytes left.
+// Header version (2.6.6, J3 of the 2.6.6 gates): this path reads version 2 only - the fast profile (version 3) is taken
+// before it, and a version the library does not know is refused, as the CLI and the C99 decoder do (until 2.6.5 the C++
+// library read any version other than 3 as version 2). AX_HDR_VERSION_NO_CHECK: negative control of verify/repro/hdr_version.
+static inline bool ax_version_ok(uint32_t v_le) {
+#ifdef AX_HDR_VERSION_NO_CHECK
+    (void)v_le; return true;
+#else
+    return axf_le32(v_le) == 2;
+#endif
+}
+// Empty archive (definition above ax_empty_header). SPEC-VAL-1 (2.6.7, D1, D2): it is a version-2 header too, and its
+// block_size has the bound of every other: until 2.6.6 the in-memory paths returned 0 for an empty archive of any version
+// (ax_header_ok was not reached) and with any block_size (the C99 decoder refused both). AX_EMPTY_HDR_NO_CHECK: negative
+// control of verify/repro/empty_hdr only.
+static inline bool ax_is_empty_archive(const AetHeader& h) {
+    return h.num_blocks == 0 && h.orig_size == 0 && h.block_size != 0 &&
+#ifndef AX_EMPTY_HDR_NO_CHECK
+           ax_version_ok(h.version) && ax_block_size_ok(h.block_size) &&
+#endif
+           h.zlit_sz == 0 && h.zoff_sz == 0 && h.zlen_sz == 0 && h.zcmd_sz == 0;
+}
 static bool ax_header_ok(const AetHeader& h, uint64_t src_size) {
     if (src_size < sizeof(AetHeader)) return false;
+    if (!ax_version_ok(h.version)) return false;
     if (h.num_blocks == 0) return ax_is_empty_archive(h);
     if (!ax_block_size_ok(h.block_size)) return false;
     if ((uint64_t)h.num_blocks * h.block_size < h.orig_size || (uint64_t)(h.num_blocks - 1) * h.block_size >= h.orig_size) return false;
@@ -1007,8 +1050,20 @@ static bool ax_header_ok(const AetHeader& h, uint64_t src_size) {
 // decoder's memory then follows block_size, not the stream sizes an archive declares (a 33.5 KB archive took 2.1 GB).
 #define AX_TOK_CHUNK_MAX ((size_t)16 << 20)
 static inline bool ax_tok_slice_ok(uint64_t sz, uint64_t bs) { return sz <= 4 * bs + 4096; }
+// 2.6.6 (J3-K of the 2.6.6 gates): block b's slices start where block b-1's end, block 0's at 0 - every encoder writes
+// the running sums (encode_file). Until 2.6.5 a damaged offset (one entry zeroed) made a block decode another block's
+// slices: success with wrong bytes on decompress / mt / stream / CLI --out -. AX_BOFFS_CONTIG_NO_CHECK: negative control
+// of verify/repro/boffs_contig only. Region and ranges check the span and its two neighbours (ax_span_ok).
+static inline bool ax_bo_next(const BlockOffsets& o, uint64_t ex[4]) {
+#ifndef AX_BOFFS_CONTIG_NO_CHECK
+    if (o.lit_off != ex[0] || o.off_off != ex[1] || o.len_off != ex[2] || o.cmd_off != ex[3]) return false;
+#endif
+    ex[0] = o.lit_off + o.lit_sz; ex[1] = o.off_off + o.off_sz; ex[2] = o.len_off + o.len_sz; ex[3] = o.cmd_off + o.cmd_sz;
+    return true;
+}
 static bool ax_boffs_ok(const BlockOffsets* b, uint64_t nb,
                         uint64_t ls, uint64_t os, uint64_t ns, uint64_t cs, uint64_t bs) {
+    uint64_t ex[4] = {0, 0, 0, 0};
     for (uint64_t i = 0; i < nb; i++) {
         const BlockOffsets& o = b[i];
         if (!ax_tok_slice_ok(o.off_sz, bs) || !ax_tok_slice_ok(o.len_sz, bs) || !ax_tok_slice_ok(o.cmd_sz, bs)) return false;
@@ -1016,6 +1071,7 @@ static bool ax_boffs_ok(const BlockOffsets* b, uint64_t nb,
         if (o.off_off > os || o.off_sz > os - o.off_off) return false;
         if (o.len_off > ns || o.len_sz > ns - o.len_off) return false;
         if (o.cmd_off > cs || o.cmd_sz > cs - o.cmd_off) return false;
+        if (!ax_bo_next(o, ex)) return false;   // after the bounds: the sums cannot wrap
     }
     return true;
 }
@@ -1105,15 +1161,15 @@ static inline void ax_block_out(uint8_t* dst, size_t bstart, size_t bsize, const
                                 const uint8_t* off, const uint8_t* len, const uint8_t* cmd, std::vector<uint8_t>& nbuf, bool ntok) {
 #ifdef ACEAPEX_ENV_TUNING
     if (g_ax_out_sink) { if (nbuf.size() < bsize + 64) nbuf.resize(bsize + 64);
-        decompress_streams(nbuf.data(), bsize, lit, bo.lit_sz, off + bo.off_off, bo.off_sz, len + bo.len_off, bo.len_sz, cmd + bo.cmd_off, bo.cmd_sz);
+        if (!decompress_streams(nbuf.data(), bsize, lit, bo.lit_sz, off + bo.off_off, bo.off_sz, len + bo.len_off, bo.len_sz, cmd + bo.cmd_off, bo.cmd_sz)) g_dec_err = 1;
         g_ax_out_sink(g_ax_out_ctx, bstart, nbuf.data(), bsize); return; }
 #endif
     if (ntok && (double)bo.lit_sz >= ax_nt().lit * (double)bsize) {
         if (nbuf.size() < bsize + 64) nbuf.resize(bsize + 64);
-        decompress_streams(nbuf.data(), bsize, lit, bo.lit_sz, off + bo.off_off, bo.off_sz, len + bo.len_off, bo.len_sz, cmd + bo.cmd_off, bo.cmd_sz);
+        if (!decompress_streams(nbuf.data(), bsize, lit, bo.lit_sz, off + bo.off_off, bo.off_sz, len + bo.len_off, bo.len_sz, cmd + bo.cmd_off, bo.cmd_sz)) g_dec_err = 1;
         ax_nt_copy(dst + bstart, nbuf.data(), bsize);
-    } else
-        decompress_streams(dst + bstart, bsize, lit, bo.lit_sz, off + bo.off_off, bo.off_sz, len + bo.len_off, bo.len_sz, cmd + bo.cmd_off, bo.cmd_sz);
+    } else if (!decompress_streams(dst + bstart, bsize, lit, bo.lit_sz, off + bo.off_off, bo.off_sz, len + bo.len_off, bo.len_sz, cmd + bo.cmd_off, bo.cmd_sz))
+        g_dec_err = 1;
 }
 
 static void* dec_worker(void* arg) {
@@ -1145,12 +1201,12 @@ static void* dec_worker(void* arg) {
                 a->len + bo.len_off, bo.len_sz,
                 a->cmd + bo.cmd_off, bo.cmd_sz, b);
 #endif
-            decompress_streams(
+            if (!decompress_streams(
                 a->dst + bstart, bsize,
                 a->lit + bo.lit_off, bo.lit_sz,
                 a->off + bo.off_off, bo.off_sz,
                 a->len + bo.len_off, bo.len_sz,
-                a->cmd + bo.cmd_off, bo.cmd_sz);
+                a->cmd + bo.cmd_off, bo.cmd_sz)) g_dec_err = 1;
         }
     }
     return nullptr;
@@ -1518,6 +1574,17 @@ __attribute__((aligned(64))) static void dna_decompress(const uint8_t* src, size
     if(src_sz<20){ g_dec_err=1; return; }
     uint32_t h[5]; memcpy(h,src,20);
     if((uint64_t)20+h[1]+h[2]+h[3]+h[4]>src_sz || h[0]>n){ g_dec_err=1; return; }
+    // 2.6.6 (J3-K of the 2.6.6 gates): exceptions need both their frames (FORMAT_ACEPX2 3.3: h3 = h4 = 0 only when nexc = 0;
+    // the GPU plan already refused it). Until 2.6.5 nexc > 0 with h3 or h4 = 0 left gap / val unwritten: exception positions
+    // and bytes came from uninitialized heap. AX_DNA_EXC_NO_CHECK: negative control of verify/repro/dna_exc only.
+#ifndef AX_DNA_EXC_NO_CHECK
+    if(h[0] && (!h[3] || !h[4])){ g_dec_err=1; return; }
+#endif
+#ifndef AX_DNA_NOEXC_NO_CHECK
+    // SPEC-VAL-1 (2.6.7, D18): FORMAT 3.3 - h3 = h4 = 0 when nexc = 0 (no encoder writes frames for no exceptions; until
+    // 2.6.6 no decoder refused them). AX_DNA_NOEXC_NO_CHECK: negative control of verify/repro/dna_noexc only.
+    if(!h[0] && (h[3] || h[4])){ g_dec_err=1; return; }
+#endif
     size_t nexc=h[0], np=(n+3)/4, nc=(n+7)/8;
     const uint8_t* p=src+20;
     uint8_t* seq=(uint8_t*)malloc(np?np:1);
@@ -1690,15 +1757,28 @@ static uint8_t* lit_compress(const uint8_t* src, size_t sz, size_t& out_sz) {
     for(int t=0;t<NW;t++){zsz[t]=zws[t].osz;memcpy(p,zws[t].out,zws[t].osz);p+=zws[t].osz;free(zws[t].out);}
     out_sz=totalsz; return res;
 }
+// SPEC-VAL-1 (2.6.7, D6, D7, D12): the chunked literal layout (FORMAT 3.2.2) - CH a multiple of 4096 and at least 65536,
+// at most 65535 chunks; every release encoder writes so (2 613 stored archives: 0 outside). Until 2.6.6 only the streaming
+// decoder refused CH % 4096 != 0, none refused a smaller CH or more chunks. AX_LITCH_NO_CHECK: negative control of
+// verify/repro/lit_chunk only.
+#define AX_LIT_NW_MAX 65535u
+static inline bool ax_lit_ch_ok(uint64_t ch) { return ch >= 65536 && ch % 4096 == 0; }
 // Literal chunk table (spec 3.2.1/3.2.2) checked against the stored stream before use: chunk
 // size > 0, table inside the stream, every chunk inside the stream. Returns NW, or -1.
 static long long lit_table_check(const uint8_t* src, size_t src_sz, bool chunked, uint64_t orig_sz, size_t& csz){
     const size_t hdr = chunked ? 16 : 8;
     if(src_sz < hdr) return -1;
-    if(chunked){ uint64_t c; memcpy(&c,src+8,8); if(!c) return -1; csz=(size_t)c; }
+    if(chunked){ uint64_t c; memcpy(&c,src+8,8); if(!c) return -1;
+#ifndef AX_LITCH_NO_CHECK
+        if(!ax_lit_ch_ok(c)) return -1;   // SPEC-VAL-1 (2.6.7, D6, D7): CH a multiple of 4096, >= 65536 (FORMAT 3.2.2)
+#endif
+        csz=(size_t)c; }
     else csz=(size_t)((orig_sz+3)/4);
     const uint64_t NW = chunked ? (csz ? (orig_sz+csz-1)/csz : 0) : 4;
     if(NW > (src_sz-hdr)/8) return -1;
+#ifndef AX_LITCH_NO_CHECK
+    if(NW > AX_LIT_NW_MAX) return -1;     // SPEC-VAL-1 (2.6.7, D12): encoders fall back to 4 parts above 65535 chunks
+#endif
     const uint64_t rest = src_sz-hdr-8*NW;
     // Every prefix of the chunk sizes must fit in `rest` <=> their sum does (no wrap): sizes checked <= rest and summed
     // in runs of 4096 (4096 * 2^48 < 2^64), the run total added to a checked running sum. A region call walks this table
@@ -2011,6 +2091,11 @@ static int ax_cli_stdin(const char*& in) {
         total += (uint64_t)r;
     }
     if (total == 0) { fprintf(stderr, "Empty input on stdin: nothing to read (no archive written)\n"); close(fd); return 1; }
+    // MAC-STDIN-1 (2.6.7): back to the start of the buffer. Outside Linux the input becomes /dev/fd/N, and opening it is
+    // dup() on macOS (and the BSDs): the new descriptor shares this one's offset, which stood at the end of the buffer -
+    // the whole-file decoder (fopen + fread, the path of an unchunked literal stream) read nothing. On Linux
+    // /proc/self/fd/N reopens the file at offset 0 and the rewind changes nothing. Claim head_cli_stdin_rewind.
+    if (lseek(fd, 0, SEEK_SET) != 0) { fprintf(stderr, "Cannot rewind the stdin buffer: %s\n", strerror(errno)); close(fd); return 1; }
     snprintf(g_stdin_path, sizeof g_stdin_path, "/proc/self/fd/%d", fd);
 #ifndef __linux__
     snprintf(g_stdin_path, sizeof g_stdin_path, "/dev/fd/%d", fd);
@@ -2024,6 +2109,7 @@ static int ax_cli_close_out(FILE* f, const char* out_path) {
     const bool bad = ferror(f) != 0; const int c = f == stdout ? fflush(f) : fclose(f);
     if (bad || c) { fprintf(stderr, "Cannot write: %s\n", out_path); return 1; } return 0; }
 #include "ax_fast_glue.h"   // FAST profile (header version 3): levels 11..18, ax_fast_* (2.4.0)
+#include "ax_cm.h"          // CM profile (header version 4): level 21, ax_cm_* (2.7.0, docs/CM-1.md)
 // the fast profile in the CLI: src -> archive file; level 11..18
 static int ax_cli_fast_compress(const char* in_path, const char* out_path, const uint8_t* src, size_t src_size, int threads, int level) {
     const double t0 = now_sec();
@@ -2073,6 +2159,23 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
     t_fread=now_sec()-t_fread;
 
     fprintf(stderr,"[*] Compress: %s (%.2f MB) threads=%d\n",in_path,src_size/1e6,threads);
+    if (ax_cm_level(level)) {                         // CM profile (header version 4, 2.7.0): blocks of 8 MiB on the pool
+        const double t0 = now_sec(); std::vector<uint8_t> arc(ax_cm_bound(src_size));
+        const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads); const double t_enc = now_sec() - t0;
+        int rc = 1;
+        if (total < 0) fprintf(stderr, "CM encode failed (%lld)\n", (long long)total);
+        else { FILE* fout = ax_cli_open_out(out_path);
+            if (!fout) fprintf(stderr, "Cannot write: %s\n", out_path);
+            else { fwrite(arc.data(), 1, (size_t)total, fout); rc = ax_cli_close_out(fout, out_path);
+                fprintf(stderr, "  Profile:    CM model v%u (%s), blocks of %u\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs, %d threads)\n",
+                        (unsigned)axc::MODEL_VERSION, axcm::AXCM_SNAPSHOT, axc::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
+#ifdef _WIN32
+        free((void*)src);
+#else
+        if (src_is_mmap) munmap((void*)src, src_size); else free((void*)src);
+#endif
+        return rc;
+    }
     if (ax_fast_level(level)) {
         const int rc = ax_cli_fast_compress(in_path, out_path, src, src_size, threads, level);
 #ifdef _WIN32
@@ -2262,8 +2365,25 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         if (!ok_dec) fprintf(stderr,"  Status: ❌ DECODE ERROR (corrupt block)\n"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
         free(dst); free(arc); return ok ? 0 : 1;
     }
+    if (axc::is_v4((const uint8_t*)&hdr, sizeof hdr)) {   // CM profile (2.7.0): the whole file in memory, blocks on the pool
+        fprintf(stderr,"[*] Decompress: %s -> %s (CM profile)\n",in_path,out_path);
+        fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
+        if (fsz < 68) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        const size_t ssz = (size_t)fsz; std::vector<uint8_t> arc(ssz);
+        if (fread(arc.data(), 1, ssz, fin) != ssz) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        fclose(fin);
+        axc::Arc a; if (axc::open(arc.data(), ssz, a) != 0) { fprintf(stderr,"Corrupt archive (header, block table or model memory over the limit)\n"); return 1; }
+        uint8_t* dst = ax_big_malloc((size_t)a.orig); if (!dst) return 1;
+        const int T = ax_decode_budget(threads, a.orig);
+        const double t0 = now_sec(); const int dr = ax_cm_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
+        const bool ok = dr == 0 && OUR_CHECKSUM(dst, (size_t)a.orig) == a.xxh;
+        if (ok) { FILE* fout = fopen(out_path, "wb"); if (!fout || fwrite(dst, 1, (size_t)a.orig, fout) != (size_t)a.orig) { fprintf(stderr,"Cannot write: %s\n",out_path); if (fout) fclose(fout); free(dst); return 1; } if (fclose(fout)) { free(dst); return 1; } }
+        fprintf(stderr,"  Profile: CM model v%u, %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", (unsigned)axc::MODEL_VERSION, a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time);
+        if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
+        free(dst); return ok ? 0 : 1;
+    }
     if (axf_le32(hdr.version) != 2) {
-        fprintf(stderr,"Unsupported format version %u (this build reads 2 and 3)\n", axf_le32(hdr.version));
+        fprintf(stderr,"Unsupported format version %u (this build reads 2, 3 and 4)\n", axf_le32(hdr.version));
         return 1;
     }
     fprintf(stderr,"[*] Decompress: %s -> %s\n",in_path,out_path);
@@ -2403,6 +2523,15 @@ static int do_test(const char* in_path, int threads, int level=2) {
     fclose(fin);
     fprintf(stderr,"[*] Test: %s (%.2f MB) threads=%d\n",in_path,src_size/1e6,threads);
     double t_total_t=now_sec();
+    if (ax_cm_level(level)) {                         // CM profile: encode to memory, decode, compare
+        std::vector<uint8_t> arc(ax_cm_bound(src_size)); const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads);
+        const double t_enc = now_sec() - t_total_t; std::vector<uint8_t> dst(src_size ? src_size : 1);
+        const double t0 = now_sec(); const int64_t r = total > 0 ? ax_cm_decompress(arc.data(), (size_t)total, dst.data(), dst.size(), threads) : -2; const double t_dec = now_sec() - t0;
+        const bool ok = r == (int64_t)src_size && memcmp(dst.data(), src, src_size) == 0;
+        fprintf(stderr,"\n  ACEAPEX CM PROFILE TEST: model v%u (%s)\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.3fs, %d threads)\n  Status: %s\n",
+                (unsigned)axc::MODEL_VERSION, axcm::AXCM_SNAPSHOT, src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
+        free(src); return ok ? 0 : 1;
+    }
     if (ax_fast_level(level)) {                       // fast profile: encode to memory, decode, compare
         std::vector<std::vector<uint8_t>> blocks; axf::Params P; uint32_t bs;
         if (!ax_fast_encode(src, src_size, ax_fast_level(level), threads, blocks, P, bs)) { free(src); return 1; }
@@ -2633,7 +2762,7 @@ int main(int argc, char** argv) {
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
-    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false;
+    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false;
     uint64_t reg_off=0,reg_len=0;
     for(int i=2;i<argc;i++) {
         if (!strcmp(argv[i],"--in")&&i+1<argc) in=argv[++i];
@@ -2642,13 +2771,15 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"--threads")&&i+1<argc) thr=atoi(argv[++i]);
         else if (!strcmp(argv[i],"--level")&&i+1<argc) level=atoi(argv[++i]);
         else if (!strcmp(argv[i],"--fast")) level=1;
-        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (strcmp(p,"default")) { fprintf(stderr,"unknown profile %s (default, fast)\n",p); return 1; } }
+        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (strcmp(p,"default")) { fprintf(stderr,"unknown profile %s (default, fast, cm)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
     // --profile fast (or AX_PROFILE=fast in tuning builds) with --level 1..8 = the fast profile's levels (library levels
     // 11..18, which --level also takes directly); the default profile keeps its levels 1..3, default 2
     { const char* e = ax_getenv("AX_PROFILE"); if (e && !strcmp(e,"fast")) fast=true; }
     if (fast && level >= 0 && level <= 8) level = 10 + (level ? level : 1);
+    // --profile cm with --level 1 (or none) = library level 21, the CM profile model v1 (2.7.0); --level 21 also works
+    if (cm) { if (level == 0 || level == 1) level = 21; else if (level != 21) { fprintf(stderr,"--profile cm has level 1 only\n"); return 1; } }
     if (level == 0) level = 2;
     if (!in) { fprintf(stderr,"--in required\n"); return 1; }
 #ifndef _WIN32
