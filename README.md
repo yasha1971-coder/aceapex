@@ -143,7 +143,7 @@ on the CPU only), `aceapex_decode_streams`.
 ## CM profile (2.7.0)
 
 The same container, every block independent (8 MiB blocks, each coded with a fresh model), a context-mixing model with a
-binary arithmetic coder: the densest profile of the project and the slowest (a few MB/s per thread). Library level 21
+binary arithmetic coder. Library level 21
 (`--profile cm` in the CLI). The model is a frozen snapshot of the CM core of xqbpb (core0 rev 31.2, MIT, the same owner),
 model version 1; a later model gets a new version number and readers keep every model they shipped.
 Specification: [docs/FORMAT_CM.md](docs/FORMAT_CM.md); design and gates: [docs/CM-1.md](docs/CM-1.md).

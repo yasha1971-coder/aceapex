@@ -11,8 +11,7 @@ The profile keeps the two properties of ACEPX2 that the rest of the project is b
 - every block is independent, so a region decodes from its blocks alone and blocks decode in parallel;
 - the archive is the same bytes on every host.
 
-Each block is coded by a context-mixing model with a binary arithmetic coder. Density is the highest in the project and
-speed the lowest: a few MB/s per thread.
+Each block is coded by a context-mixing model with a binary arithmetic coder.
 
 All integers are little-endian on every host. Offsets are from the start of the archive unless stated otherwise.
 
