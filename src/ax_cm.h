@@ -10,7 +10,28 @@ static inline bool ax_cm_level(int level) { return level == 21; }
 
 namespace axc {
 constexpr uint32_t VERSION = 4, PROFILE = 2, BS_MAX = 1u << 23, BS_DEFAULT = 1u << 23;
-constexpr uint8_t MODEL_VERSION = 1;
+
+// ---- the models this library reads (docs/CM-1.md 2, FORMAT_CM 5): every model it ever shipped, found by the header's
+// model_version. A reader refuses an unknown version before allocating anything; the encoder writes one declared version.
+// A new model N is a file src/ax_cm_model_vN.h with its own namespaces (axcm_snap_vN, axcm_vN) and the same contract
+// (docs/CM-1.md 2a), plus one line in this table - added only when its gates pass. Model 1 is src/ax_cm_model.h.
+struct Model {
+    uint8_t version, hb; uint64_t model_bytes; const char* snapshot;
+    size_t (*m_bound)(size_t n);
+    int (*decode)(const uint8_t* blk, size_t len, uint8_t* dst, size_t n, size_t budget);
+    size_t (*encode)(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need);
+};
+static const Model kModels[] = {
+    { 1, (uint8_t)axcm::AXCM_HB, axcm::AXCM_MODEL_BYTES, axcm::AXCM_SNAPSHOT, axcm::axcm_m_bound, axcm::axcm_decode_block, axcm::axcm_encode_block },
+    // model 2: { 2, axcm_v2::AXCM_HB, axcm_v2::AXCM_MODEL_BYTES, ... } - its slot; not inserted until its gates pass
+#ifdef AX_CM_TEST_MODEL2
+    AX_CM_TEST_MODEL2,   // test only (verify/repro/cm/model_slot_test.cpp): a stand-in model 2 that proves the dispatch
+#endif
+};
+constexpr uint8_t WRITE_VERSION = 1;   // the model the encoder writes
+inline const Model* model_of(unsigned v) { for (const Model& m : kModels) if (m.version == v) return &m; return nullptr; }
+inline const Model* write_model() { return model_of(WRITE_VERSION); }
+constexpr uint8_t MODEL_VERSION = WRITE_VERSION;   // (name kept for the tests of 2.7.0)
 // per decoding thread: model + block buffers as the header declares them (docs/CM-1.md 3). By measurement (G4, 01.12,
 // yasha-context ACEAPEX/cm1/PEAK.log, 13 pieces of 4-8 MiB): declared at most 58.93 MiB (real peak at most 44.74 MiB);
 // + 25 % = 73.7 MiB, raised to 80 MiB so that every archive the model-v1 encoder can write at 8 MiB blocks fits (its worst
@@ -19,15 +40,15 @@ constexpr uint8_t MODEL_VERSION = 1;
 #ifndef ACEAPEX_CM_MEM_LIMIT
 #define ACEAPEX_CM_MEM_LIMIT (80ull << 20)
 #endif
-inline uint32_t model_kib() { return (uint32_t)((axcm::AXCM_MODEL_BYTES + 1023) / 1024); }
+inline uint32_t model_kib(const Model* md = write_model()) { return (uint32_t)((md->model_bytes + 1023) / 1024); }
 // F_max(block_size): F with every stage on and m at the model's bound (docs/CM-1.md 3), in bytes
-inline uint64_t fmax_bytes(uint64_t bs) { const uint64_t m = axcm::axcm_m_bound((size_t)bs); return 2 * m + 8 + 3 * bs + bs / 16; }
+inline uint64_t fmax_bytes(uint64_t bs, const Model* md = write_model()) { const uint64_t m = md->m_bound((size_t)bs); return 2 * m + 8 + 3 * bs + bs / 16; }
 inline uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 inline uint64_t rd64(const uint8_t* p) { return (uint64_t)rd32(p) | (uint64_t)rd32(p + 4) << 32; }
 inline void wr32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 inline void wr64(uint8_t* p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 
-struct Arc { uint64_t orig = 0, payload = 0, xxh = 0; uint32_t bs = 0, nb = 0, model_kib = 0, block_kib = 0; const uint8_t* tab = nullptr; const uint8_t* pay = nullptr; };
+struct Arc { uint64_t orig = 0, payload = 0, xxh = 0; uint32_t bs = 0, nb = 0, model_kib = 0, block_kib = 0; const uint8_t* tab = nullptr; const uint8_t* pay = nullptr; const Model* md = nullptr; };
 
 inline bool is_v4(const uint8_t* p, size_t n) { return p && n >= 12 && !memcmp(p, "ACEPX2\0\0", 8) && rd32(p + 8) == VERSION; }
 
@@ -40,11 +61,12 @@ inline int open_header(const uint8_t* h, Arc& a) {
     const uint64_t nb = (a.orig + a.bs - 1) / a.bs; if (nb != a.nb) return -2;
     if (rd32(h + 36) != PROFILE) return -2;
     a.model_kib = rd32(h + 40); a.block_kib = rd32(h + 44);
-    if (h[48] != MODEL_VERSION || h[49] != axcm::AXCM_HB || h[50] || h[51]) return -2;
+    a.md = model_of(h[48]); if (!a.md) return -2;                                 // a model this library does not have
+    if (h[49] != a.md->hb || h[50] || h[51]) return -2;
     a.payload = rd64(h + 52); if (rd64(h + 60) != 0) return -2;
 #ifndef AX_CM_HDR_NO_CHECK   // negative control of verify/repro/cm (head_cm_reject, head_cm_memlimit) only
-    if (a.model_kib != model_kib()) return -2;                                   // a constant of the model version
-    if (a.block_kib == 0 || (uint64_t)a.block_kib * 1024 > fmax_bytes(a.bs) + 1023) return -2;
+    if (a.model_kib != model_kib(a.md)) return -2;                               // a constant of the model version
+    if (a.block_kib == 0 || (uint64_t)a.block_kib * 1024 > fmax_bytes(a.bs, a.md) + 1023) return -2;
     if (((uint64_t)a.model_kib + a.block_kib) * 1024 > (uint64_t)ACEAPEX_CM_MEM_LIMIT) return -2;   // over the per-thread limit
 #endif
     if (a.payload < a.nb || a.payload > ((uint64_t)1 << 62)) return -2;          // every block has >= 1 byte
@@ -71,7 +93,7 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
 #else
     const size_t budget = SIZE_MAX / 4;
 #endif
-    return axcm::axcm_decode_block(blk, len, dst, n, budget);
+    return a.md->decode(blk, len, dst, n, budget);
 }
 inline size_t enc_bound(size_t n) { return 5 + n + n / 4 + 64; }   // the plain candidate's buffer (rev 26: m + m/4 + 64); the encoder keeps the smallest
 }   // namespace axc
@@ -85,7 +107,7 @@ static void* ax_cm_enc_worker(void* arg) {
         const size_t o = (size_t)b * j->bs, k = std::min<size_t>(j->bs, j->n - o);
         try {
             std::vector<uint8_t>& blk = (*j->blocks)[b];
-            size_t need = 0; if (!axcm::axcm_encode_block(j->src + o, k, blk, need)) { j->err = -2; break; }
+            size_t need = 0; if (!axc::write_model()->encode(j->src + o, k, blk, need)) { j->err = -2; break; }
             (*j->fneed)[b] = need;
         } catch (const std::bad_alloc&) { j->err = -3; break; }
     }
@@ -116,7 +138,7 @@ static int64_t ax_cm_compress(const uint8_t* src, size_t n, uint8_t* dst, size_t
     uint8_t* h = dst; memset(h, 0, 68); memcpy(h, "ACEPX2\0\0", 8);
     axc::wr32(h + 8, axc::VERSION); axc::wr64(h + 12, n); axc::wr32(h + 20, bs); axc::wr32(h + 24, nb); axc::wr64(h + 28, OUR_CHECKSUM(src, n));
     axc::wr32(h + 36, axc::PROFILE); axc::wr32(h + 40, axc::model_kib()); axc::wr32(h + 44, (uint32_t)block_kib);
-    h[48] = axc::MODEL_VERSION; h[49] = (uint8_t)axcm::AXCM_HB; axc::wr64(h + 52, payload);
+    h[48] = axc::write_model()->version; h[49] = axc::write_model()->hb; axc::wr64(h + 52, payload);
     uint64_t off = 0; uint8_t* p = dst + head;
     for (uint32_t b = 0; b < nb; b++) { axc::wr64(dst + 68 + 8 * (size_t)b, off); memcpy(p + off, blocks[b].data(), blocks[b].size()); off += blocks[b].size(); }
     axc::wr64(dst + 68 + 8 * (size_t)nb, off);

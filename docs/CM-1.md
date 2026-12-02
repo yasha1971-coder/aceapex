@@ -92,6 +92,12 @@ parallel (FORMAT_ACEPX2 §1.3).
 - **New models.** A later model gets a new `model_version` (2, 3, …) and a new file next to v1. A reader dispatches on
   `model_version` and keeps every decoder it ever shipped. Rule: a reader that implements model N reads every
   v ≤ N; a writer writes one declared v.
+- **The slot (03.12).**
+  - In code: the table `axc::kModels` in `src/ax_cm.h`, one line per shipped model: version, hb, model bytes, the
+    contract's `m_bound` / `decode` / `encode`. `axc::WRITE_VERSION` is the one the encoder writes.
+  - Model 2 enters as a file `src/ax_cm_model_v2.h` with its own namespaces and one table line — after its gates.
+  - Claims: `head_cm_model_slot` — versions 0, 2, 3, 255 refused on six entry points, under 1 MiB allocated;
+    `head_cm_model_slot_dispatch` — a stand-in model 2 routes a version-2 archive through its own line.
 - **Unknown values.** An unknown `model_version`, a `model_hb` other than the one the version fixes, a `model_mem_kib` other than the one the
   version implies, a nonzero reserved byte, an unknown mode bit — all are `ACEAPEX_ERR_DATA` (fail closed, FORMAT_ACEPX2
   §6, §8). The new rules are added to the §8 table.

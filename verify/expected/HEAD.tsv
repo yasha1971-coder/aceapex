@@ -136,3 +136,5 @@ head_cm_fixtures	always
 head_cm_c99_reject	always
 head_cm_python_reject	always
 head_cm_model_owner_asan	always
+head_cm_model_slot	always
+head_cm_model_slot_dispatch	always
