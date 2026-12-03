@@ -4,6 +4,17 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.7.1 — unreleased (security fix)
+
+- LZ-TINY-1: the version-2 decoders (C++ library and CLI, C99, Python) sized buffers from archive fields beyond what the
+  archive's bytes could back: archives of 284 B - 6.5 KB asked for 268 MiB - 6.7 GB before decoding, Python
+  `decompress()` filled 6.5 GB of RSS, `aceapex d` wrote 6.7 GB to its temporary file. A zstd chunk must now be able to
+  hold its output (RFC 8878 block limits; every archive of a release encoder passes), checked before its buffer; windows
+  and tiles are sized after that check; `aceapex_decompress_mt` refuses a buffer below the declared size before decoding;
+  `aceapex d` writes only a decoded, checked original. Python `decompress()` no longer zero-fills its output first.
+  New, off by default: `ACEAPEX_LZ_MEM_LIMIT`, Python `decompress(max_size=)`, CLI `d --max-out`. Claims
+  `head_lz_tiny_alloc`, `head_lz_tiny_python`; inputs `verify/repro/tiny_alloc`.
+
 ## v2.7.0 — 2026-12-01
 
 - CM profile, header version 4 (CM-1, docs/CM-1.md, docs/FORMAT_CM.md): library level 21, CLI `--profile cm`. A

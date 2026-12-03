@@ -352,6 +352,7 @@ on 3 013 stored archives of every release (0 newly refused).
 | 18 | match layer: a literal run past `lit_sz` or `dst_size`; `dist` = 0 or `dist > out`; a match past `dst_size`; `out != dst_size` at the end; a varint cut by its slice, of 6 bytes or above 31 bits | MUST | 2 |
 | 19 | bytes no block slice references (chunks after the last slice, §3.2.1 parts beyond `S`): a reader MAY leave them unchecked | MAY | 4 |
 | 20 | `xxhash` different from the XXH3-64 of the decoded original - checked by a verified whole decode (§5); region reads cannot check it | MUST when verifying | 5 |
+| 21 | a zstd chunk whose stored size `n` cannot hold its output: `raw > (n - 6) / 3 * 131072` (RFC 8878: a frame header takes at least 6 bytes, every block a 3-byte header and at most 128 KiB of output) - token chunks with bits 62 and 63 clear, untagged and 4-part literal chunks, tagged modes 0 and 4..255 on `n - 1`, the DNA pack (mode 1) on `ceil(raw / 4)` within `n - 21`; checked before the chunk's buffer is sized (2.7.1, LZ-TINY-1). Open modes 2 and 3 and rANS chunks have no such bound (a piece of ~166 bytes decodes any length) | MUST | 3, 3.2.3 |
 
 Not refusals: an exception position `>= raw` (§3.3, ignored); bytes left in a slice after `out == dst_size`; a 4-part
 literal stream with `S` = 0 (four empty parts).
