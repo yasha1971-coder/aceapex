@@ -110,7 +110,9 @@ at 8 MiB fits. A reader with T threads holds T models.
 ## 5. Versioning
 
 - **New model versions.** A later model is a new `model_version` with its own model file next to v1.
-- **What readers keep.** A reader keeps every model it shipped and refuses an unknown `model_version`.
+- **What readers keep.** A reader keeps every model it shipped and refuses an unknown `model_version`, before allocating
+  anything. In the reference library: the table `axc::kModels` (`src/ax_cm.h`), claims `head_cm_model_slot` and
+  `head_cm_model_slot_dispatch`.
 - **Compatibility.** A reader of version 4 reads versions 2 and 3; FORMAT_ACEPX2 §6 applies.
 
 ## 6. Refusal rules

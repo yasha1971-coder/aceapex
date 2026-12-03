@@ -2168,7 +2168,7 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
             if (!fout) fprintf(stderr, "Cannot write: %s\n", out_path);
             else { fwrite(arc.data(), 1, (size_t)total, fout); rc = ax_cli_close_out(fout, out_path);
                 fprintf(stderr, "  Profile:    CM model v%u (%s), blocks of %u\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs, %d threads)\n",
-                        (unsigned)axc::MODEL_VERSION, axcm::AXCM_SNAPSHOT, axc::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
+                        (unsigned)axc::write_model()->version, axc::write_model()->snapshot, axc::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
 #ifdef _WIN32
         free((void*)src);
 #else
@@ -2378,7 +2378,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         const double t0 = now_sec(); const int dr = ax_cm_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
         const bool ok = dr == 0 && OUR_CHECKSUM(dst, (size_t)a.orig) == a.xxh;
         if (ok) { FILE* fout = fopen(out_path, "wb"); if (!fout || fwrite(dst, 1, (size_t)a.orig, fout) != (size_t)a.orig) { fprintf(stderr,"Cannot write: %s\n",out_path); if (fout) fclose(fout); free(dst); return 1; } if (fclose(fout)) { free(dst); return 1; } }
-        fprintf(stderr,"  Profile: CM model v%u, %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", (unsigned)axc::MODEL_VERSION, a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time);
+        fprintf(stderr,"  Profile: CM model v%u, %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", (unsigned)a.md->version, a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time);
         if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
         free(dst); return ok ? 0 : 1;
     }
@@ -2529,7 +2529,7 @@ static int do_test(const char* in_path, int threads, int level=2) {
         const double t0 = now_sec(); const int64_t r = total > 0 ? ax_cm_decompress(arc.data(), (size_t)total, dst.data(), dst.size(), threads) : -2; const double t_dec = now_sec() - t0;
         const bool ok = r == (int64_t)src_size && memcmp(dst.data(), src, src_size) == 0;
         fprintf(stderr,"\n  ACEAPEX CM PROFILE TEST: model v%u (%s)\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.3fs, %d threads)\n  Status: %s\n",
-                (unsigned)axc::MODEL_VERSION, axcm::AXCM_SNAPSHOT, src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
+                (unsigned)axc::write_model()->version, axc::write_model()->snapshot, src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
         free(src); return ok ? 0 : 1;
     }
     if (ax_fast_level(level)) {                       // fast profile: encode to memory, decode, compare
