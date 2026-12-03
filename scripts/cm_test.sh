@@ -11,6 +11,8 @@
 #   head_cm_c99_reject        the C99 decoder refuses version 4 with ACEAPEX_ERR_DATA (2.7.0: no CM in C99, docs/CM-1.md 5)
 #   head_cm_python_reject     the Python package (ctypes over the C99 decoder) raises DecodeError on version 4
 #   head_cm_model_owner_asan  regression (api_fuzz 01.12): blocks that need a ModelX decode and encode under ASan+UBSan+LSan
+#   head_cm_model_slot        unknown model versions (0, 2, 3, 255) refused on six entry points before allocating; writer = v1
+#   head_cm_model_slot_dispatch  a stand-in model 2 in the table: a version-2 archive decodes through it, version 3 refused
 # Usage: bash scripts/cm_test.sh [aceapex binary]
 set -uo pipefail
 B=${1:-./aceapex}; T=$(mktemp -d); trap 'rm -rf $T' EXIT
@@ -32,6 +34,12 @@ else for c in roundtrip reject reject_control memlimit memlimit_control; do prin
 if $CXX -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc verify/repro/cm/model_owner_test.cpp -o $T/mo 2>$T/mo.err; then
   o=$($T/mo 2>&1); l=$(echo "$o" | grep -m1 '^head_cm_model_owner_asan'); [ -n "$l" ] && echo "$l" || printf 'head_cm_model_owner_asan\tfail\t%s\n' "$(echo "$o" | grep -m1 -E 'ERROR|runtime error' | head -c 150)"
 else printf 'head_cm_model_owner_asan\tfail\tbuild failed: %s\n' "$(head -c 150 $T/mo.err | tr '\n\t' '  ')"; fi
+# the model slot (docs/CM-1.md 2): unknown model versions refused before allocating; a stand-in model 2 proves the dispatch
+M2='-DAX_CM_TEST_MODEL2={2, (uint8_t)axcm::AXCM_HB, axcm::AXCM_MODEL_BYTES, "stand-in model 2", axcm::axcm_m_bound, axcm::axcm_decode_block, axcm::axcm_encode_block}'
+for v in slot dispatch; do E=""; [ $v = dispatch ] && E="$M2"; n=head_cm_model_slot; [ $v = dispatch ] && n=head_cm_model_slot_dispatch
+  if $CXX -std=c++17 -O2 -DACEAPEX_ENV_TUNING ${E:+"$E"} -Isrc verify/repro/cm/model_slot_test.cpp -o $T/ms_$v -lzstd -lpthread 2>$T/ms.err; then
+    o=$($T/ms_$v 2>&1); l=$(echo "$o" | grep -m1 "^$n"); [ -n "$l" ] && echo "$l" || printf '%s\tfail\tno result line: %s\n' $n "$(echo "$o" | tail -1 | head -c 150)"
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/ms.err | tr '\n\t' '  ')"; fi; done
 # fixtures: decode to the input, re-encode to the same bytes
 python3 verify/fixtures/cm/gen.py $T; bad=""; n=0
 while IFS=$'\t' read -r name osha asha bs; do n=$((n+1)); f=verify/fixtures/cm/$name.aet
