@@ -33,7 +33,8 @@ def run(path, case):
     p = subprocess.run([sys.executable, "-c", CHILD, path, case], capture_output=True, text=True, timeout=300)
     line = (p.stdout.strip().splitlines() or ["died " + str(p.returncode) + " 0"])[-1]
     msg, rss = line.rsplit(" ", 1)
-    return msg, int(rss) // 1024   # MiB
+    # ru_maxrss: KiB on Linux, bytes on macOS
+    return msg, int(rss) // (1024 * 1024 if sys.platform == "darwin" else 1024)   # MiB
 
 d = sys.argv[1]; bad = []; parts = []
 for name, case in [("t_claim", "decompress"), ("t_claim", "max_size"), ("t_lit4p", "read"), ("t_litch", "read"),
