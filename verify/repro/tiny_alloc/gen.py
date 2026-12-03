@@ -37,3 +37,14 @@ open("t_tokwin.aet", "wb").write(v2(1, MB64, MB64, (0, len(off), 0, 0), bo(0,0,0
 # from no tokens). A caller that sizes the output from aceapex_decoded_size before decoding (Python Archive.decompress,
 # axdec d) asks for 6.7 GB on 6.5 KB.
 open("t_claim.aet", "wb").write(v2(NB, MB64, ORIG, (0, 0, 0, 0), table(NB, (0,0,0,0, 0,0,0,0)), b""))
+
+# t_littag: t_litch with tagged chunks (bit 60): the one chunk is mode 0 (a zstd frame after the mode byte) of 1 byte -
+# the bound by mode, checked before the chunk's buffer (C99 cur_chunk_get, C++ ax_lit_chunks / lit_range / stream).
+lit = struct.pack("<QQ", (1 << 62) | (1 << 61) | (1 << 60) | ORIG, ORIG) + struct.pack("<Q", 2) + b"\0\0"
+open("t_littag.aet", "wb").write(v2(NB, MB64, ORIG, (len(lit), 0, 0, 0), table(NB, (0,0,0,0, 1,0,0,0)), lit))
+
+# t_litrans: the same with mode 3 (open plain, one rANS piece): a rANS piece of ~166 B decodes any length, so no bound by
+# bytes exists (residual, a format-valid bomb); here the piece is 1 byte (invalid). Only the opt-in ACEAPEX_LZ_MEM_LIMIT
+# refuses it before the chunk's 6.7 GB buffer - the judge runs it under that limit only.
+lit = struct.pack("<QQ", (1 << 62) | (1 << 61) | (1 << 60) | ORIG, ORIG) + struct.pack("<Q", 3) + b"\x03\x01\0"
+open("t_litrans.aet", "wb").write(v2(NB, MB64, ORIG, (len(lit), 0, 0, 0), table(NB, (0,0,0,0, 1,0,0,0)), lit))
