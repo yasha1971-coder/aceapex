@@ -1,0 +1,105 @@
+{
+  "by_piece": {
+    "d2_image": {
+      "bsc": {
+        "bytes": 2778514,
+        "sha256": "1391283794faff6c5bcd14b6b8a87c92c1ae8d7481dcd01ee41ed09a1e6377bf"
+      },
+      "own-qf": {
+        "bytes": 2814483,
+        "sha256": "87015cf63f32c8e2b8f8638f0b6641810305728cef1a13fc5f761e5fe711a341"
+      },
+      "own-v3": {
+        "bytes": 2931211,
+        "sha256": "e8dd2bb17ba700499d8b8df28d4cbee8ac0c307bc59cad0376d9731d738b9a94"
+      }
+    },
+    "d2_table_db": {
+      "bsc": {
+        "bytes": 1422800,
+        "sha256": "e686ea8ab3c23bce7e3c1366ec2270077b41a1783f898685bb184083baa0b9a2"
+      },
+      "own-qf": {
+        "bytes": 1422247,
+        "sha256": "319fb6cfbbed965e98f310afe2b82e64a86da74b50a7b2d6cfff0737b6d36641"
+      },
+      "own-v3": {
+        "bytes": 1466502,
+        "sha256": "331a14034958cef13b9d373e255e0611405861a87ee9f67084b687798f9e0f6c"
+      }
+    },
+    "d2_table_sdf": {
+      "bsc": {
+        "bytes": 238876,
+        "sha256": "ca7d8f6335b77fd33a451547630fb0182105383bcb25311b9dfb2a6c4c1b1f0f"
+      },
+      "own-qf": {
+        "bytes": 234779,
+        "sha256": "4f5b7ddff7e1995b8116a1c4df10b20120e6dcb2e925df7c216662a6b7c92051"
+      },
+      "own-v3": {
+        "bytes": 236875,
+        "sha256": "8d099f6b8c7f067ab5a69742d29711d63f6aa77e06de11fac168e15d8ca5c109"
+      }
+    },
+    "d2_text_en": {
+      "bsc": {
+        "bytes": 1841870,
+        "sha256": "1c6731d992ca2d85a954f30f00f8c9e4ffcffbe9b263e0064bc93f59673f24e8"
+      },
+      "own-qf": {
+        "bytes": 1853579,
+        "sha256": "3d5e6ed7cb15df9dbb61137da5240298951cfc033c35bb41871e02be942cb6de"
+      },
+      "own-v3": {
+        "bytes": 1931979,
+        "sha256": "5d97b18b7494f590f3736d5afc537480d48c53afe58492cf1d46ff18c109281b"
+      }
+    },
+    "d2_text_src": {
+      "bsc": {
+        "bytes": 1479906,
+        "sha256": "3528d318be35366b626ed35b216d468dad00409c1044ce9220c459fd22d472a2"
+      },
+      "own-qf": {
+        "bytes": 1480401,
+        "sha256": "6263760ac53ee21e454e5eee520f8e797418e5ba15b74d0dad140086fa576b53"
+      },
+      "own-v3": {
+        "bytes": 1520712,
+        "sha256": "01c9e29ed263daaf77386da49f4c8d893f096eab3f717353a2e1c98e7cdaca8e"
+      }
+    },
+    "d2_x86": {
+      "bsc": {
+        "bytes": 3797446,
+        "sha256": "c1efdbd6460b314bcab5ac6e926915fbf5796276846de68c5de2894187a044ba"
+      },
+      "own-qf": {
+        "bytes": 3430509,
+        "sha256": "042d3cec54c400853eaa599be4e307b8ae0ad3474d597f5fad439f2945bb7a19"
+      },
+      "own-v3": {
+        "bytes": 3598951,
+        "sha256": "302a5fa7340bafd2e9b81dc66e7ea5b3c65f86edde70c799f8965b95daebe3e1"
+      }
+    },
+    "d2_xml": {
+      "bsc": {
+        "bytes": 707488,
+        "sha256": "0350bf3b8c613e528eac65914759e417a43f67dda076cd7fc9d7981674a34ae3"
+      },
+      "own-qf": {
+        "bytes": 719055,
+        "sha256": "eb0f9ac9678cc5367735ad78f3ef742ddcba4bde0c7130915ca8e92f97e26a2f"
+      },
+      "own-v3": {
+        "bytes": 737018,
+        "sha256": "b4d95b7369796919d540d258fe9901da51f8bbd7f271d4e49d224882c096e71a"
+      }
+    }
+  },
+  "schema": "crown2-h24-legacy-lock-v1",
+  "source_h23_commit": "eaa12c9e61d2bac4ca0eeb3f69af465669aa4487",
+  "source_size_table_sha256": "3a41e8205e1285d62baded3c464ae7a84fc7552311f61f13dfaf2415897bc8ee"
+}

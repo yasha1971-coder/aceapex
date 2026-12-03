@@ -1,0 +1,73 @@
+{
+  "inputs": {
+    "d2_image": {
+      "bytes": 4194304,
+      "sha256": "45375150a801b0562e1ee934f71c16e70374b990ec3a0c526a9aff626f92d49b"
+    },
+    "d2_table_db": {
+      "bytes": 4194304,
+      "sha256": "555aff149ccec419bdfd5479f86f49cab853a59349be33d776e3fd25f16c6de1"
+    },
+    "d2_table_sdf": {
+      "bytes": 4194304,
+      "sha256": "95f2fed1bbb4cc09e1d15d64273696c34196c48780d7045fabb27cde0b44f1e2"
+    },
+    "d2_text_en": {
+      "bytes": 8388608,
+      "sha256": "046f85db05c0edd1febd35efc2da541dfe2df301463c0e2b157953228e733b86"
+    },
+    "d2_text_src": {
+      "bytes": 8388608,
+      "sha256": "b736b80247d5ff42850ab4f739743577eec3a132355ec7fccaac801aa7fe875a"
+    },
+    "d2_x86": {
+      "bytes": 8388608,
+      "sha256": "0524f1ff5dff38664a8d49ee34fb3be6062ef96b5c865ac197a9573c188b83fe"
+    },
+    "d2_xml": {
+      "bytes": 4194304,
+      "sha256": "45b8a5ad4442c4ad5fd70f38fafcf27bf9ba31e5be6f75fdfbe68afd347b2d46"
+    }
+  },
+  "pieces": {
+    "d2_image": {
+      "bytes": 2778514,
+      "sha256": "1391283794faff6c5bcd14b6b8a87c92c1ae8d7481dcd01ee41ed09a1e6377bf"
+    },
+    "d2_table_db": {
+      "bytes": 1422800,
+      "sha256": "e686ea8ab3c23bce7e3c1366ec2270077b41a1783f898685bb184083baa0b9a2"
+    },
+    "d2_table_sdf": {
+      "bytes": 238876,
+      "sha256": "ca7d8f6335b77fd33a451547630fb0182105383bcb25311b9dfb2a6c4c1b1f0f"
+    },
+    "d2_text_en": {
+      "bytes": 1841870,
+      "sha256": "1c6731d992ca2d85a954f30f00f8c9e4ffcffbe9b263e0064bc93f59673f24e8"
+    },
+    "d2_text_src": {
+      "bytes": 1479906,
+      "sha256": "3528d318be35366b626ed35b216d468dad00409c1044ce9220c459fd22d472a2"
+    },
+    "d2_x86": {
+      "bytes": 3797446,
+      "sha256": "c1efdbd6460b314bcab5ac6e926915fbf5796276846de68c5de2894187a044ba"
+    },
+    "d2_xml": {
+      "bytes": 707488,
+      "sha256": "0350bf3b8c613e528eac65914759e417a43f67dda076cd7fc9d7981674a34ae3"
+    }
+  },
+  "reference_silesia": {
+    "bytes": 50266774,
+    "original_bytes": 211947520,
+    "original_sha256": "a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2",
+    "sha256": "6f199df44dbe38a5b81b8da5c0eb277eb1d3e2dc8c6740bf66baae0aa565ecff"
+  },
+  "s0_artifact_sha256": "d4c8b0aeae2644a59c6a8693503c0af7dd3544df3295978c6759d852777c9e70",
+  "s0_calibration_commit": "ff15aeb168e54c5b2ca9e3201474c51169349886",
+  "s0_source_sha": "9feb26cbf3005cb7f341bc8079ccf0a32af783f5",
+  "schema": "crown2-h23-reference-lock-v1",
+  "total_bsc_packet_bytes": 12266900
+}
