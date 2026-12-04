@@ -7,8 +7,8 @@
 #   head_cm_reject_control    negative control: -DAX_CM_HDR_NO_CHECK lets the memory rules' mutants through
 #   head_cm_memlimit          1-thread decode peak <= model_kib + block_kib + 2 MiB; over-limit archive refused before allocating
 #   head_cm_memlimit_control  negative control: the over-limit archive allocates the model with the checks compiled out
-#   head_cm_fixtures          verify/fixtures/cm: the CLI decodes each archive to its input, and re-encodes the input to the
-#                             same archive bytes (the inputs come from gen.py)
+#   head_cm_fixtures          verify/fixtures/cm: the CLI decodes each archive to its input (model 1: archives of 2.7.x; model 2:
+#                             2.8.0) and re-encodes the model-2 inputs to the same archive bytes (the inputs come from gen.py)
 #   head_cm_c99_reject        the C99 decoder refuses version 4 with ACEAPEX_ERR_DATA (2.7.0: no CM in C99, docs/CM-1.md 5)
 #   head_cm_python_reject     the Python package (ctypes over the C99 decoder) raises DecodeError on version 4
 #   head_cm_model_owner_asan  regression (api_fuzz 01.12): blocks that need a ModelX decode and encode under ASan+UBSan+LSan
@@ -51,13 +51,16 @@ for v in slot dispatch; do E=""; [ $v = dispatch ] && E="$M2"; n=head_cm_model_s
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/ms.err | tr '\n\t' '  ')"; fi; done
 # fixtures: decode to the input, re-encode to the same bytes
 python3 verify/fixtures/cm/gen.py $T; bad=""; n=0
-while IFS=$'\t' read -r name osha asha bs; do n=$((n+1)); f=verify/fixtures/cm/$name.aet
+n1=0; n2=0
+while IFS=$'\t' read -r name inp osha asha bs model; do case "$name" in \#*|"") continue;; esac; n=$((n+1)); f=verify/fixtures/cm/$name.aet
+  [ "$(sha256sum < $f | cut -c1-64)" = "$asha" ] || bad="$bad $name:archive-sha"
   env -i PATH="$PATH" $B d --in $f --out $T/$name.out >/dev/null 2>&1; [ "$(sha256sum < $T/$name.out 2>/dev/null | cut -c1-64)" = "$osha" ] || bad="$bad $name:decode"
-  [ "$(sha256sum < $T/$name | cut -c1-64)" = "$osha" ] || bad="$bad $name:gen.py"
-  E=""; [ "$bs" != "-" ] && E="ACEAPEX_BS=$bs"
-  env -i PATH="$PATH" $E $B c --in $T/$name --out $T/$name.aet --profile cm --threads 2 >/dev/null 2>&1; [ "$(sha256sum < $T/$name.aet 2>/dev/null | cut -c1-64)" = "$asha" ] || bad="$bad $name:encode-bytes"
+  [ "$(sha256sum < $T/$inp | cut -c1-64)" = "$osha" ] || bad="$bad $name:gen.py"
+  if [ "$model" = 2 ]; then n2=$((n2+1)); E=""; [ "$bs" != "-" ] && E="ACEAPEX_BS=$bs"   # model 1: written by 2.7.x, read only since 2.8.0
+    env -i PATH="$PATH" $E $B c --in $T/$inp --out $T/$name.aet --profile cm --threads 2 >/dev/null 2>&1; [ "$(sha256sum < $T/$name.aet 2>/dev/null | cut -c1-64)" = "$asha" ] || bad="$bad $name:encode-bytes"
+  else n1=$((n1+1)); fi
 done < verify/fixtures/cm/manifest.tsv
-[ -z "$bad" ] && [ $n -gt 0 ] && printf 'head_cm_fixtures\tpass\t%d version-4 archives decode to their inputs and the encoder writes the same bytes (%s)\n' $n "$(uname -sm)" \
+[ -z "$bad" ] && [ $n -gt 0 ] && printf 'head_cm_fixtures\tpass\t%d version-4 archives decode to their inputs (%d of model 1, written by 2.7.x; %d of model 2) and the encoder writes the model-2 bytes again (%s)\n' $n $n1 $n2 "$(uname -sm)" \
   || printf 'head_cm_fixtures\tfail\t%s\n' "${bad:- no fixtures}"
 # C99 and Python refuse version 4
 if $CC -std=c99 -O2 -Ic -o $T/axdec c/axdec.c c/aceapex_decode.c -lzstd 2>/dev/null; then
