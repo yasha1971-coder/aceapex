@@ -7,11 +7,6 @@
 
 // Public level numbers 11..18 select the fast profile at its levels 1..8 (aceapex.h); 0 = not the fast profile.
 static inline int ax_fast_level(int level) { return level >= 11 && level <= 18 ? level - 10 : 0; }   // internal (2.7.x) numbers
-// 2.8.0 (TurboBench #78): the public level numbers swap 1..10 and 11..20 - 1-8 the fast profile, 11-14 the default
-// profile - and 0 or below is 12 (= 2.7.x level 2, the bytes of a call that sets no level); 21 (CM) and above unchanged.
-// Every encoder keeps the 2.7.x numbers inside; aceapex_compress and the CLI convert once at their entry. The same map
-// as TurboBench's `(lev + 10) % 20` (powturbo, #78), so a plugin that drops that line writes the same bytes.
-static inline int ax_level_internal(int level) { if (level <= 0) return 2; if (level <= 10) return level + 10; if (level <= 20) return level - 10; return level; }
 
 // src -> blocks (header + table are written by the caller from the vector). false: bad level.
 static bool ax_fast_encode(const uint8_t* src, size_t n, int flevel, int threads,
