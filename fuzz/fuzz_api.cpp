@@ -37,6 +37,8 @@ void raw_decode(const uint8_t* z, size_t zn) {
 }
 }
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+    // 2.7.1 (LZ-TINY-1): ACEAPEX_LZ_MEM_LIMIT=96M (unless set) before the first call - a chunk of the open modes decodes any length from ~166 B (a valid bomb, no bound by bytes), so the decoders' opt-in limit is what keeps the mutants under the allocation cap; a large buffer that bypasses the limit still trips the cap.
+    static const bool once = [] { setenv("ACEAPEX_LZ_MEM_LIMIT", "96M", 0); return true; }(); (void)once;
     if (size < 1) return 0;
     if (!(data[0] & 0x80)) {
         const uint8_t* z = data + 1; const size_t zn = size - 1;

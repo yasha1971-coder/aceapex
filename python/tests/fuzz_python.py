@@ -12,6 +12,9 @@ Prints one judge line: head_python_fuzz <pass|fail> <detail>.
 import os, random, resource, struct, sys, time
 
 resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
+# 2.7.1 (LZ-TINY-1): the decoders' opt-in limit, as the C/C++ harnesses (a chunk of the open modes decodes any length from
+# ~166 B: no bound by bytes); set before the library reads it on its first call
+os.environ.setdefault("ACEAPEX_LZ_MEM_LIMIT", "96M")
 import aceapex  # noqa: E402
 
 CLAIM_MAX = 16 << 20

@@ -1,0 +1,14 @@
+# Dependabot (SCORECARD-1, word of the maintainer 03.12): keeps the GitHub Actions of .github/workflows up to date. The actions
+# are pinned by full commit SHA with the version in a comment; Dependabot updates both, one grouped PR a week into dev.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"

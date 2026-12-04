@@ -144,6 +144,7 @@ static int64_t ax_entropy_decode(const void* src, size_t src_size, int threads, 
     // a 34 KB archive declaring a 1 GiB command stream for a 1 GiB slice had it allocated first, fuzz_region)
     if (!ax_boffs_ok(S.boffs.data(), hdr.num_blocks, ax_lit_decoded_size(zl,hdr.zlit_sz), os, ns, cs, hdr.block_size)) return ACEAPEX_ERR_DATA;
     uint8_t *&o=S.o, *&n=S.n, *&c=S.c, *&l=S.l;               // S frees them on every way out
+    if (!ax_lz_mem_ok(os) || !ax_lz_mem_ok(ns) || !ax_lz_mem_ok(cs) || !ax_lz_mem_ok(ax_lit_decoded_size(zl,hdr.zlit_sz))) return ACEAPEX_ERR_DATA;   // LZ-TINY-1 (2.7.1): opt-in limit
     o=ax_big_malloc(os); n=ax_big_malloc(ns); c=ax_big_malloc(cs);
     if(!o||!n||!c) return ACEAPEX_ERR_MEMORY;
     // Entropy phase on one budget of hardware threads: literal lanes and one pool for
@@ -280,6 +281,10 @@ static int64_t ax_decompress_mt_impl(
     if (src && axc::is_v4((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;
         const int64_t r = ax_cm_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
+    // LZ-TINY-1 (2.7.1): a buffer smaller than the declared size is refused before the streams are allocated (until
+    // 2.7.0 the entropy phase ran first: 6.7 GB asked for with a 16 MiB buffer); a damaged header still reads as corrupt
+    if (src && dst && src_size >= sizeof(AetHeader)) { AetHeader h0; memcpy(&h0, src, sizeof h0);
+        if (!memcmp(h0.magic, "ACEPX2\0\0", 8) && h0.num_blocks && ax_header_ok(h0, src_size) && h0.orig_size > dst_capacity) return ACEAPEX_ERR_BUFFER; }
     const double t0 = ax_pt() ? ax_now() : 0;
     static const bool tile = [] { const char* e = ax_getenv("AX_LIT_TILE"); return e ? atoi(e) != 0 : true; }();   // default 1
     AxStreams S; int64_t r = ax_entropy_decode(src, src_size, threads, S, tile);
@@ -332,6 +337,9 @@ static inline BlockOffsets ax_bo(const BlockOffsets* t, size_t i) {
 // most the original, token streams at most 4 x orig + 1 MiB (the full decoder's bounds), every chunk table against
 // its stream. Until 2.6.3 these paths took the sizes the streams declared.
 struct AxSizes { uint64_t z[4]; };
+// LZ-TINY-1 (2.7.1): the block buffer a region / ranges / stream call sizes, min(block_size, orig_size), from copies:
+// the header is packed, a reference to its fields (std::min) is misaligned (UBSan, head_region_fuzz)
+static inline uint64_t ax_min_bs_orig(const AetHeader& h) { const uint64_t bs = h.block_size, o = h.orig_size; return bs < o ? bs : o; }
 static bool ax_stream_sizes(const AetHeader& h, const uint8_t* zlit, const uint8_t* zoff, const uint8_t* zlen, const uint8_t* zcmd, AxSizes& S) {
     size_t a, b, c; if (!ax_fse_check(zoff, h.zoff_sz, &a) || !ax_fse_check(zlen, h.zlen_sz, &b) || !ax_fse_check(zcmd, h.zcmd_sz, &c)) return false;
     const uint64_t cap = h.orig_size * 4 + ((uint64_t)1 << 20);
@@ -388,6 +396,7 @@ static int64_t ax_decompress_region_impl(
     if (memcmp(hdr.magic,"ACEPX2\0\0",8) != 0) return ACEAPEX_ERR_DATA;
     if (hdr.num_blocks == 0) return (ax_is_empty_archive(hdr) && length == 0) ? 0 : ACEAPEX_ERR_DATA;
     if (!ax_header_ok(hdr, src_size)) return ACEAPEX_ERR_DATA;   // 2.6.4: the sum checked per term, block_size bound
+    if (!ax_lz_mem_ok(ax_min_bs_orig(hdr) + 64)) return ACEAPEX_ERR_DATA;   // LZ-TINY-1: opt-in limit
     if (length == 0) return 0;
     if (offset > hdr.orig_size || length > hdr.orig_size - offset) return ACEAPEX_ERR_DATA;
     if (length > dst_capacity) return ACEAPEX_ERR_BUFFER;
@@ -556,6 +565,7 @@ static int64_t ax_decompress_ranges_impl(
         int64_t okn=0; for(size_t i=0;i<count;i++){ ranges[i].written = ranges[i].length==0 ? 0 : ACEAPEX_ERR_DATA; if(!ranges[i].length) okn++; }
         return okn; }
     if(!ax_header_ok(hdr,src_size)) return ACEAPEX_ERR_DATA;   // 2.6.4: the sum checked per term, block_size bound
+    if(!ax_lz_mem_ok(ax_min_bs_orig(hdr) + 64)) return ACEAPEX_ERR_DATA;   // LZ-TINY-1: opt-in limit
 
     p+=sizeof(hdr);
     const BlockOffsets* boffs=(const BlockOffsets*)p;
@@ -677,18 +687,29 @@ static void* st_work(StCtx& c) {
         c.cv_q.notify_all();
         uint64_t t0 = g->k0 * c.csz, tsz = std::min((g->k1 + 1) * c.csz, (uint64_t)c.lch.empty() ? 0 : c.lch.back().off + c.lch.back().raw) - t0;
         if (c.four) { t0 = g->llo; tsz = g->lhi - g->llo; }                     // the group's literals copied out of the shared decoded chunks
-        tile.need(tsz + 64);
         bool bad = false;
-        if (c.four) for (const auto& lb : g->lit) {
+        // 2.7.1 (LZ-TINY-1): the group's chunk bodies are read first and each checked against what its bytes can hold (a
+        // tagged chunk by its mode byte), then the tile is sized - until 2.7.0 the tile came first (6.7 GB for a 6.5 KB
+        // archive whose one chunk was 2 bytes)
+        size_t zall = 0;
+        if (!c.four) for (uint64_t k = g->k0; k <= g->k1 && k < c.lch.size(); k++) zall += (size_t)c.lch[k].csz;
+        if (!c.four) { rbuf.need(zall + 64); size_t q = 0;
+            for (uint64_t k = g->k0; k <= g->k1 && k < c.lch.size() && !bad; k++) {   // no chunk: literals of 0 bytes (2.6.4: c.lch[0] of an empty table)
+                const StChunk& ch = c.lch[k];
+                if (ch.csz && !st_read(c, ch.pos, rbuf.data() + q, ch.csz)) { bad = true; break; }
+                if (ch.raw && !ax_lit_chunk_fits(rbuf.data() + q, (size_t)ch.csz, (size_t)ch.raw, ch.tg)) bad = true;
+                q += (size_t)ch.csz; } }
+        if (!bad && !ax_lz_mem_ok(tsz + 64)) bad = true;   // LZ-TINY-1: opt-in limit (a refusal, not out of memory)
+        if (!bad) tile.need(tsz + 64);
+        if (c.four && !bad) for (const auto& lb : g->lit) {
             const uint64_t a = std::max(t0, lb->off0), e = std::min(t0 + tsz, lb->off0 + lb->d.size());
             if (a < e) memcpy(tile.data() + (a - t0), lb->d.data() + (a - lb->off0), (size_t)(e - a)); }
-        for (uint64_t k = g->k0; k <= g->k1 && k < c.lch.size() && !bad && !c.four; k++) {   // no chunk: literals of 0 bytes (2.6.4: c.lch[0] of an empty table)
+        { size_t q = 0;
+          for (uint64_t k = g->k0; k <= g->k1 && k < c.lch.size() && !bad && !c.four; k++) {
             const StChunk& ch = c.lch[k];
-            rbuf.need(ch.csz + 64);
-            if (ch.csz && !st_read(c, ch.pos, rbuf.data(), ch.csz)) { bad = true; break; }
-            const AxLitChunk d{(size_t)ch.off, (size_t)ch.raw, rbuf.data(), (size_t)ch.csz, ch.tg};
+            const AxLitChunk d{(size_t)ch.off, (size_t)ch.raw, rbuf.data() + q, (size_t)ch.csz, ch.tg};
             if (!ax_lit_chunk_decode(d, tile.data() + (ch.off - t0))) bad = true;
-        }
+            q += (size_t)ch.csz; } }
         const uint64_t osz = std::min((g->b1) * c.bs, c.orig) - g->b0 * c.bs;
         for (int st = 1; st < 4; st++) {                                   // the group's token chunks, contiguous (a block's slice may cross a chunk)
             size_t n = 0; for (auto& b : g->tok[st]) n += b->d.size();
@@ -743,6 +764,7 @@ static int64_t ax_decompress_stream_impl(aceapex_read_fn rd, void* rctx, aceapex
     if (hdr.num_blocks == 0) { if (!ax_is_empty_archive(hdr)) return ACEAPEX_ERR_DATA; return 0; }
     if (!ax_block_size_ok(hdr.block_size) || (uint64_t)hdr.num_blocks * hdr.block_size < hdr.orig_size || (uint64_t)(hdr.num_blocks - 1) * hdr.block_size >= hdr.orig_size) return ACEAPEX_ERR_DATA;
     c.orig = hdr.orig_size; c.bs = hdr.block_size; c.nb = hdr.num_blocks;
+    if (!ax_lz_mem_ok(ax_min_bs_orig(hdr) + 64)) return ACEAPEX_ERR_DATA;   // LZ-TINY-1 (2.7.1): opt-in limit
     uint64_t p = sizeof hdr + (uint64_t)hdr.num_blocks * sizeof(BlockOffsets);
     const uint64_t zsz[4] = {hdr.zlit_sz, hdr.zoff_sz, hdr.zlen_sz, hdr.zcmd_sz};
     for (int st = 0; st < 4; st++) { if (zsz[st] > ~0ull - p) return ACEAPEX_ERR_DATA; c.zoff[st] = p; p += zsz[st]; }
@@ -761,7 +783,10 @@ static int64_t ax_decompress_stream_impl(aceapex_read_fn rd, void* rctx, aceapex
         t.cs.resize(t.nc); t.pos.resize(t.nc); uint64_t q = c.zoff[st] + 8 + 8 * t.nc, end = c.zoff[st] + zsz[st];
         for (size_t i = 0; i < t.nc; i++) { memcpy(&t.cs[i], tb.data() + 8 * i, 8); if (ax_ce_bad(t.cs[i])) return ACEAPEX_ERR_DATA;
             const uint64_t raw = std::min<uint64_t>(t.CH, t.S - i * t.CH), z = ax_ce_raw(t.cs[i]) ? raw : ax_ce_size(t.cs[i]);
-            if (z > end - q) return ACEAPEX_ERR_DATA; t.pos[i] = q; q += z; }
+            if (z > end - q) return ACEAPEX_ERR_DATA; t.pos[i] = q; q += z;
+            // LZ-TINY-1 (2.7.1): a zstd chunk's output within what its stored bytes can hold, as ax_fse_check
+            if (!ax_ce_raw(t.cs[i]) && !ax_ce_rans(t.cs[i]) && raw && raw > ax_zframe_max(z)) return ACEAPEX_ERR_DATA; }
+        if (!ax_lz_mem_ok(std::min<uint64_t>(t.CH, t.S) + 64)) return ACEAPEX_ERR_DATA;   // LZ-TINY-1: opt-in limit
     }
     // literal stream: the FSE layout (bit 62). Chunked (bit 61, what DNA archives carry): a chunk size and a table of
     // chunks of that size. Without bit 61 (the default profile on other data, 2.1+): 4 chunks of ceil(size / 4), the
@@ -790,7 +815,9 @@ static int64_t ax_decompress_stream_impl(aceapex_read_fn rd, void* rctx, aceapex
       uint64_t q = c.zoff[0] + hb + 8 * NW, end = c.zoff[0] + zsz[0]; c.lch.resize(NW);
       for (uint64_t t = 0; t < NW; t++) { uint64_t z; memcpy(&z, tb.data() + 8 * t, 8); if (z > end - q) return ACEAPEX_ERR_DATA;
           uint64_t off = t * cz; if (off > lsz) off = lsz;
-          const uint64_t raw = off + cz <= lsz ? cz : lsz - off; c.lch[t] = {off, raw, q, z, tagged}; q += z; }
+          const uint64_t raw = off + cz <= lsz ? cz : lsz - off; c.lch[t] = {off, raw, q, z, tagged}; q += z;
+          if (!tagged && raw && raw > ax_zframe_max(z)) return ACEAPEX_ERR_DATA; }   // LZ-TINY-1 (2.7.1); tagged: in litchunk
+      if (!ax_lz_mem_ok(std::min<uint64_t>(cz, lsz) + 64)) return ACEAPEX_ERR_DATA;   // LZ-TINY-1: opt-in limit
       if (NW && c.lch.back().off + c.lch.back().raw != lsz) return ACEAPEX_ERR_DATA; }
     const int T = std::max(1, ax_decode_budget(threads, c.orig)); c.qcap = (size_t)T * 2;
     static const uint64_t G = [] { const char* e = ax_getenv("AX_TILE_CHUNKS"); uint64_t v = e ? strtoull(e, 0, 10) : 8; return v ? v : 1; }();
@@ -821,6 +848,7 @@ static int64_t ax_decompress_stream_impl(aceapex_read_fn rd, void* rctx, aceapex
         if (k >= c.lch.size()) return nullptr;
         const StChunk& ch = c.lch[k]; auto b = std::make_shared<StTokBuf>(); b->off0 = ch.off;
         std::vector<uint8_t> zb(ch.csz + 64); if (ch.csz && !st_read(c, ch.pos, zb.data(), ch.csz)) return nullptr;
+        if (ch.raw && !ax_lit_chunk_fits(zb.data(), (size_t)ch.csz, (size_t)ch.raw, ch.tg)) return nullptr;   // LZ-TINY-1: before its buffer
         b->d.resize(ch.raw + 64);
         const AxLitChunk d{(size_t)ch.off, (size_t)ch.raw, zb.data(), (size_t)ch.csz, ch.tg};
         if (!ax_lit_chunk_decode(d, b->d.data())) return nullptr;

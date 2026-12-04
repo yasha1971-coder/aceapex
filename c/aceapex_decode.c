@@ -179,20 +179,28 @@ static int cur_open(Cur* c, const uint8_t* z, size_t zsz, int is_lit, int index)
         size_t p=0;
         for(size_t i=0;i<c->nc;i++){ uint64_t e=rd64(c->tab+8*i);
             if(!c->kind && (((e>>48)&0x3FFF) || ((e>>63) && ((e>>62)&1)))) return ACEAPEX_ERR_DATA;
-            size_t n=cur_csize(c,i); if(n>room-p) return ACEAPEX_ERR_DATA; p+=n; }
+            size_t n=cur_csize(c,i); if(n>room-p) return ACEAPEX_ERR_DATA; p+=n;
+            { uint64_t o=(uint64_t)i*c->chunk, raw=o>=c->size?0:(o+c->chunk>c->size?c->size-o:c->chunk);   /* LZ-TINY-1 (2.7.1) */
+              int z = c->kind ? !c->tagged : !(e>>63) && !((e>>62)&1);
+              if(z && raw && raw>ax_zframe_max(n)) return ACEAPEX_ERR_DATA; } }
     } else {
         uint64_t sum=0;
         for(size_t t0=0;t0<c->nc;t0+=4096){ const size_t t1=c->nc-t0<4096?c->nc:t0+4096; uint64_t mx=0, s=0, bad=0;
 #ifdef AX_STREAM_HDR_NO_CHECK
             if(c->kind) for(size_t i=t0;i<t1;i++){ uint64_t n=rd64(c->tab+8*i)&~((uint64_t)1<<63); mx=n>mx?n:mx; s+=n; }
 #else
-            if(c->kind) for(size_t i=t0;i<t1;i++){ uint64_t n=rd64(c->tab+8*i); mx=n>mx?n:mx; s+=n; }   /* 2.6.6: unmasked, as the C++ lit_table_check */
+            if(c->kind) for(size_t i=t0;i<t1;i++){ uint64_t n=rd64(c->tab+8*i); mx=n>mx?n:mx; s+=n;   /* 2.6.6: unmasked, as the C++ lit_table_check */
+                /* LZ-TINY-1 (2.7.1): an untagged chunk / part is one zstd frame - its output within what n bytes can hold
+                   (tagged chunks: checked by mode in cur_chunk_get, before their buffer) */
+                if(!c->tagged){ uint64_t o=(uint64_t)i*c->chunk, raw=o>=c->size?0:(o+c->chunk>c->size?c->size-o:c->chunk);
+                    if(raw && raw>ax_zframe_max(n)) bad=1; } }
 #endif
             else for(size_t i=t0;i<t1;i++){ uint64_t e=rd64(c->tab+8*i);
                 /* bits 48..61 reserved; raw (63) and rANS (62) exclusive */
                 bad|=((e>>48)&0x3FFF)|((e>>63)&(e>>62)&1);
                 uint64_t o=(uint64_t)i*c->chunk, raw=o>=c->size?0:(o+c->chunk>c->size?c->size-o:c->chunk);
-                uint64_t n=(e>>63)?raw:(e&(((uint64_t)1<<48)-1)); mx=n>mx?n:mx; s+=n; }
+                uint64_t n=(e>>63)?raw:(e&(((uint64_t)1<<48)-1)); mx=n>mx?n:mx; s+=n;
+                if(!(e>>63) && !((e>>62)&1) && raw && raw>ax_zframe_max(n)) bad=1; }   /* LZ-TINY-1 (2.7.1): a zstd chunk */
             if(bad || mx>room || s>room-sum) return ACEAPEX_ERR_DATA;
             sum+=s; }
     }
@@ -267,7 +275,12 @@ static const uint8_t* cur_chunk_get(Cur* c, size_t i, size_t* raw_out, int* err)
     uint64_t o=(uint64_t)i*c->chunk; size_t raw=(size_t)((o+c->chunk<=c->size)?c->chunk:c->size-o); *raw_out=raw;
     int slot=-1; unsigned oldest=~0u; int victim=0;
     for(int k=0;k<4;k++){ if(c->cc[k].idx==i){ slot=k; break; } if(c->cc[k].age<oldest){ oldest=c->cc[k].age; victim=k; } }
-    if(slot<0){ slot=victim; uint8_t* b=(uint8_t*)realloc(c->cc[slot].buf,raw+64); if(!b){ *err=ACEAPEX_ERR_MEMORY; return 0; }
+    if(slot<0){ slot=victim;
+        /* LZ-TINY-1 (2.7.1): before the buffer - a tagged chunk's output within what its mode can hold in its bytes, and
+           the opt-in ACEAPEX_LZ_MEM_LIMIT (untagged and token chunks: checked in cur_open) */
+        if(c->tagged && raw){ size_t n=cur_csize(c,i); if(!n || raw>ax_lit_tagged_max(c->data+cur_coff(c,i),n)){ *err=ACEAPEX_ERR_DATA; return 0; } }
+        if(!ax_lz_mem_ok((uint64_t)raw+64)){ *err=ACEAPEX_ERR_DATA; return 0; }
+        uint8_t* b=(uint8_t*)realloc(c->cc[slot].buf,raw+64); if(!b){ *err=ACEAPEX_ERR_MEMORY; return 0; }
         c->cc[slot].buf=b; c->cc[slot].idx=(size_t)-1;
         if(!cur_chunk(c,i,b,raw)){ *err=ACEAPEX_ERR_DATA; return 0; }
         c->cc[slot].idx=i; c->cc[slot].raw=raw; }
@@ -283,11 +296,17 @@ static const uint8_t* cur_get(Cur* c, uint64_t off, uint64_t sz, int* err){
     const uint64_t from=off, to=off+sz;
     size_t c0=(size_t)(from/c->chunk), c1=(size_t)((to-1)/c->chunk), raw;
     if(c0==c1){ const uint8_t* b=cur_chunk_get(c,c0,&raw,err); return b ? b+(from-(uint64_t)c0*c->chunk) : 0; }
-    size_t need=(size_t)(to-from); if(need+64>c->wcap){ uint8_t* w=(uint8_t*)realloc(c->win,need+64); if(!w){ *err=ACEAPEX_ERR_MEMORY; return 0; } c->win=w; c->wcap=need+64; }
+    /* LZ-TINY-1 (2.7.1): the window grows with the chunks decoded into it (doubling, at most the slice), so a slice that
+       fails at its first chunk costs that chunk only - until 2.7.0 the whole slice (256 MiB from a 284-byte archive) was
+       allocated first; the slice against ACEAPEX_LZ_MEM_LIMIT before anything */
+    const size_t need=(size_t)(to-from); if(!ax_lz_mem_ok((uint64_t)need+64)){ *err=ACEAPEX_ERR_DATA; return 0; }
     size_t done=0;
     for(size_t i=c0;i<=c1;i++){ const uint8_t* b=cur_chunk_get(c,i,&raw,err); if(!b) return 0;
         uint64_t o=(uint64_t)i*c->chunk; uint64_t lo = from>o ? from : o; uint64_t hi = to<o+raw ? to : o+raw;
-        if(hi>lo){ memcpy(c->win+done,b+(lo-o),(size_t)(hi-lo)); done+=(size_t)(hi-lo); } }
+        if(hi>lo){ const size_t take=(size_t)(hi-lo);
+            if(done+take+64>c->wcap){ size_t w2=c->wcap*2; if(w2<done+take+64) w2=done+take+64; if(w2>need+64) w2=need+64;
+                uint8_t* w=(uint8_t*)realloc(c->win,w2); if(!w){ *err=ACEAPEX_ERR_MEMORY; return 0; } c->win=w; c->wcap=w2; }
+            memcpy(c->win+done,b+(lo-o),take); done+=take; } }
     return c->win;
 }
 
@@ -355,6 +374,7 @@ static int dec_open(Dec* d, const void* src, size_t n, int index){
        a 157-byte archive claimed a 16 GiB literal chunk) */
     { const uint64_t cap=d->a.orig*4+((uint64_t)1<<20);
       if(d->l.size>d->a.orig || d->o.size>cap || d->n.size>cap || d->c.size>cap) return ACEAPEX_ERR_DATA; }
+    if(!ax_lz_mem_ok((uint64_t)(d->a.orig<d->a.bs?d->a.orig:d->a.bs)+64)) return ACEAPEX_ERR_DATA;   /* LZ-TINY-1: the block buffer */
     return ACEAPEX_OK;
 }
 static void dec_close(Dec* d){ cur_close(&d->l); cur_close(&d->o); cur_close(&d->n); cur_close(&d->c); }
