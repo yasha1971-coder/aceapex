@@ -4,16 +4,21 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## v2.7.1 — unreleased (security fix)
+## v2.7.1 — 2026-12-04 (security fix)
 
-- LZ-TINY-1: the version-2 decoders (C++ library and CLI, C99, Python) sized buffers from archive fields beyond what the
-  archive's bytes could back: archives of 284 B - 6.5 KB asked for 268 MiB - 6.7 GB before decoding, Python
-  `decompress()` filled 6.5 GB of RSS, `aceapex d` wrote 6.7 GB to its temporary file. A zstd chunk must now be able to
-  hold its output (RFC 8878 block limits; every archive of a release encoder passes), checked before its buffer; windows
+- LZ-TINY-1: a small damaged archive could make the version-2 decoders (C++ library and CLI, C99, Python) allocate far
+  more memory than its bytes justify, before decoding. Fixed: a zstd chunk must be able to hold its output (RFC 8878 block
+  limits, FORMAT_ACEPX2 rule 21; every archive of a release encoder passes), checked before its buffer is sized; windows
   and tiles are sized after that check; `aceapex_decompress_mt` refuses a buffer below the declared size before decoding;
-  `aceapex d` writes only a decoded, checked original. Python `decompress()` no longer zero-fills its output first.
-  New, off by default: `ACEAPEX_LZ_MEM_LIMIT`, Python `decompress(max_size=)`, CLI `d --max-out`. Claims
-  `head_lz_tiny_alloc`, `head_lz_tiny_python`; inputs `verify/repro/tiny_alloc`.
+  `aceapex d` writes only a decoded, checked original; Python `decompress()` no longer zero-fills its output first.
+  New, off by default: `ACEAPEX_LZ_MEM_LIMIT` (caps every buffer the version-2 decoders size from archive fields),
+  Python `decompress(max_size=)`, CLI `d --max-out`. Claims `head_lz_tiny_alloc`, `head_lz_tiny_python`; regression
+  inputs in `verify/repro/tiny_alloc`. Archive bytes of every level are those of 2.7.0 (gate J6, 81 cases).
+- Performance (gate J5, 2.7.1 against 2.7.0, the per-row noise method): decompression within the thresholds on all eight
+  rows (silesia level 2, 1 thread: −0.99 %). Exception, by the maintainer's decision: the fix was merged into dev with
+  J5 against the previous dev at −1.16 % on that row (threshold 1 %); its cause is code placement, not work - user-space
+  instructions +0.0003 %, the hot decode function unchanged and moved by 48 bytes in the binary. Pinning the alignment of
+  the hot loop is planned for 2.8.0.
 
 ## v2.7.0 — 2026-12-01
 
