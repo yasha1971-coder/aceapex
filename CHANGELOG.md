@@ -4,6 +4,15 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.8.0 — unreleased
+
+- CM model 2 (CM-2): level 21 writes model 2 = xqbpb core0 rev 53 (tag model-v2-r53, MIT, same owner), verbatim in
+  `src/ax_cm_model_v2.h` with a contract section (bounded copies of every inverse transform; no write to the snapshot's
+  slot-7 global, so blocks code on several threads); model 1 (2.7.x archives) stays readable through the same model table.
+  Header version 4 unchanged (`model_version` 2, `model_mem_kib` 41 587). Gate G1: 13 pieces, archives built from the tag's
+  source = the author's reference list, cross decoding both ways byte for byte. Claims `head_cm2_model_verbatim`, model-2
+  fixtures in `verify/fixtures/cm` (model-1 fixtures decode only).
+
 ## v2.7.1 — 2026-12-04 (security fix)
 
 - LZ-TINY-1: a small damaged archive could make the version-2 decoders (C++ library and CLI, C99, Python) allocate far
