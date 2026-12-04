@@ -21,7 +21,7 @@ jobs:
         lscpu | grep -E 'Model name|^CPU\(s\)|Flags' | sed 's/Flags:.*/&/' | cut -c1-200
         if grep -qw avx512f /proc/cpuinfo; then echo "AVX512: present (this run does not count as the no-AVX-512 check)"
         else echo "AVX512: absent; avx2: $(grep -qw avx2 /proc/cpuinfo && echo yes || echo no) -> make test below runs the AVX2 path without AVX-512"; fi
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
     - name: Install dependencies
       run: sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev pkg-config python3-numpy samtools tabix
@@ -39,7 +39,7 @@ jobs:
     # chr1 весит 254 MB; кэш держит его между прогонами, качается только при промахе
     - name: Cache chr1
       id: cache-chr1
-      uses: actions/cache@v5
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: ~/golden/genome/chr1.fa
         key: chr1-hg38-9465e0f0df6e2c6eb39729c39cee5465
@@ -80,7 +80,7 @@ jobs:
       run: python3 -c "import json;d=json.load(open('results/HEAD.failed.json'));print('missing:',d['provenance'].get('missing'));[print(c['claim_id'],c['verdict'],'measured:',str(c.get('measured'))[:300]) for c in d['result']['claims'] if c['verdict'] not in ('pass','skipped','declared')]" || true
     - name: verify.sh self-test (stale records, early exit, missing claim -> FAIL)
       run: bash scripts/verify_selftest.sh
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
       if: always()
       with: {name: results-HEAD, path: "results/HEAD*.json", if-no-files-found: ignore}
 
@@ -92,13 +92,13 @@ jobs:
     runs-on: ubuntu-24.04
     env: {CC: clang, CXX: clang++}
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
     - name: Install dependencies
       run: sudo apt-get update && sudo apt-get install -y clang build-essential libzstd-dev pkg-config python3-numpy samtools tabix && clang++ --version | head -1
     - name: Build
       run: make CC=clang CXX=clang++
     - name: Cache chr1
-      uses: actions/cache@v5
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: ~/golden/genome/chr1.fa
         key: chr1-hg38-9465e0f0df6e2c6eb39729c39cee5465
@@ -131,7 +131,7 @@ jobs:
     name: macos-15 (arm64, Apple clang) - make test
     runs-on: macos-15
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
     - name: Install dependencies
       run: |
         brew install zstd coreutils gnu-sed pkg-config
@@ -157,7 +157,7 @@ jobs:
     name: corrupted archives through the C API with clang (ASan+UBSan, 60 s) + negative control
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
     - name: deps
       run: sudo apt-get update && sudo apt-get install -y clang libzstd-dev && clang++ --version | head -1
     - name: api_fuzz 60 s with clang (gate - verified-silent 0, ex-verified-silent 0, bad rc 0, no sanitizer report)
@@ -182,7 +182,7 @@ jobs:
     name: corrupted archives through the C API (all profiles, ASan+UBSan, 60 s) + negative control
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
     - name: deps
       run: sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev
     - name: api_fuzz 60 s (gate - verified-silent 0, bad rc 0, no sanitizer report)
@@ -206,7 +206,7 @@ jobs:
     name: ax_fast.h == the decoder of aceapex-fast (pinned commit, scripts/axfast.lock)
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
     - name: fetch the pinned aceapex-fast commit and compare
       run: |
         C=$(sed -n 's/^commit=//p' scripts/axfast.lock)
@@ -216,7 +216,7 @@ jobs:
   arm:
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
     - name: Cross toolchains and qemu
       run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf qemu-user-static
     - name: Static libzstd for both targets
@@ -232,7 +232,7 @@ jobs:
   portability:
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
     - name: Cross compilers
       run: sudo apt-get update && sudo apt-get install -y libzstd-dev g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix g++-10 g++-arm-linux-gnueabi
     - name: zstd headers for the cross builds
@@ -252,8 +252,8 @@ jobs:
     steps:
     - run: git config --global core.autocrlf false
       shell: pwsh
-    - uses: actions/checkout@v5
-    - uses: msys2/setup-msys2@v2
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+    - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
       with:
         msystem: UCRT64
         update: false
@@ -274,7 +274,7 @@ jobs:
     steps:
     - name: Dependencies (as upstream's CI)
       run: sudo apt-get update && sudo apt-get install -y nasm libomp-dev
-    - uses: actions/cache@v5
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with: {path: ~/corpus/silesia.tar, key: silesia-a667bac80089b3d0}
     - name: silesia.tar
       run: |
@@ -307,10 +307,10 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       with: {fetch-depth: 0}
     - run: sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev python3-numpy
-    - uses: actions/cache@v5
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with: {path: ~/golden/genome/chr1.fa, key: chr1-hg38-9465e0f0df6e2c6eb39729c39cee5465}
     - run: |
         mkdir -p ~/golden/genome
@@ -318,7 +318,7 @@ jobs:
         echo "9465e0f0df6e2c6eb39729c39cee5465  $HOME/golden/genome/chr1.fa" | md5sum -c -
     - name: verify.sh over every paper tag
       run: ./verify.sh paper6-v1 paper5-v1 v4.0 v3.0 v2.0 v1.0.0
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
       if: always()
       with:
         name: results-tags

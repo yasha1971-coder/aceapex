@@ -80,6 +80,8 @@ head_c99_fuzz	always
 head_python_fuzz	always
 head_cpp_alloc	always
 head_cpp_alloc_san	always
+head_lz_tiny_alloc	always
+head_lz_tiny_python	always
 head_region_fuzz	always
 head_enc_bs_bound	always
 head_cmake	always
@@ -136,3 +138,5 @@ head_cm_fixtures	always
 head_cm_c99_reject	always
 head_cm_python_reject	always
 head_cm_model_owner_asan	always
+head_cm_model_slot	always
+head_cm_model_slot_dispatch	always

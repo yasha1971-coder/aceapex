@@ -2,7 +2,7 @@
 import ctypes, glob, mmap, os
 
 __all__ = ["open", "Archive", "DecodeError", "__version__"]
-__version__ = "2.7.0"
+__version__ = "2.7.1"
 
 class DecodeError(Exception):
     pass
@@ -96,13 +96,27 @@ class Archive:
             res.append(bufs[i].raw[:w])
         return res
 
-    def decompress(self, verify=False):
+    def decompress(self, verify=False, max_size=None):
         """The whole original. verify=True (2.6.7): the output is checked against the archive's XXH3-64 and a mismatch
         raises DecodeError - use it for archives from untrusted sources (without it, a damaged archive can decode to
-        wrong bytes)."""
-        out = ctypes.create_string_buffer(max(self.size, 1))
-        n = _check(_l().aceapex_decompress_ex(self._ptr(), self._n, out, self.size, 0, 1 if verify else 0))
-        return out.raw[:n]
+        wrong bytes). max_size (2.7.1): refuse, before anything is allocated, an archive whose declared size is above it
+        (DecodeError); None = no limit. The size is the archive's own claim: 64 bytes of block table can declare 64 MiB."""
+        if max_size is not None and self.size > max_size:
+            raise DecodeError(f"declared size {self.size} B above max_size {max_size} B")
+        # 2.7.1 (LZ-TINY-1): the output buffer is an anonymous mapping, its pages taken on first write, so a claim the
+        # archive cannot back costs no memory (ctypes.create_string_buffer zero-filled it first: a 6.5 KB archive took
+        # 6.5 GB of RSS before the decoder refused it)
+        n = max(self.size, 1)
+        buf = mmap.mmap(-1, n)
+        try:
+            out = (ctypes.c_char * n).from_buffer(buf)
+            try:
+                r = _check(_l().aceapex_decompress_ex(self._ptr(), self._n, out, self.size, 0, 1 if verify else 0))
+            finally:
+                del out
+            return buf[:r]
+        finally:
+            buf.close()
 
     def close(self):
         if getattr(self, "_h", None): _l().aceapex_dec_close(self._h); self._h = None

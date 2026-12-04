@@ -136,7 +136,7 @@ if ${CC:-gcc} -std=c99 $C99_SAN -Ic -o $T/c99a_test verify/repro/c99_alloc/c99_a
 else printf 'head_c99_alloc\tfail\tbuild failed: %s\n' "$(head -c 150 $T/c99a.err | tr '\n\t' '  ')"; fi
 # 2.6.4: fuzz/fuzz_c99.c (every C99 entry point) without libFuzzer: 20 s of mutants of the conformance fixtures up to
 # 120 KB and the repro archives under ASan+UBSan, allocations above 128 MiB abort; v2.6.3 aborts on the seeds alone
-FZ_SEEDS=$(find verify/fixtures/conf -name '*.aet' -size -120k | sort; ls verify/repro/c99_alloc/*.aet verify/repro/zstd_legacy/*.aet)
+FZ_SEEDS=$(find verify/fixtures/conf -name '*.aet' -size -120k | sort; ls verify/repro/c99_alloc/*.aet verify/repro/zstd_legacy/*.aet verify/repro/tiny_alloc/*.aet)
 if ${CC:-gcc} -std=c99 $C99_SAN -Ic -c -o $T/fz_dec.o c/aceapex_decode.c 2>$T/fz.err \
    && ${CC:-gcc} -std=c99 $C99_SAN -Ic -c -o $T/fz_c99.o fuzz/fuzz_c99.c 2>>$T/fz.err \
    && ${CXX:-g++} -std=c++17 $C99_SAN -o $T/fz_c99 fuzz/standalone.cpp $T/fz_c99.o $T/fz_dec.o -lzstd -lm 2>>$T/fz.err; then
@@ -163,6 +163,34 @@ if ${CXX:-g++} -std=c++17 $C99_SAN -DCA_SAN -Isrc -o $T/cpas_test verify/repro/c
   mkdir -p $T/cpas; co=$(ASAN_OPTIONS=allocator_may_return_null=1:max_allocation_size_mb=64 $T/cpas_test verify/repro verify/fixtures/conf $T/cpas 2>/dev/null)
   echo "$co" | grep '^head_cpp_alloc_san' || printf 'head_cpp_alloc_san\tfail\tno result line\n'
 else printf 'head_cpp_alloc_san\tfail\tbuild failed: %s\n' "$(head -c 150 $T/cpas.err | tr '\n\t' '  ')"; fi
+# 2.7.1 LZ-TINY-1: verify/repro/tiny_alloc - 284 B - 6.5 KB archives whose orig grows through 100 blocks of 64 MiB
+# (v2.7.0: 268 MiB - 6.7 GB asked for before a byte was decoded, Python decompress() took 6.5 GB of RSS, CLI d wrote 6.7 GB).
+# head_lz_tiny_alloc: the C99 decoder (malloc wrapped) and the C++ library + CLI (every call in a child, malloc replaced):
+# no request above 65 MiB on 5 archives (check), and the opt-in ACEAPEX_LZ_MEM_LIMIT refuses t_claim at 16M and the
+# open-mode chunk of t_litrans (no bound by bytes exists) at 65M. Negative controls, each must FAIL or the gate is
+# blind: both decoders built with -DAX_TINY_NO_CHECK (no bound by bytes), and t_litrans at 65M without the variable.
+# head_lz_tiny_python: the package on the same archives, fresh interpreters, peak RSS < 256 MiB (control: the 2.7.0
+# zero-fill of the claim must exceed 1 GiB), decompress(max_size=) refuses first.
+TA=verify/repro/tiny_alloc; ta=""; taf=0
+for m in check control; do D=; [ $m = control ] && D=-DAX_TINY_NO_CHECK
+  if ${CC:-gcc} -std=c99 -O1 $D -Ic -o $T/ta_c99_$m $TA/tiny_alloc_c99.c c/aceapex_decode.c -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -lzstd -lm 2>$T/ta.err \
+     && ${CXX:-g++} -std=c++17 -O1 $D -Isrc -o $T/ta_cpp_$m $TA/tiny_alloc_cpp.cpp -lzstd -lpthread 2>>$T/ta.err; then
+    mkdir -p $T/ta_$m
+    a=$($T/ta_c99_$m check $TA c99 2>/dev/null | cut -f2); b=$($T/ta_cpp_$m check verify/repro $T/ta_$m cpp 2>/dev/null | cut -f2)
+    if [ $m = check ]; then
+      c=$(ACEAPEX_LZ_MEM_LIMIT=16M $T/ta_c99_$m limit16 $TA c 2>/dev/null | cut -f2); d=$(ACEAPEX_LZ_MEM_LIMIT=65M $T/ta_c99_$m limit65 $TA c 2>/dev/null | cut -f2)
+      e=$(ACEAPEX_LZ_MEM_LIMIT=16M $T/ta_cpp_$m limit16 verify/repro $T/ta_$m c 2>/dev/null | cut -f2); f=$(ACEAPEX_LZ_MEM_LIMIT=65M $T/ta_cpp_$m limit65 verify/repro $T/ta_$m c 2>/dev/null | cut -f2)
+      g=$(env -u ACEAPEX_LZ_MEM_LIMIT $T/ta_c99_$m limit65 $TA c 2>/dev/null | cut -f2); h=$(env -u ACEAPEX_LZ_MEM_LIMIT $T/ta_cpp_$m limit65 verify/repro $T/ta_$m c 2>/dev/null | cut -f2)
+      ta="$ta check: C99 $a, C++ $b; limit 16M: C99 $c, C++ $e; limit 65M: C99 $d, C++ $f; control t_litrans without the limit (must fail): C99 $g, C++ $h"
+      [ "$a$b$c$d$e$f" = passpasspasspasspasspass ] && [ "$g" = fail ] && [ "$h" = fail ] || taf=1
+    else ta="$ta | control -DAX_TINY_NO_CHECK (must fail): C99 $a, C++ $b"; [ "$a" = fail ] && [ "$b" = fail ] || taf=1; fi
+  else ta="$ta | $m build failed: $(head -c 150 $T/ta.err | tr '\n\t' '  ')"; taf=1; fi
+done
+printf 'head_lz_tiny_alloc\t%s\t%s\n' "$([ $taf = 0 ] && echo pass || echo fail)" "${ta# }"
+if ${CC:-gcc} -std=c99 -O2 -DACEAPEX_ENV_TUNING -fPIC -shared -Ic -o $T/libta_decode.so c/aceapex_decode.c -lzstd 2>$T/tapy.err; then
+  po=$(env -u ACEAPEX_LZ_MEM_LIMIT ACEAPEX_DECODE_SO=$T/libta_decode.so PYTHONPATH=python python3 $TA/tiny_alloc_py.py $TA 2>/dev/null)
+  echo "$po" | grep '^head_lz_tiny_python' || printf 'head_lz_tiny_python\tfail\tno result line\n'
+else printf 'head_lz_tiny_python\tfail\tbuild failed: %s\n' "$(head -c 150 $T/tapy.err | tr '\n\t' '  ')"; fi
 # 2.6.5 SEC-ZSTD-1: only zstd v1 frames reach libzstd (src/ax_zframe.h, copies in c/ and python/csrc/). The four
 # archives of verify/repro/zstd_legacy (a v0.7 frame, a v1 frame + a v0.7 frame, a skippable + a v1 frame, one v1 frame)
 # through every C++ entry point and the CLI, every C99 entry point and the Python package: with the check only zl_v1

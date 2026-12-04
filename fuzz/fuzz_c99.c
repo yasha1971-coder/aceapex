@@ -6,6 +6,7 @@
  * Only the sanitizers judge: no checksum in this API, a success with other bytes is allowed. An allocation above the
  * limit (ClusterFuzzLite: malloc_limit_mb in fuzz_c99.options; local: ASAN_OPTIONS max_allocation_size_mb) is a crash.
  */
+#define _POSIX_C_SOURCE 200112L   /* setenv */
 #include "aceapex_decode.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -15,6 +16,8 @@
 static uint64_t mix(const uint8_t* d, size_t n) { uint64_t h = 1469598103934665603ull; for (size_t i = 0; i < n && i < 64; i++) h = (h ^ d[i]) * 1099511628211ull; return h; }
 
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+    /* 2.7.1 (LZ-TINY-1): ACEAPEX_LZ_MEM_LIMIT=96M (unless set) before the first call - a chunk of the open modes decodes any length from ~166 B (a valid bomb, no bound by bytes), so the decoders' opt-in limit is what keeps the mutants under the allocation cap; a large buffer that bypasses the limit still trips the cap. */
+    static int once = 0; if (!once) { setenv("ACEAPEX_LZ_MEM_LIMIT", "96M", 0); once = 1; }
     const int64_t s = aceapex_decoded_size(data, size);
     uint8_t* buf = (uint8_t*)malloc(4096 * 3 + 64);
     if (!buf) return 0;
