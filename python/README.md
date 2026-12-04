@@ -12,6 +12,8 @@ use the `aceapex` CLI.
     a.decompress()                              # -> whole input as bytes
     a.decompress(verify=True)                   # -> the same, checked against the archive's XXH3-64 (2.6.7):
                                                 #    use it for archives from untrusted sources
+    a.decompress(max_size=1 << 30)              # 2.7.1: DecodeError, before any allocation, if a.size (the
+                                                #    archive's own claim) is above max_size; default None = no limit
 
 Every call fails closed: a corrupted archive raises `aceapex.DecodeError`, never returns
 partial bytes. The same fixtures that judge the C decoder (`verify/fixtures/`) run under

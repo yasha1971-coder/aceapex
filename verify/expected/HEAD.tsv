@@ -80,6 +80,8 @@ head_c99_fuzz	always
 head_python_fuzz	always
 head_cpp_alloc	always
 head_cpp_alloc_san	always
+head_lz_tiny_alloc	always
+head_lz_tiny_python	always
 head_region_fuzz	always
 head_enc_bs_bound	always
 head_cmake	always

@@ -310,6 +310,13 @@ Two guarantees, kept apart:
 - `aceapex d --out FILE` decodes into a temporary file next to FILE and renames it to FILE only when the XXH3 matches:
   on a corrupt archive FILE is not created (an existing FILE is left as it was) and the exit status is 1 (claim
   `head_cli_atomic`). `--out -` (stdout) streams as before: the bytes go out first, the exit status is the verdict.
+- **Memory against untrusted archives (2.7.1).** A decoder sizes no buffer from a chunk or slice that its stored bytes
+  cannot back (claim `head_lz_tiny_alloc`). The declared size of the whole original is the archive's own claim (64 bytes
+  of block table can declare 64 MiB): a caller that allocates the output from it should cap it - `aceapex d --max-out
+  BYTES`, Python `decompress(max_size=...)`; both refuse before anything is allocated. `ACEAPEX_LZ_MEM_LIMIT=<bytes>[K|M|G]`
+  (unset: no limit; read in every build) caps every buffer the version-2 decoders size from archive fields - a stream, a
+  chunk, a window, a block - and refuses the archive as corrupt / unsupported above it: chunks of the open literal modes
+  decode any length from ~166 bytes (no bound by bytes exists for them).
 
 `scripts/api_fuzz.cpp`, 60 s, all profiles ([results/freeze3-api-fuzz-2026-11-05.txt](results/freeze3-api-fuzz-2026-11-05.txt)):
 

@@ -13,7 +13,7 @@ printf '[libfuzzer]\nmax_len = 300000\nrss_limit_mb = 2560\n' > "$OUT/fuzz_api.o
 $CC $CFLAGS -std=c99 -I"$SRC/zstd/lib" -Ic -c c/aceapex_decode.c -o aceapex_decode.o
 $CC $CFLAGS -std=c99 -Ic -c fuzz/fuzz_c99.c -o fuzz_c99.o
 $CXX $CXXFLAGS fuzz_c99.o aceapex_decode.o $LIB_FUZZING_ENGINE "$SRC/zstd/lib/libzstd.a" -lm -o "$OUT/fuzz_c99"
-mkdir -p seeds_c99 && for f in seeds/raw*; do tail -c +2 "$f" > "seeds_c99/${f##*/}"; done && cp verify/repro/c99_alloc/*.aet seeds_c99/
+mkdir -p seeds_c99 && for f in seeds/raw*; do tail -c +2 "$f" > "seeds_c99/${f##*/}"; done && cp verify/repro/c99_alloc/*.aet verify/repro/tiny_alloc/*.aet seeds_c99/
 (cd seeds_c99 && zip -q "$OUT/fuzz_c99_seed_corpus.zip" ./*)
 printf '[libfuzzer]\nmax_len = 300000\nrss_limit_mb = 2560\nmalloc_limit_mb = 128\n' > "$OUT/fuzz_c99.options"
 $CXX $CXXFLAGS -std=c++17 -Isrc fuzz/fuzz_region.cpp aceapex_api.o $LIB_FUZZING_ENGINE "$SRC/zstd/lib/libzstd.a" -lpthread -o "$OUT/fuzz_region"

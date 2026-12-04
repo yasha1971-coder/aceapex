@@ -14,3 +14,4 @@ head_dec_budget	GNU ld only: -Wl,--wrap=pthread_create
 head_stream	Linux only: re-executes itself through /proc/self/exe and reads VmHWM from /proc/self/status
 head_stream_peak	Linux only: /proc/self/exe and VmHWM from /proc/self/status
 head_python_fuzz	Linux only: resource.setrlimit(RLIMIT_AS), which macOS does not apply
+head_lz_tiny_alloc	GNU ld and glibc only: -Wl,--wrap=malloc,calloc,realloc (C99 part) and the allocation cap over __libc_malloc (C++ part)
