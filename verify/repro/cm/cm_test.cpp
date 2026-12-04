@@ -94,7 +94,7 @@ static std::vector<Mut> mutants(const std::vector<uint8_t>& z) {
     const uint32_t nb = axc::rd32(z.data() + 24), bs = axc::rd32(z.data() + 20); const size_t head = 68 + 8 * ((size_t)nb + 1);
     std::vector<uint8_t> a;
     a = z; put32(a, 36, 3); add("profile != 2", false, a);
-    a = z; a[48] = 2; add("model_version 2 (unknown)", false, a);
+    a = z; a[48] = 3; add("model_version 3 (unknown; 2.8.0 reads 1 and 2)", false, a);
     a = z; a[49] = 21; add("model_hb != the version's", false, a);
     a = z; a[50] = 1; add("reserved u16 != 0", false, a);
     a = z; a[60] = 1; add("reserved u64 != 0", false, a);
@@ -155,12 +155,12 @@ static int mode_mem() {
     g_track = false; const size_t sum = g_sum.load();
     const bool refused_before = r2 == ACEAPEX_ERR_DATA && sum < (1u << 20);
 #ifdef AX_CM_HDR_NO_CHECK
-    const bool ok = sum >= axcm::AXCM_MODEL_BYTES / 2;   // the control: the over-limit archive reaches the model allocation
+    const bool ok = sum >= axc::write_model()->model_bytes / 2;   // the control: the over-limit archive reaches the model allocation
     printf("head_cm_memlimit_control\t%s\tover-limit archive with the checks compiled out: rc %lld, %zu B allocated in the call\n", ok ? "pass" : "fail", (long long)r2, sum);
 #else
     const bool ok = dec_ok && peak <= budget && refused_before;
     printf("head_cm_memlimit\t%s\t1-thread decode of 1 MiB text: peak %zu B <= model_kib + block_kib + 2 MiB = %llu B (%s); over-limit block_kib refused (rc %lld) with %zu B allocated in the call (< 1 MiB; the model is %zu B)\n",
-           ok ? "pass" : "fail", peak, (unsigned long long)budget, dec_ok ? "bytes equal" : "BYTES DIFFER", (long long)r2, sum, (size_t)axcm::AXCM_MODEL_BYTES);
+           ok ? "pass" : "fail", peak, (unsigned long long)budget, dec_ok ? "bytes equal" : "BYTES DIFFER", (long long)r2, sum, (size_t)axc::write_model()->model_bytes);
 #endif
     return ok ? 0 : 1;
 }
