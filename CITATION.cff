@@ -24,13 +24,16 @@ keywords:
   - compressed-resident
   - random access
   - genomics
-version: 2.7.0
-date-released: '2026-12-01'
-doi: 10.5281/zenodo.24733126
+version: 2.7.1
+date-released: '2026-12-04'
+doi: 10.5281/zenodo.24837040
 identifiers:
   - type: doi
     value: 10.5281/zenodo.20440964
     description: Concept DOI (all versions)
+  - type: doi
+    value: 10.5281/zenodo.24837040
+    description: Software release v2.7.1
   - type: doi
     value: 10.5281/zenodo.24733126
     description: Software release v2.7.0
