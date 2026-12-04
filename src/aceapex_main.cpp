@@ -2070,7 +2070,7 @@ static std::vector<uint8_t> ax_cli_slurp(const char* p, bool& ok) { std::vector<
 static int ax_cli_lm_compress(const char* in, const char* out, int threads, int level) {
     bool ok; std::vector<uint8_t> s = ax_cli_slurp(in, ok); if (!ok) { fprintf(stderr, "Cannot read: %s\n", in); return 1; }
     std::vector<uint8_t> z(aceapex_compress_bound(s.size()) + 4096); const double t0 = now_sec();
-    const int64_t n = aceapex_compress(s.data(), s.size(), z.data(), z.size(), level, threads);
+    const int64_t n = aceapex_compress(s.data(), s.size(), z.data(), z.size(), ax_level_internal(level), threads);   // internal number -> public (the map is its own inverse)
     if (n <= 0) { fprintf(stderr, "compress failed (%lld)\n", (long long)n); return 1; }
     FILE* f = fopen(out, "wb"); if (!f || fwrite(z.data(), 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "Cannot write: %s\n", out); return 1; } fclose(f);
     fprintf(stderr, "  AX_LINEMODEL: %zu -> %lld bytes (ratio %.4f) in %.2f s\n", s.size(), (long long)n, (double)s.size() / n, now_sec() - t0); return 0; }
