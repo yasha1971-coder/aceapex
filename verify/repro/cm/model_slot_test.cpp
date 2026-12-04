@@ -1,14 +1,14 @@
 // model_slot_test.cpp - the model slot of the CM profile (docs/CM-1.md 2, FORMAT_CM 5): the library carries every model it
 // shipped in axc::kModels, found by the header's model_version; an unknown version is refused before anything is allocated.
-//   default build:   claim head_cm_model_slot - a fresh model-1 archive with model_version set to 0, 2, 3, 255 is refused by
-//                    decompress, mt, ex VERIFY, region, ranges and stream (ACEAPEX_ERR_DATA), each call allocating < 1 MiB;
-//                    the original (version 1) decodes on all six; the encoder writes version 1
-//   -DAX_CM_TEST_MODEL2=...: claim head_cm_model_slot_dispatch - with a stand-in model 2 in the table (model 1's functions under
-//                    version 2) the same archive rewritten to version 2 decodes byte for byte through entry 2, version 3 is
+//   default build:   claim head_cm_model_slot - a fresh archive (2.8.0: the encoder writes model 2) with model_version set to
+//                    0, 3, 4, 255 is refused by decompress, mt, ex VERIFY, region, ranges and stream (ACEAPEX_ERR_DATA), each
+//                    call allocating < 1 MiB; the original (version 2) decodes on all six; the table holds models 1 and 2
+//   -DAX_CM_TEST_MODEL2=...: claim head_cm_model_slot_dispatch - with a stand-in model 3 in the table (model 2's functions under
+//                    version 3) the same archive rewritten to version 3 decodes byte for byte through entry 3, version 4 is
 //                    still refused: the reader routes by model_version and the slot takes a model by one table line
 // Build: g++ -std=c++17 -O2 -DACEAPEX_ENV_TUNING -Isrc verify/repro/cm/model_slot_test.cpp -lzstd -lpthread
-//        (dispatch: add -DAX_CM_TEST_MODEL2='{2, (uint8_t)axcm::AXCM_HB, axcm::AXCM_MODEL_BYTES, "stand-in model 2",
-//         axcm::axcm_m_bound, axcm::axcm_decode_block, axcm::axcm_encode_block}')
+//        (dispatch: add -DAX_CM_TEST_MODEL2='{3, (uint8_t)axcm_v2::AXCM_HB, axcm_v2::AXCM_MODEL_BYTES, "stand-in model 3",
+//         axcm_v2::axcm_m_bound, axcm_v2::axcm_decode_block, axcm_v2::axcm_encode_block}')
 #include "../../../src/aceapex_api.cpp"
 #include <atomic>
 #include <cstdio>
@@ -45,22 +45,22 @@ int main() {
     std::vector<uint8_t> z(aceapex_compress_bound(in.size()));
     const int64_t zs = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 21, 1); if (zs <= 0) { printf("model_slot\tfail\tcompress %lld\n", (long long)zs); return 1; }
     z.resize((size_t)zs); size_t ms = 0;
-    const bool wrote1 = z[48] == 1;
-    const int ok1 = six(z, in, true, ms);
+    const bool wrote2 = z[48] == 2;
+    const int ok2w = six(z, in, true, ms);
 #ifndef AX_CM_TEST_MODEL2
     int refused = 0, calls = 0; size_t maxsum = 0;
-    for (unsigned v : {0u, 2u, 3u, 255u}) { std::vector<uint8_t> b = z; b[48] = (uint8_t)v; refused += six(b, in, false, maxsum); calls += 6; }
-    const bool pass = wrote1 && ok1 == 6 && refused == calls && maxsum < (1u << 20);
+    for (unsigned v : {0u, 3u, 4u, 255u}) { std::vector<uint8_t> b = z; b[48] = (uint8_t)v; refused += six(b, in, false, maxsum); calls += 6; }
+    const bool pass = wrote2 && ok2w == 6 && refused == calls && maxsum < (1u << 20) && axc::model_of(1) && axc::model_of(2);
     printf("head_cm_model_slot\t%s\tmodels in the table: %zu (versions:", pass ? "pass" : "fail", sizeof(axc::kModels) / sizeof(axc::kModels[0]));
     for (const axc::Model& m : axc::kModels) printf(" %u", (unsigned)m.version);
-    printf("); encoder writes version %u; version 1 decodes on %d/6 entry points; versions 0, 2, 3, 255 refused on %d/%d calls, at most %zu B allocated in a refused call\n",
-           (unsigned)z[48], ok1, refused, calls, maxsum);
+    printf("); encoder writes version %u; version 2 decodes on %d/6 entry points; versions 0, 3, 4, 255 refused on %d/%d calls, at most %zu B allocated in a refused call\n",
+           (unsigned)z[48], ok2w, refused, calls, maxsum);
 #else
-    std::vector<uint8_t> b2 = z; b2[48] = 2; std::vector<uint8_t> b3 = z; b3[48] = 3; size_t m2 = 0, m3 = 0;
-    const int ok2 = six(b2, in, true, m2), ref3 = six(b3, in, false, m3);
-    const bool pass = wrote1 && ok1 == 6 && ok2 == 6 && ref3 == 6 && axc::model_of(2) != nullptr;
-    printf("head_cm_model_slot_dispatch\t%s\twith a stand-in model 2 in the table: the archive under version 2 decodes byte for byte on %d/6 entry points through entry 2 (\"%s\"), version 1 on %d/6, version 3 refused on %d/6\n",
-           pass ? "pass" : "fail", ok2, axc::model_of(2) ? axc::model_of(2)->snapshot : "-", ok1, ref3);
+    std::vector<uint8_t> b3 = z; b3[48] = 3; std::vector<uint8_t> b4 = z; b4[48] = 4; size_t m3 = 0, m4 = 0;
+    const int ok3 = six(b3, in, true, m3), ref4 = six(b4, in, false, m4);
+    const bool pass = wrote2 && ok2w == 6 && ok3 == 6 && ref4 == 6 && axc::model_of(3) != nullptr;
+    printf("head_cm_model_slot_dispatch\t%s\twith a stand-in model 3 in the table: the archive under version 3 decodes byte for byte on %d/6 entry points through entry 3 (\"%s\"), version 2 on %d/6, version 4 refused on %d/6\n",
+           pass ? "pass" : "fail", ok3, axc::model_of(3) ? axc::model_of(3)->snapshot : "-", ok2w, ref4);
 #endif
     return pass ? 0 : 1;
 }
