@@ -11,7 +11,7 @@ words = [b"the ", b"archive ", b"of ", b"block ", b"genome\n", b"decoder "]
 src = b"".join(words[r.randrange(6)] for _ in range(200000))[:1000000]
 open(f"{d}/in", "wb").write(src)
 bad = present = tmpleft = 0; n = 0
-for L in (1, 2, 3, 11, 14):
+for L in (11, 12, 13, 1, 4):   # 2.8.0 numbers
     subprocess.run([cli, "c", "--in", f"{d}/in", "--out", f"{d}/z.aet", "--level", str(L)], capture_output=True, check=True)
     z = open(f"{d}/z.aet", "rb").read()
     for _ in range(per):
@@ -20,7 +20,7 @@ for L in (1, 2, 3, 11, 14):
         if os.path.exists(out): os.remove(out)
         p = subprocess.run([cli, "d", "--in", f"{d}/m.aet", "--out", out], capture_output=True); n += 1
         bad += p.returncode != 1; present += os.path.exists(out); tmpleft += len(glob.glob(out + ".aceapex-tmp.*"))
-subprocess.run([cli, "c", "--in", f"{d}/in", "--out", f"{d}/z.aet", "--level", "1"], capture_output=True, check=True)
+subprocess.run([cli, "c", "--in", f"{d}/in", "--out", f"{d}/z.aet", "--level", "11"], capture_output=True, check=True)
 out = f"{d}/ok"; intact = subprocess.run([cli, "d", "--in", f"{d}/z.aet", "--out", out], capture_output=True).returncode == 0 and open(out, "rb").read() == src
 open(out, "wb").write(b"keep"); b = bytearray(open(f"{d}/z.aet", "rb").read()); b[len(b) * 3 // 4] ^= 0x20; open(f"{d}/m.aet", "wb").write(b)
 kept = subprocess.run([cli, "d", "--in", f"{d}/m.aet", "--out", out], capture_output=True).returncode == 1 and open(out, "rb").read() == b"keep"

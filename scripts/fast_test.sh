@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # fast_test.sh - the FAST profile (2.4.0, header version 3, docs/FORMAT_FAST.md) judged without a corpus. Output lines:
 # claim_id <TAB> verdict <TAB> measured. Usage: bash scripts/fast_test.sh [aceapex binary]
-#  head_fast_cli_roundtrip   a generated 6 MB mix (text, DNA with repeats, random, zeros) through c / d at levels 11, 14, 15 and
-#                            2 threads, the streaming decode (d --out -), the pipe (c --in - --out - | d), a region across a block
-#                            boundary, --profile fast --level 1 == --level 11 byte for byte
+#  head_fast_cli_roundtrip   a generated 6 MB mix (text, DNA with repeats, random, zeros) through c / d at fast levels 1, 4, 5 (2.8.0
+#                            numbers; 2.7.x 11, 14, 15 - the file names below keep the 2.7.x labels) and 2 threads, the streaming
+#                            decode (d --out -), the pipe (c --in - --out - | d), a region across a block boundary, --profile fast
+#                            --level 1 == --level 1 byte for byte
 #  head_fast_fixture_encode  the six fast fixtures re-encoded from their regenerated inputs == the archives in verify/fixtures/conf
 #  head_fast_cdecoder        the C99 decoder (axdec) on the level-11 archive: whole file and 200 random ranges
 #  head_fast_api             scripts/fast_api_test.cpp through the library (levels 11..18, sizes, threads, regions, ranges, refusals)
@@ -26,11 +27,11 @@ open(T + '/in', 'wb').write(bytes(out[:6000000]))
 PY
 S=$T/in; bad=""; n=0
 for L in 11 14 15; do n=$((n+1))   # level 15: the optimal parse, ~6 s per MiB on one core
-  env -i PATH="$PATH" $B c --in $S --out $T/f$L.aet --threads 2 --level $L >/dev/null 2>&1 || bad="$bad c$L"
+  env -i PATH="$PATH" $B c --in $S --out $T/f$L.aet --threads 2 --level $((L-10)) >/dev/null 2>&1 || bad="$bad c$L"   # 2.8.0: fast = 1..8
   env -i PATH="$PATH" $B d --in $T/f$L.aet --out $T/o$L --threads 2 >/dev/null 2>&1 && cmp -s $S $T/o$L || bad="$bad d$L"
 done
 n=$((n+1)); env -i PATH="$PATH" $B d --in $T/f11.aet --out - --threads 2 2>/dev/null | cmp -s - $S || bad="$bad stream"
-n=$((n+1)); cat $S | env -i PATH="$PATH" $B c --in - --out - --level 11 2>/dev/null | env -i PATH="$PATH" $B d --in - --out - 2>/dev/null | cmp -s - $S || bad="$bad pipe"
+n=$((n+1)); cat $S | env -i PATH="$PATH" $B c --in - --out - --level 1 2>/dev/null | env -i PATH="$PATH" $B d --in - --out - 2>/dev/null | cmp -s - $S || bad="$bad pipe"
 n=$((n+1)); env -i PATH="$PATH" $B r --in $T/f14.aet --out $T/reg --region 1048000 3000 >/dev/null 2>&1; dd if=$S bs=1000 skip=1048 count=3 2>/dev/null | cmp -s - $T/reg || bad="$bad region"
 n=$((n+1)); env -i PATH="$PATH" $B c --in $S --out $T/p1.aet --threads 2 --profile fast --level 1 >/dev/null 2>&1; cmp -s $T/p1.aet $T/f11.aet || bad="$bad profile_flag"
 n=$((n+1)); [ "$(python3 -c "import struct,sys; b=open(sys.argv[1],'rb').read(68); print(struct.unpack('<I',b[8:12])[0], struct.unpack('<II',b[36:44]))" $T/f11.aet)" = "3 (1, 16)" ] || bad="$bad header"
@@ -42,7 +43,7 @@ if python3 scripts/make_fixtures.py --regen --only text_fast_200K,rand_fast_70K,
   ok=0; m=0; bad=""
   for c in text_fast_200K:14 rand_fast_70K:11 zeros_fast_1500K:11 dna_fast_opt_2MiB:15 rand_fast_7B:18 text_fast_l11_16K:11; do
     name=${c%%:*}; L=${c##*:}; m=$((m+1))
-    env -i PATH="$PATH" $B c --in /tmp/conf_inputs/$name --out $T/re_$name.aet --threads 2 --level $L >/dev/null 2>&1
+    env -i PATH="$PATH" $B c --in /tmp/conf_inputs/$name --out $T/re_$name.aet --threads 2 --level $((L-10)) >/dev/null 2>&1   # the 2.7.x fast level L = 2.8.0 L-10
     cmp -s $T/re_$name.aet $F/conf/$name.aet && ok=$((ok+1)) || bad="$bad $name"
   done
   [ $ok = $m ] && r=pass || r=fail

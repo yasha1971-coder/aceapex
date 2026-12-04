@@ -25,7 +25,7 @@ int main(int argc, char** argv) {
     while (now() - t0 < T) {
         uint32_t n = (uint32_t)(rng() % 81921); if (rng() % 8 == 0) n = (uint32_t)(rng() % 300); if (n > fn) n = (uint32_t)fn; if (!n) n = 1;
         const size_t off = fn > n ? rng() % (fn - n) : 0;
-        const int lvl = 11 + (int)(rng() % 8);
+        const int lvl = 1 + (int)(rng() % 8);
         std::vector<uint8_t> z(aceapex_compress_bound(n));
         const int64_t zs = aceapex_compress(in.data() + off, n, z.data(), z.size(), lvl, 1);
         if (zs <= 0) { printf("COMPRESS FAILED n=%u lvl=%d\n", n, lvl); return 2; }

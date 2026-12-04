@@ -15,11 +15,14 @@ extern "C" {
 int64_t aceapex_compress(
     const void* src, size_t src_size,
     void*       dst, size_t dst_capacity,
-    int         level,    /* 1=fast, 2=default, 3=l1 encoder on any input (DNA uses l1 at every level, ADR-020);
-                             4 = level 2 with the 4-part literal layout (2.6.2; before 2.6.2 the same bytes as level 2):
-                             levels 1-2 cut non-DNA literals in 1 MiB chunks that decode in parallel, 3-4 do not;
-                             11..18 = the FAST profile (2.4.0, docs/FORMAT_FAST.md): no entropy stage, header version 3,
-                             min match 16/12/8/5: 11 sparse-probe parse, 12-14 greedy, 15-18 the optimal parse */
+    int         level,    /* 2.8.0 numbering (TurboBench #78; until 2.7.x 1-4 and 11-18 were the other way round):
+                             1..8 = the FAST profile (2.4.0, docs/FORMAT_FAST.md): no entropy stage, header version 3,
+                             min match 16/12/8/5: 1 sparse-probe parse, 2-4 greedy, 5-8 the optimal parse;
+                             11 = fast default profile, 12 = default (also level <= 0), 13 = l1 encoder on any input (DNA
+                             uses l1 at every level, ADR-020), 14 = 12 with the 4-part literal layout: 11-12 cut non-DNA
+                             literals in 1 MiB chunks that decode in parallel, 13-14 do not;
+                             21 = the CM profile (2.7.0, docs/FORMAT_CM.md). A 2.7.x level N writes the bytes of 2.8.0
+                             level N+10 (N 1..10) or N-10 (N 11..20) */
     int         threads   /* 0=auto */
 );
 

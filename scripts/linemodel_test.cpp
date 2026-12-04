@@ -26,8 +26,8 @@ int main() {
     int bad = 0; std::string note; size_t lm_fa = 0, plain_fa = 0;
     for (auto& [nm, s] : in) {
         std::vector<uint8_t> z(aceapex_compress_bound(s.size()) + 4096), o(s.size() + 64);
-        unsetenv("AX_LINEMODEL"); const int64_t zp = aceapex_compress(s.data(), s.size(), z.data(), z.size(), 2, 4);
-        setenv("AX_LINEMODEL", "1", 1); const int64_t zn = aceapex_compress(s.data(), s.size(), z.data(), z.size(), 2, 4); unsetenv("AX_LINEMODEL");
+        unsetenv("AX_LINEMODEL"); const int64_t zp = aceapex_compress(s.data(), s.size(), z.data(), z.size(), 12, 4);
+        setenv("AX_LINEMODEL", "1", 1); const int64_t zn = aceapex_compress(s.data(), s.size(), z.data(), z.size(), 12, 4); unsetenv("AX_LINEMODEL");
         if (zn <= 0 || memcmp(z.data(), "AXLINE01", 8)) { bad++; note += " " + nm + ": compress"; continue; }
         if (nm == "regular FASTA") { lm_fa = (size_t)zn; plain_fa = (size_t)zp; }
         for (int T : {1, 4}) { const int64_t r = aceapex_decompress_mt(z.data(), (size_t)zn, o.data(), o.size(), T);

@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
         Prov P{&A, &R[j], BS};
         g_ax_ref_fn = (refs_on && j > 0) ? provide : nullptr; g_ax_ref_ctx = &P;
         std::vector<uint8_t> z(aceapex_compress_bound(A[j].seq.size()));
-        const int64_t zs = aceapex_compress(A[j].seq.data(), A[j].seq.size(), z.data(), z.size(), 2, T);
+        const int64_t zs = aceapex_compress(A[j].seq.data(), A[j].seq.size(), z.data(), z.size(), 12, T);
         g_ax_ref_fn = nullptr;
         if (zs <= 0) { fprintf(stderr, "compress failed\n"); return 2; }
         uint32_t bsz; memcpy(&bsz, z.data() + 20, 4); if (bsz != BS) { fprintf(stderr, "block size %u, not %zu\n", bsz, BS); return 2; }
