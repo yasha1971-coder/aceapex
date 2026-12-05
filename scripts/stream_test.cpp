@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 2; k++) {
         std::vector<uint8_t> in = dna(sizes[k], 7 + k);
         std::vector<uint8_t> z(aceapex_compress_bound(in.size()));
-        const int64_t zs = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 2, 4);
+        const int64_t zs = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 12, 4);
         if (zs <= 0) { note += " encode failed"; continue; }
         char path[] = "/tmp/ax_stream_XXXXXX"; int fd = mkstemp(path); if (fd < 0) { note += " mkstemp"; continue; }
         if (write(fd, z.data(), (size_t)zs) != zs) { note += " write"; close(fd); unlink(path); continue; }
@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
     const long grow = rss[1] - rss[0];
     std::string tx; bool tok = true;
     { const std::vector<uint8_t> t = text((size_t)24 << 20, 11);
-      for (int lv : {1, 2, 3}) { long r = 0; const bool o = stream_once(t, lv, argv[0], r, note); tok = tok && o;
+      for (int lv : {11, 12, 13}) { long r = 0; const bool o = stream_once(t, lv, argv[0], r, note); tok = tok && o;
           tx += " L" + std::to_string(lv) + (o ? " bit-perfect" : " WRONG") + " (" + std::to_string(r) + " KiB)"; } }
     const bool pass = ok[0] && ok[1] && grow <= 8 * 1024 && tok;
     printf("head_stream\t%s\tstreaming decode (pread + hashing sink, default thread budget): DNA 64 MiB %s, 512 MiB %s; peak RSS %ld -> %ld KiB (%+ld KiB, limit +8192: the memory is threads x tile, not the archive); text 24 MiB (4-chunk literals):%s%s\n",

@@ -25,7 +25,7 @@ cat >"$T/c/main.cpp" <<'C'
 #include <vector>
 int main() { std::vector<unsigned char> in(1 << 20); for (size_t i = 0; i < in.size(); i++) in[i] = (unsigned char)("ACGT\n"[(i * 7 + i / 61) % 5]);
   std::vector<unsigned char> z(aceapex_compress_bound(in.size())), out(in.size());
-  long long n = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 2, 2);
+  long long n = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 12, 2);
   long long m = n > 0 ? aceapex_decompress(z.data(), (size_t)n, out.data(), out.size()) : -1;
   bool ok = m == (long long)in.size() && out == in; printf("%s %lld %s\n", ok ? "ok" : "FAIL", n, ACEAPEX_VERSION_STRING); return ok ? 0 : 1; }
 C

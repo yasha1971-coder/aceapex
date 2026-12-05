@@ -6,7 +6,7 @@
 #include "ax_fast_enc.h"
 
 // Public level numbers 11..18 select the fast profile at its levels 1..8 (aceapex.h); 0 = not the fast profile.
-static inline int ax_fast_level(int level) { return level >= 11 && level <= 18 ? level - 10 : 0; }
+static inline int ax_fast_level(int level) { return level >= 11 && level <= 18 ? level - 10 : 0; }   // internal (2.7.x) numbers
 
 // src -> blocks (header + table are written by the caller from the vector). false: bad level.
 static bool ax_fast_encode(const uint8_t* src, size_t n, int flevel, int threads,

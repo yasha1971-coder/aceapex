@@ -118,13 +118,13 @@ Two separate mechanisms, not one. Confining the search is what removes cross-blo
 
 The same container, every block independent, no entropy stage: a fixed-width token stream the decoder runs without
 per-token branching on lengths. One archive for the C++ library, the C99 decoder and the Python package; regions,
-ranges and the streaming decode work as in the default profile. Levels 11–18 of `aceapex_compress`
-(`--profile fast --level 1..8` in the CLI): minimum match 16 / 12 / 8 / 5 (level 11: a sparse-probe parse, ~480 MB/s per core; 12-14: greedy-lazy), then the
+ranges and the streaming decode work as in the default profile. Levels 1–8 of `aceapex_compress` since 2.8.0 (11–18
+until 2.7.x; `--level 1..8` or `--profile fast --level 1..8` in the CLI): minimum match 16 / 12 / 8 / 5 (level 1: a sparse-probe parse, ~480 MB/s per core; 2-4: greedy-lazy), then the
 same four with an optimal parse. A larger minimum match is fewer tokens, a faster decode and a lower ratio.
 Specification: [docs/FORMAT_FAST.md](docs/FORMAT_FAST.md).
 
 ```bash
-./aceapex c --in silesia.tar --out silesia.axf --profile fast --level 1      # = --level 11
+./aceapex c --in silesia.tar --out silesia.axf --profile fast --level 1      # = --level 1 (2.8.0)
 ./aceapex d --in silesia.axf --out silesia.tar                               # the version is in the header
 ```
 
@@ -346,7 +346,7 @@ macOS is not covered by CI). On Windows it does not build (`aceapex faidx` maps 
 same): Windows gets the library (`src/aceapex_api.cpp`, as lzbench and TurboBench build it), checked by the CI job
 `windows-msys2` (MSYS2 UCRT64: conformance fixtures and round trips through the API).
 
-**Byte order (2.6.1).** The fast profile (levels 11-18, header version 3) runs on big-endian hosts too and writes the
+**Byte order (2.6.1).** The fast profile (levels 1-8 since 2.8.0, 11-18 before; header version 3) runs on big-endian hosts too and writes the
 same archive bytes there (checked under qemu-s390x). The default levels 1-3 (header version 2) support only
 little-endian hosts (x86, ARM, RISC-V in their usual modes).
 
@@ -369,7 +369,7 @@ nvcc -O3 -std=c++17 -o aceapex_cuda lz/aceapex/cuda/aceapex_cuda_wrapper.cu -lpt
 # Benchmark (in-memory)
 ./aceapex t --in myfile --threads 8
 
-# Fast profile (no entropy stage; levels 1..8 = library levels 11..18)
+# Fast profile (no entropy stage; library levels 1..8 since 2.8.0)
 ./aceapex c --in myfile --out myfile.aet --profile fast --level 1
 ```
 

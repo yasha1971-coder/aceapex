@@ -99,18 +99,19 @@ bound held.
 
 ## 4. Levels
 
-`aceapex_compress(level = 11..18)` and the CLI (`--level 11..18`, or `--profile fast --level 1..8`) select:
+`aceapex_compress(level = 1..8)` and the CLI (`--level 1..8`, or `--profile fast --level 1..8`) select - numbering of 2.8.0;
+until 2.7.x the same levels were 11..18 (a 2.7.x level N is 2.8.0 level N − 10, the same bytes):
 
-| level | min_match | parse |
-|---|---|---|
-| 11 | 16 | sparse probe: probes every 3 bytes, every 2nd position in a one-slot hash table, matches extended backward (since 2.5.0; before: as 12) |
-| 12 | 12 | greedy with lazy evaluation, hash chain depth 64 |
-| 13 | 8 | same |
-| 14 | 5 | same |
-| 15 | 16 | optimal parse: price = literal bytes + 4 per token + 2 per token, chain depth 512 |
-| 16 | 12 | same |
-| 17 | 8 | same |
-| 18 | 5 | same |
+| level (2.8.0) | 2.7.x | min_match | parse |
+|---|---|---|---|
+| 1 | 11 | 16 | sparse probe: probes every 3 bytes, every 2nd position in a one-slot hash table, matches extended backward (since 2.5.0; before: as level 2) |
+| 2 | 12 | 12 | greedy with lazy evaluation, hash chain depth 64 |
+| 3 | 13 | 8 | same |
+| 4 | 14 | 5 | same |
+| 5 | 15 | 16 | optimal parse: price = literal bytes + 4 per token + 2 per token, chain depth 512 |
+| 6 | 16 | 12 | same |
+| 7 | 17 | 8 | same |
+| 8 | 18 | 5 | same |
 
 A larger minimum match means fewer tokens per MiB, a faster decode and a lower ratio. The levels are an axis of
 the format, not of the encoder: the decoder reads `min_match` from the header and nothing else changes. The

@@ -25,7 +25,7 @@ int main() {
                 in[i] = kind == 0 ? (uint8_t)("ACGTACGTTGCAN"[(i * 7 + (i >> 9) + rnd() % 3) % 13])
                       : kind == 1 ? (uint8_t)("the quick brown fox "[(i + (i >> 11) * 3) % 20])
                       : rnd();
-            const int lvl = 1 + j % 3, dt = 1 + (j & 1);
+            const int lvl = 11 + j % 3, dt = 1 + (j & 1);
             std::vector<unsigned char> z(aceapex_compress_bound(n)), o(n + 64);
             int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), lvl, 1 + (j % 2));
             int64_t d = zs > 0 ? aceapex_decompress_mt(z.data(), (size_t)zs, o.data(), o.size(), dt) : -99;
