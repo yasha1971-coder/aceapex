@@ -12,8 +12,9 @@ filter (plain, E8/E9, dictionary), coded by one of two entropy coders (V3 or QFC
 Library level 22, CLI `--profile bwt` (= `--level 22`). The empty input is a version-2 archive (one header), as in every
 profile. A library built without `AX_BWT` refuses level 22 and version 5 with `ACEAPEX_ERR_DATA`.
 
-All integers are little-endian. Offsets are from the start of the archive unless stated otherwise. CRC32C: polynomial
-0x82F63B78 (reflected), initial value and final XOR 0xFFFFFFFF.
+All integers are little-endian. Offsets are from the start of the archive unless stated otherwise. CRC32C everywhere:
+CRC-32C (Castagnoli), polynomial 0x1EDC6F41 (0x82F63B78 reflected), input and output reflected, initial value and final XOR
+0xFFFFFFFF; check value: the 9 ASCII bytes "123456789" give 0xE3069283.
 
 ## 1. Archive
 
@@ -30,7 +31,7 @@ All integers are little-endian. Offsets are from the start of the archive unless
 | 36 | 4 | profile | 3 = BWT |
 | 40 | 4 | mem_kib | KiB of buffers one block decoder needs for the largest block of this archive (§3), ≥ 1 |
 | 44 | 4 | table_crc | CRC32C of the block table (§1, `num_blocks + 1` u64) |
-| 48 | 4 | header_crc | CRC32C of these 68 bytes with this field set to 0 |
+| 48 | 4 | header_crc | CRC32C of the 68 header bytes computed with this field (bytes 48..51) set to 0 |
 | 52 | 8 | payload_size | bytes of the payload, ≥ num_blocks |
 | 60 | 8 | reserved | 0 |
 
@@ -42,8 +43,9 @@ Block b decodes to `min(block_size, orig_size − b·block_size)` bytes (the las
 
 ## 2. Block
 
-    u8   kind           0 = stored, 1 = C2BWT001 frame; other values refused
-    kind 0:  u32 crc    CRC32C of the n stored bytes, then the n bytes (the block is exactly 5 + n bytes)
+    u8   kind           0 = stored, 1 = C2BWT001 frame; any other value is refused
+    kind 0:  u32 crc    CRC32C of the original bytes of the block, then those bytes: exactly blen(b) of them, so the block is
+                        exactly 5 + blen(b) bytes (blen(b) = min(block_size, orig_size − b·block_size)); any other length is refused
     kind 1:  the C2BWT001 frame of H2.32, the rest of the block (below)
 
 **C2BWT001 frame** (H2.32 `archive_h23.hpp`): magic `C2BWT001`, then u32 fields at offsets 8 orig_n, 12 trans_n, 16 frame_n,
@@ -80,7 +82,8 @@ Checked before anything is allocated:
 Every rule of §1–§3 and every frame check is a refusal (`ACEAPEX_ERR_DATA`), never partial bytes: header CRC, table CRC,
 version, profile, block_size, num_blocks, reserved bytes, the table (offsets, monotonic, end = payload_size, archive size),
 block kind, stored length and CRC, frame magic, frame sizes against the block, frame CRCs, r and the indexes, entropy payload
-framing, the filter's metadata, the original CRC, the memory rules. One mutant per rule: `verify/repro/bwt/` (claim
+framing, the filter's metadata, the original CRC, the memory rules; in particular a block kind other than 0 and 1, a stored
+block whose length is not 5 + blen(b), and a stored block whose CRC32C does not match its bytes. One mutant per rule: `verify/repro/bwt/` (claim
 `head_bwt_reject`, with a negative control).
 
 ## 6. Dependencies and licences
