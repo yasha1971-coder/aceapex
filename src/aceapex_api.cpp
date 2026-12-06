@@ -10,10 +10,10 @@
 #include <atomic>
 
 size_t aceapex_compress_bound(size_t src_size) {
-    // Worst case: incompressible data + header overhead; the largest of the three profiles' bounds (2.7.0: the CM
-    // profile's, ax_cm_bound - the plain candidate's buffer is n + n/4 + 64 per block)
-    const size_t d = src_size + src_size/8 + 1024, f = ax_fast_bound(src_size), c = ax_cm_bound(src_size);
-    return std::max(d, std::max(f, c));
+    // Worst case: incompressible data + header overhead; the largest of the profiles' bounds (2.7.0: the CM profile's,
+    // ax_cm_bound - the plain candidate's buffer is n + n/4 + 64 per block; 2.8.0: BWT, every block stored = n + 5 per block)
+    const size_t d = src_size + src_size/8 + 1024, f = ax_fast_bound(src_size), c = ax_cm_bound(src_size), b = ax_bwt_bound(src_size);
+    return std::max(std::max(d, b), std::max(f, c));
 }
 
 // 2.6.3: the public functions are thin wrappers (ax_api, end of this file) over these ax_*_impl: every exception and

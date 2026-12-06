@@ -12,9 +12,9 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <string>
 #include <vector>
 #ifdef AX_BWT
-#include <string>
 #include "bwt/archive_h23.hpp"   // the codec: src/bwt/*.cpp and third_party/libsais/src/libsais.c, separate units (the Makefile's BWT_OBJS)
 #endif
 
@@ -88,6 +88,9 @@ inline int open(const uint8_t* p, size_t n, Arc& a) {
     a.tab = p + 68; a.pay = p + head;
     return check_table(a, rd32(p + 44));
 }
+// a failure message of the block codec -> -3 (an allocation: std::bad_alloc caught inside the codec, libsais status -2) or -2
+inline int codec_err(const std::string& e) {
+    return e.find("allocation failed") != std::string::npos || e.find("bad_alloc") != std::string::npos || (e.size() >= 10 && e.compare(e.size() - 10, 10, "failed: -2") == 0) ? -3 : -2; }
 // FORMAT_BWT 3: the buffers a C2BWT001 frame's decode takes, from its own fields (0 if the frame header is too short)
 inline uint64_t frame_need(const uint8_t* f, size_t len) {
     if (len < 64 || memcmp(f, "C2BWT001", 8)) return 0;
@@ -114,7 +117,8 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
     if (rd32(f + 8) != n) return -2;
     try {
         const crown2h23::Bytes frame(f, f + flen); crown2h23::Bytes out; std::string err;
-        if (!crown2h23::decode(frame, (uint32_t)n, out, err) || out.size() != n) return -2;
+        if (!crown2h23::decode(frame, (uint32_t)n, out, err)) return codec_err(err);
+        if (out.size() != n) return -2;
         memcpy(dst, out.data(), n); return 0;
     } catch (const std::bad_alloc&) { return -3; } catch (...) { return -2; }
 #endif
@@ -130,7 +134,8 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
         const crown2h23::Bytes in(src, src + n); crown2h23::Bytes best; uint64_t best_need = 0; std::string err;
         for (int e = 0; e < 2; e++) {
             crown2h23::Bytes fr; crown2h23::ArchiveChoice ch;
-            if (!crown2h23::encode(in, e ? crown2h23::Entropy::QFCdf : crown2h23::Entropy::V3, fr, ch, err)) continue;
+            // a failed encode is an error of the call, never a skipped candidate: the archive bytes must not depend on memory
+            if (!crown2h23::encode(in, e ? crown2h23::Entropy::QFCdf : crown2h23::Entropy::V3, fr, ch, err)) return codec_err(err);
             const uint64_t nd = frame_need(fr.data(), fr.size());
             if (nd == 0 || nd > mem_limit()) continue;
             if (best.empty() || fr.size() < best.size()) { best.swap(fr); best_need = nd; }
@@ -156,8 +161,8 @@ static void* ax_bwt_enc_worker(void* arg) {
     }
     return nullptr;
 }
-// the stored block bounds every block: 5 + n
-static inline size_t ax_bwt_bound(size_t n) { const size_t nb = (n + axb::BS_DEFAULT - 1) / axb::BS_DEFAULT; return 68 + 8 * (nb + 1) + n + 5 * nb + 64; }
+// the stored block bounds every block: 5 + n; blocks counted at 4 KiB, the smallest ACEAPEX_BS of tuning builds
+static inline size_t ax_bwt_bound(size_t n) { const size_t nb = (n + 4095) / 4096; return 68 + 8 * (nb + 1) + n + 5 * nb + 64; }
 // src (n >= 1) -> archive at dst: its size, -1 (dst too small), -2, -3
 static int64_t ax_bwt_compress(const uint8_t* src, size_t n, uint8_t* dst, size_t cap, int threads) {
 #ifndef AX_BWT
@@ -212,7 +217,8 @@ static int64_t ax_bwt_decompress(const uint8_t* src, size_t ssz, uint8_t* dst, s
     axb::Arc a; if (axb::open(src, ssz, a) != 0) return -2;
     if (a.orig > cap) return -1;
     const int r = ax_bwt_decode_blocks(a, 0, a.nb, dst, ax_decode_budget(threads, a.orig));
-    return r ? r : (int64_t)a.orig;
+    if (r) return r;
+    return OUR_CHECKSUM(dst, (size_t)a.orig) == a.xxh ? (int64_t)a.orig : -2;   // the blocks' CRC32C do not bind their order
 }
 static int64_t ax_bwt_region(const uint8_t* src, size_t ssz, uint8_t* dst, size_t cap, uint64_t off, uint64_t len) try {
     axb::Arc a; if (axb::open(src, ssz, a) != 0) return -2;

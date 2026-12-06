@@ -15,3 +15,6 @@ head_stream	Linux only: re-executes itself through /proc/self/exe and reads VmHW
 head_stream_peak	Linux only: /proc/self/exe and VmHWM from /proc/self/status
 head_python_fuzz	Linux only: resource.setrlimit(RLIMIT_AS), which macOS does not apply
 head_lz_tiny_alloc	GNU ld and glibc only: -Wl,--wrap=malloc,calloc,realloc (C99 part) and the allocation cap over __libc_malloc (C++ part)
+head_bwt_memlimit	glibc only: verify/repro/bwt/bwt_test.cpp replaces malloc over __libc_* (<malloc.h>)
+head_bwt_memlimit_control	glibc only: as head_bwt_memlimit
+head_bwt_alloc_fail	glibc only: verify/repro/bwt/bwt_test.cpp (__libc_*)
