@@ -47,7 +47,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         return 0;
     }
     if (size < 26) return 0;
+#ifdef AX_BWT
+    static const int levels[16] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 22, 21};  // 14: the BWT profile (2.8.0), builds with AX_BWT
+#else
     static const int levels[16] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 1, 21};   // 2.8.0 numbers   // 15: the CM profile (2.7.0)
+#endif
     const int lv = levels[data[0] & 15];
     const uint8_t* in = data + 26; size_t n = size - 26; if (n > (256u << 10)) n = 256u << 10;
     std::vector<uint8_t> z(aceapex_compress_bound(n));

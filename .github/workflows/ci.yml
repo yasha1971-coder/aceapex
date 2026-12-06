@@ -163,7 +163,8 @@ jobs:
     - name: api_fuzz 60 s with clang (gate - verified-silent 0, ex-verified-silent 0, bad rc 0, no sanitizer report)
       run: |
         SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all"
-        clang++ $SAN -Isrc scripts/api_fuzz.cpp src/aceapex_api.cpp -o api_fuzz -lzstd -lpthread
+        CC=clang CXX=clang++ FLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" bash scripts/bwt_objs.sh bwt.o   # BWT profile (2.8.0)
+        clang++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -Isrc scripts/api_fuzz.cpp src/aceapex_api.cpp bwt.o -o api_fuzz -lzstd -lpthread
         ./api_fuzz 60 "$GITHUB_RUN_ID"
     - name: negative control (a buffer one byte short must be reported)
       run: |
@@ -172,9 +173,9 @@ jobs:
     - name: fuzz/fuzz_api.cpp with clang (seeds + 60 s mutations)
       run: |
         SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all"
-        clang++ $SAN -Isrc -c src/aceapex_api.cpp -o api.o && mkdir seeds
-        clang++ $SAN -Isrc fuzz/make_seeds.cpp api.o -o make_seeds -lzstd -lpthread && ./make_seeds seeds
-        clang++ $SAN -Isrc fuzz/fuzz_api.cpp fuzz/standalone.cpp api.o -o fz -lzstd -lpthread && ./fz 60 seeds/*
+        clang++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -Isrc -c src/aceapex_api.cpp -o api.o && mkdir seeds
+        clang++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -Isrc fuzz/make_seeds.cpp api.o bwt.o -o make_seeds -lzstd -lpthread && ./make_seeds seeds
+        clang++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -Isrc fuzz/fuzz_api.cpp fuzz/standalone.cpp api.o bwt.o -o fz -lzstd -lpthread && ./fz 60 seeds/*
 
   # A4: the C decoder and the CLI on aarch64 and armv7 under qemu-user, all fixtures bit-perfect,
   # and the ARM encoders must produce the same bytes as the x86 fixture of the same libzstd line.
@@ -188,7 +189,8 @@ jobs:
     - name: api_fuzz 60 s (gate - verified-silent 0, bad rc 0, no sanitizer report)
       run: |
         SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all"
-        g++ $SAN -Isrc scripts/api_fuzz.cpp src/aceapex_api.cpp -o api_fuzz -lzstd -lpthread
+        CC=gcc CXX=g++ FLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" bash scripts/bwt_objs.sh bwt.o   # BWT profile (2.8.0)
+        g++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -Isrc scripts/api_fuzz.cpp src/aceapex_api.cpp bwt.o -o api_fuzz -lzstd -lpthread
         ./api_fuzz 60 "$GITHUB_RUN_ID"
     - name: negative control (a buffer one byte short must be reported)
       run: |
@@ -197,10 +199,10 @@ jobs:
     - name: ClusterFuzzLite harness fuzz/fuzz_api.cpp with gcc (seeds + 60 s mutations) + VERIFY-assert negative control
       run: |
         SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all"
-        g++ $SAN -Isrc -c src/aceapex_api.cpp -o api.o && mkdir seeds
-        g++ $SAN -Isrc fuzz/make_seeds.cpp api.o -o make_seeds -lzstd -lpthread && ./make_seeds seeds
-        g++ $SAN -Isrc fuzz/fuzz_api.cpp fuzz/standalone.cpp api.o -o fz -lzstd -lpthread && ./fz 60 seeds/*
-        g++ $SAN -DFUZZ_API_CONTROL -Isrc fuzz/fuzz_api.cpp fuzz/standalone.cpp api.o -o fzc -lzstd -lpthread
+        g++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -Isrc -c src/aceapex_api.cpp -o api.o && mkdir seeds
+        g++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -Isrc fuzz/make_seeds.cpp api.o bwt.o -o make_seeds -lzstd -lpthread && ./make_seeds seeds
+        g++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -Isrc fuzz/fuzz_api.cpp fuzz/standalone.cpp api.o bwt.o -o fz -lzstd -lpthread && ./fz 60 seeds/*
+        g++ $SAN -DAX_BWT "-DACEAPEX_BWT_MEM_LIMIT=(48ull<<20)" -Ithird_party/libsais/include -DFUZZ_API_CONTROL -Isrc fuzz/fuzz_api.cpp fuzz/standalone.cpp api.o bwt.o -o fzc -lzstd -lpthread
         if ./fzc 60 seeds/verify*; then echo "VERIFY-assert negative control NOT caught"; exit 1; fi; echo "VERIFY-assert negative control caught"
   decoder-source:
     name: ax_fast.h == the decoder of aceapex-fast (pinned commit, scripts/axfast.lock)
