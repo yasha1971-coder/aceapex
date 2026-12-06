@@ -6,6 +6,9 @@
 #define AX_BWT_SSE_EMUL_HPP
 #include <cstdint>
 #include <cstring>
+// Inside the codec's namespace: unqualified lookup in entropy_qf.cpp finds these before a global __m128i / _mm_* that another
+// part of a unity build (aceapex_main.cpp includes the real SSE headers) may have declared.
+namespace crown2h23 {
 struct __m128i { std::uint8_t b[16]; };
 static inline std::int16_t ax_w(const __m128i& v, int i) { std::int16_t w; std::memcpy(&w, v.b + 2 * i, 2); return w; }
 static inline void ax_sw(__m128i& v, int i, std::int16_t w) { std::memcpy(v.b + 2 * i, &w, 2); }
@@ -25,4 +28,5 @@ static inline __m128i _mm_and_si128(__m128i a, __m128i b) { __m128i r; for (int 
 static inline __m128i _mm_andnot_si128(__m128i a, __m128i b) { __m128i r; for (int i = 0; i < 16; i++) r.b[i] = (std::uint8_t)(~a.b[i] & b.b[i]); return r; }
 static inline int _mm_movemask_epi8(__m128i a) { int m = 0; for (int i = 0; i < 16; i++) m |= (a.b[i] >> 7) << i; return m; }
 static inline __m128i _mm_shuffle_epi8(__m128i a, __m128i idx) { __m128i r; for (int i = 0; i < 16; i++) r.b[i] = (idx.b[i] & 0x80) ? 0 : a.b[idx.b[i] & 15]; return r; }
+} // namespace crown2h23
 #endif

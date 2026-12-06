@@ -60,12 +60,20 @@ V3 and QFCdf (ties V3) over the three filters, and a stored block when it is sma
 
 ## 3. Memory a reader may be asked for
 
+The buffers a frame's decode takes, from its own header fields (by measurement, BWT-1 06.12: 10 frames of 8 MiB blocks, real
+peaks 16.2–44.3 MiB, every one below this bound; yasha-context ACEAPEX/bwt1/PEAK.log):
+
+    need(frame) = 5 · (trans_n + 1) + 2 · entropy_n + (filter ≠ 0 ? 2 : 1) · orig_n + 1 MiB      (a stored block: 0)
+
+(trans_n + 1 int32 of the inverse BWT, trans_n BWT bytes, the frame's copy and the entropy decoder's working copy, the block's
+output and the filter's output. The measured peaks left out the frame's copy and the output; the bound counts them.)
 Checked before anything is allocated:
-1. `mem_kib · 1024 ≤ F_max(block_size)`, F_max = the largest buffer set a block of that size can need (*by measurement*: the
-   frame, the entropy decoder's state, trans_n BWT bytes, (trans_n + 1) int32 of the inverse BWT, the filter's output);
-2. `mem_kib · 1024 ≤ ACEAPEX_BWT_MEM_LIMIT` per decoding thread (*by measurement*; a decoder with T threads holds T sets —
-   the budget is the limit × the threads of `ax_decode_budget`);
-3. per block, before its buffers: the frame's own fields give its exact need; it is ≤ `mem_kib · 1024`.
+1. `mem_kib · 1024 ≤ ACEAPEX_BWT_MEM_LIMIT`, the reader's limit per decoding thread: 80 MiB in the reference library (as the
+   CM profile); a decoder with T threads holds T sets - the budget is the limit × the threads of `ax_decode_budget`;
+2. per block, before its buffers: `need(frame) ≤ mem_kib · 1024`.
+The encoder writes `mem_kib` = the largest need of the archive's blocks and leaves out a candidate frame whose need is above the
+limit (a block of 8 MiB needs at most about 75 MiB: trans_n = orig_n, a filter, entropy_n near n). A frame whose trans_n was
+inflated (the format allows up to 2^24) needs more than the limit and is refused before its buffers.
 
 ## 4. Readers
 
