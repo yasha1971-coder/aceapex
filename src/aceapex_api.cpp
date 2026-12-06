@@ -33,7 +33,7 @@ static int64_t ax_compress_impl(
         AetHeader eh; ax_empty_header(eh); memcpy(dst,&eh,sizeof(eh)); return (int64_t)sizeof(eh); }
     if (!src || !dst) return ACEAPEX_ERR_DATA;
     if (threads <= 0) threads = 8;
-    if (level <= 0)   level   = 2;
+    level = ax_level_internal(level);                  // 2.8.0 public numbering -> the 2.7.x numbers the encoders use
 #ifdef ACEAPEX_ENV_TUNING
     if (axlm::wanted()) return axlm::compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, level, threads);
 #endif

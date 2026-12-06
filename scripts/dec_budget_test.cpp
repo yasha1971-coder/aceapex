@@ -25,7 +25,7 @@ int main() {
     const char* nm[2] = {"text 48 MiB", "DNA 8 MiB"}; int over = 0, fail = 0; std::string det;
     for (int k = 0; k < 2; k++) {
         const std::vector<uint8_t>& in = ins[k]; const size_t n = in.size(); std::vector<uint8_t> z(aceapex_compress_bound(n)), o(n);
-        const int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), 1, 8); if (zs <= 0) { fail++; continue; }
+        const int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), 11, 8); if (zs <= 0) { fail++; continue; }
         det += std::string(" ") + nm[k] + ":";
         for (int b : {2, 3, 4, 8}) { int pk = 0;
             for (int r = 0; r < 3; r++) { live = 1; peak = 1; const int64_t d = aceapex_decompress_mt(z.data(), zs, o.data(), n, b);

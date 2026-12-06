@@ -22,16 +22,16 @@ int main() {
     static const char* wd[] = {"the", "of", "and", "genome", "block", "archive", "decoder", "thread", "level", "layout", "chunk", "random"};
     std::string s; while (s.size() < (24u << 20)) { s += wd[rng() % 12]; s += (rng() % 11) ? ' ' : '\n'; }
     const Buf in(s.begin(), s.begin() + (24u << 20));
-    const Buf r2 = comp(in, 2), r4 = comp(in, 4);
+    const Buf r2 = comp(in, 12), r4 = comp(in, 14);   // 2.8.0 numbers (2.7.x levels 2 and 4)
     int bad = 0, rt = 0; const int R = 12;
     for (int r = 0; r < R; r++) {
         Buf a, b; std::atomic<int> go{0};
-        std::thread ta([&] { go++; while (go < 2) {} a = comp(in, 2); });
-        std::thread tb([&] { go++; while (go < 2) {} b = comp(in, 4); });
+        std::thread ta([&] { go++; while (go < 2) {} a = comp(in, 12); });
+        std::thread tb([&] { go++; while (go < 2) {} b = comp(in, 14); });
         ta.join(); tb.join();
         bad += (a != r2) + (b != r4);
     }
-    for (int r = 0; r < 4; r++) bad += (comp(in, r & 1 ? 4 : 2) != (r & 1 ? r4 : r2));
+    for (int r = 0; r < 4; r++) bad += (comp(in, r & 1 ? 14 : 12) != (r & 1 ? r4 : r2));
     for (const Buf* z : {&r2, &r4}) { Buf o(in.size());
         rt += aceapex_decompress(z->data(), z->size(), o.data(), o.size()) != (int64_t)in.size() || o != in; }
     const bool ok = !r2.empty() && !r4.empty() && r2 != r4 && !bad && !rt;

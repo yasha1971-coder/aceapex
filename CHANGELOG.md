@@ -6,6 +6,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## v2.8.0 — unreleased
 
+- **Level numbers (incompatible numbering, same bytes; TurboBench #78):** 1–8 = the fast profile (until 2.7.x 11–18),
+  11–14 = the default profile (until 2.7.x 1–4), 21 = CM unchanged; no level (0) = 12, the bytes of 2.7.x level 2. The
+  map is 1…10 ↔ 11…20 (TurboBench's `(lev + 10) % 20`): a 2.7.x level N writes the bytes of 2.8.0 level N±10. CLI:
+  `--level N` is the library's number; `--profile fast|default|cm --level k` is the profile's k-th level; `--fast` = 11.
+
 - CM model 2 (CM-2): level 21 writes model 2 = xqbpb core0 rev 53 (tag model-v2-r53, MIT, same owner), verbatim in
   `src/ax_cm_model_v2.h` with a contract section (bounded copies of every inverse transform; no write to the snapshot's
   slot-7 global, so blocks code on several threads); model 1 (2.7.x archives) stays readable through the same model table.

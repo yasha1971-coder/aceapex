@@ -21,7 +21,7 @@ int main() {
     }
     for (size_t i = 60; i < in.size(); i += 61) in[i] = '\n';
     const size_t n = in.size(); std::vector<uint8_t> z(aceapex_compress_bound(n)), out(n);
-    const int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), 1, 1);
+    const int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), 11, 1);
     if (zs <= 0) { printf("head_dna_err\tfail\tcompress rc %lld\n", (long long)zs); return 1; }
     if (aceapex_decompress_mt(z.data(), zs, out.data(), n, 2) != (int64_t)n || memcmp(out.data(), in.data(), n)) { printf("head_dna_err\tfail\tcontrol: the intact archive does not round-trip\n"); return 1; }
     // a DNA chunk: tag 1, u32 h[5] = {nexc, seq, case, gap, val}, the sequence frame (zstd magic) right after

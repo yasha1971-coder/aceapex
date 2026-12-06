@@ -21,7 +21,7 @@ done < $F/manifest.tsv
 [ $f = 0 ] && [ $n -gt 0 ] && v=pass || { v=fail; bad=1; }
 printf 'qemu_conformance\t%s\t%d fixtures decoded under qemu, %d with another sha256\n' $v $n $f
 head -c 16777216 "$IN" > $T/in; n=0; f=0
-for L in 1 2 3 4 11 14; do for th in 1 4; do n=$((n+1))
+for L in 11 12 13 14 1 4; do for th in 1 4; do   # 2.8.0 numbers n=$((n+1))
   if $Q $B c --in $T/in --out $T/a.aet --level $L --threads $th >/dev/null 2>&1 && $Q $B d --in $T/a.aet --out $T/o --threads $th >/dev/null 2>&1 && cmp -s $T/in $T/o
   then :; else f=$((f+1)); echo "  roundtrip L$L t$th" >&2; fi; rm -f $T/a.aet $T/o
 done; done

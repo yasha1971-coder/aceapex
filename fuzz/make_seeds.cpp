@@ -25,7 +25,7 @@ static void put(const std::string& path, const std::vector<uint8_t>& b) {
 }
 int main(int argc, char** argv) {
     if (argc < 2) return 1;
-    static const int lv[] = {1, 2, 3, 11, 14, 18, 21}, li[] = {0, 1, 2, 3, 6, 10, 15};
+    static const int lv[] = {11, 12, 13, 1, 4, 8, 21}, li[] = {0, 1, 2, 3, 6, 10, 15};
     static const size_t sz[] = {300, 70000};
     int k = 0;
     for (int kind = 0; kind < 4; kind++) for (size_t n : sz) for (int j = 0; j < 7; j++) {

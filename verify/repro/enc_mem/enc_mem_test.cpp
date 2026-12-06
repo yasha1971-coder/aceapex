@@ -40,7 +40,7 @@ int main() {
         if (kind == 0) while (i < N) { const char* w = wd[rng() % 10]; while (*w && i < N) in[i++] = (uint8_t)*w++; if (i < N) in[i++] = (rng() % 11) ? ' ' : '\n'; }
         else for (; i < N; i++) in[i] = (i % 61 == 60) ? '\n' : (uint8_t)"ACGT"[rng() & 3];
         std::vector<uint8_t> z(aceapex_compress_bound(N)), out(N);
-        for (int T : {1, 4}) for (int L = 1; L <= 4; L++) {
+        for (int T : {1, 4}) for (int L = 11; L <= 14; L++) {
             const long long base = g_live.load(); g_peak.store(base);
             const int64_t k = aceapex_compress(in.data(), N, z.data(), z.size(), L, T);
             const long long peak = g_peak.load() - base;

@@ -49,6 +49,11 @@
 #include "xxhash.h"
 #define OUR_CHECKSUM(buf,sz) XXH3_64bits(buf,sz)
 #include "ax_zframe.h"   // 2.6.5: only zstd v1 frames reach libzstd (no legacy v0.x decoder on archive bytes)
+// 2.8.0 (TurboBench #78): the public level numbers swap 1..10 and 11..20 - 1-8 the fast profile, 11-14 the default
+// profile - and 0 or below is 12 (= 2.7.x level 2, the bytes of a call that sets no level); 21 (CM) and above unchanged.
+// Every encoder keeps the 2.7.x numbers inside; aceapex_compress and the CLI convert once at their entry. The same map
+// as TurboBench's `(lev + 10) % 20` (powturbo, #78), so a plugin that drops that line writes the same bytes.
+static inline int ax_level_internal(int level) { if (level <= 0) return 2; if (level <= 10) return level + 10; if (level <= 20) return level - 10; return level; }
 #include "lit_fse.cpp"
 #include "ax_rans.h"
 #include "ax_lit_open.h"
@@ -2070,7 +2075,7 @@ static std::vector<uint8_t> ax_cli_slurp(const char* p, bool& ok) { std::vector<
 static int ax_cli_lm_compress(const char* in, const char* out, int threads, int level) {
     bool ok; std::vector<uint8_t> s = ax_cli_slurp(in, ok); if (!ok) { fprintf(stderr, "Cannot read: %s\n", in); return 1; }
     std::vector<uint8_t> z(aceapex_compress_bound(s.size()) + 4096); const double t0 = now_sec();
-    const int64_t n = aceapex_compress(s.data(), s.size(), z.data(), z.size(), level, threads);
+    const int64_t n = aceapex_compress(s.data(), s.size(), z.data(), z.size(), ax_level_internal(level), threads);   // internal number -> public (the map is its own inverse)
     if (n <= 0) { fprintf(stderr, "compress failed (%lld)\n", (long long)n); return 1; }
     FILE* f = fopen(out, "wb"); if (!f || fwrite(z.data(), 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "Cannot write: %s\n", out); return 1; } fclose(f);
     fprintf(stderr, "  AX_LINEMODEL: %zu -> %lld bytes (ratio %.4f) in %.2f s\n", s.size(), (long long)n, (double)s.size() / n, now_sec() - t0); return 0; }
@@ -2804,7 +2809,7 @@ int main(int argc, char** argv) {
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
-    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false;
+    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, dflt=false, lvset=false;
     uint64_t reg_off=0,reg_len=0;
     for(int i=2;i<argc;i++) {
         if (!strcmp(argv[i],"--in")&&i+1<argc) in=argv[++i];
@@ -2812,18 +2817,19 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"-c")) out="-";
         else if (!strcmp(argv[i],"--threads")&&i+1<argc) thr=atoi(argv[++i]);
         else if (!strcmp(argv[i],"--max-out")&&i+1<argc) g_max_out=strtoull(argv[++i],nullptr,10);   // 2.7.1: d refuses a larger declared original
-        else if (!strcmp(argv[i],"--level")&&i+1<argc) level=atoi(argv[++i]);
-        else if (!strcmp(argv[i],"--fast")) level=1;
-        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (strcmp(p,"default")) { fprintf(stderr,"unknown profile %s (default, fast, cm)\n",p); return 1; } }
+        else if (!strcmp(argv[i],"--level")&&i+1<argc) { level=atoi(argv[++i]); lvset=true; }
+        else if (!strcmp(argv[i],"--fast")) { level=11; lvset=true; }   // the default profile's fast level (2.7.x level 1)
+        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
-    // --profile fast (or AX_PROFILE=fast in tuning builds) with --level 1..8 = the fast profile's levels (library levels
-    // 11..18, which --level also takes directly); the default profile keeps its levels 1..3, default 2
+    // 2.8.0 level numbers (TurboBench #78; ax_level_internal in ax_fast_glue.h): --level N is the library's level - 1..8 the
+    // fast profile, 11..14 the default profile, 21 CM, none = 12. With --profile, --level k is the profile's k-th level:
+    // fast 1..8 (= library 1..8), default 1..4 (= library 11..14), cm 1 (= 21). AX_PROFILE=fast (tuning builds) = --profile fast.
     { const char* e = ax_getenv("AX_PROFILE"); if (e && !strcmp(e,"fast")) fast=true; }
-    if (fast && level >= 0 && level <= 8) level = 10 + (level ? level : 1);
-    // --profile cm with --level 1 (or none) = library level 21, the CM profile model v1 (2.7.0); --level 21 also works
-    if (cm) { if (level == 0 || level == 1) level = 21; else if (level != 21) { fprintf(stderr,"--profile cm has level 1 only\n"); return 1; } }
-    if (level == 0) level = 2;
+    if (fast) { if (!lvset || level == 0) level = 1; if (level < 1 || level > 8) { fprintf(stderr,"--profile fast has levels 1..8\n"); return 1; } }
+    else if (dflt) { if (!lvset || level == 0) level = 12; else if (level >= 1 && level <= 4) level += 10; else if (level < 11 || level > 14) { fprintf(stderr,"--profile default has levels 1..4\n"); return 1; } }
+    else if (cm) { if (level == 0 || level == 1) level = 21; else if (level != 21) { fprintf(stderr,"--profile cm has level 1 only\n"); return 1; } }
+    level = ax_level_internal(level);   // the encoders keep the 2.7.x numbers (0 -> 2.7.x level 2 = library 12)
     if (!in) { fprintf(stderr,"--in required\n"); return 1; }
 #ifndef _WIN32
     if ((!strcmp(cmd,"c") || !strcmp(cmd,"d")) && ax_cli_stdin(in)) return 1;
