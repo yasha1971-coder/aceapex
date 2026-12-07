@@ -2604,7 +2604,7 @@ static int do_test(const char* in_path, int threads, int level=2) {
         std::vector<uint8_t> arc(ax_bwt_bound(src_size ? src_size : 1)); const int64_t total = src_size ? ax_bwt_compress(src, src_size, arc.data(), arc.size(), threads) : -2;
         const double t_enc = now_sec() - t_total_t; std::vector<uint8_t> dst(src_size ? src_size : 1);
         const double t0 = now_sec(); const int64_t r = total > 0 ? ax_bwt_decompress(arc.data(), (size_t)total, dst.data(), dst.size(), threads) : -2; const double t_dec = now_sec() - t0;
-        const bool ok = r == (int64_t)src_size && memcmp(dst.data(), src, src_size) == 0;
+        const bool ok = r == (int64_t)src_size && std::equal(src, src + src_size, dst.data());   // (memcmp here: a gcc -Wstringop-overread false positive)
         fprintf(stderr,"\n  ACEAPEX BWT PROFILE TEST\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.3fs, %d threads)\n  Status: %s\n",
                 src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
         free(src); return ok ? 0 : 1;
@@ -2849,7 +2849,8 @@ int main(int argc, char** argv) {
             "Usage:\n  %s c --in <f> --out <f.aet> [--threads N]   (--in -: stdin, --out -: stdout)\n"
             "  %s d --in <f.aet> --out <f> [--max-out BYTES]   (--in -: stdin; --out - or -c: streaming decode to stdout)\n  %s t --in <f> [--threads N]\n"
             "  %s r --in <f.aet> --out <f> --region OFFSET LENGTH   (bytes of the original)\n"
-            "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n",
+            "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n"
+            "  c, t: --level N (1-8 fast, 11-14 default, 21 CM, 22 BWT; none = 12) or --profile fast|default|cm|bwt [--level k]\n",
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }

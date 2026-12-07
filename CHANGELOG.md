@@ -18,6 +18,18 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   source = the author's reference list, cross decoding both ways byte for byte. Claims `head_cm2_model_verbatim`, model-2
   fixtures in `verify/fixtures/cm` (model-1 fixtures decode only).
 
+- **BWT profile (BWT-1): level 22, header version 5** (`docs/FORMAT_BWT.md`; CLI `--profile bwt`). Blocks of 8 MiB, each
+  independent (regions, parallel and streaming decode as every profile): a Burrows-Wheeler transform (libsais) after an
+  optional filter (E8/E9, dictionary), coded by the V3 or QFCdf entropy coder, the smaller frame kept, or stored. The block
+  codec is H2.32 of hw-apex-bench (tag `crown2-h232-freeze`, MIT, same owner) ported to C++17 in `src/bwt`; libsais
+  b1aa1fde is vendored in `third_party/libsais` (Apache-2.0 WITH LLVM-exception; NOTICE, LICENSE.libsais in the package).
+  Header and block table carry CRC32C; every block a CRC32C of its original; memory a decoder may be asked for is in the
+  header and checked before anything is allocated (80 MiB per thread, `ACEAPEX_BWT_MEM_LIMIT`). Built with `AX_BWT`
+  (Makefile, CMake option `ACEAPEX_BWT`, release package); a library built without it (TurboBench, lzbench), the C99
+  decoder, the Python package and the GPU library refuse level 22 and version 5 with `ACEAPEX_ERR_DATA`. Claims
+  `head_bwt_*` (round trip, one mutant per refusal rule, memory, allocation failure, reference frames byte for byte with
+  and without SIMD, C99 / Python refusal, no libbsc code); the fuzz jobs and ClusterFuzzLite build it in.
+
 ## v2.7.1 — 2026-12-04 (security fix)
 
 - LZ-TINY-1: a small damaged archive could make the version-2 decoders (C++ library and CLI, C99, Python) allocate far

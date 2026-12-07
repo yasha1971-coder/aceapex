@@ -1,7 +1,7 @@
-# ACEPX2 header version 5 — the BWT profile (draft, BWT-1, for 2.8.0)
+# ACEPX2 header version 5 — the BWT profile (BWT-1, 2.8.0)
 
-Status: specification of step 1 of BWT-1 (plan approved 05.12.2026); numbers marked *by measurement* are fixed by the
-measurement of step 2 before the level is enabled. Source of the block format: H2.32 of hw-apex-bench, tag
+Status: the specification BWT-1 implements (plan approved 05.12.2026; layout agreed 05.12; the memory bound of §3 fixed by
+the measurement of step 2, 06.12). Implementation: `src/ax_bwt.h` (container), `src/bwt` (block codec); claims `head_bwt_*`. Source of the block format: H2.32 of hw-apex-bench, tag
 `crown2-h232-freeze` (423acef, research/crown2-bwt, MIT); `verify/bwt/source.sha256`. Reference frames:
 `verify/fixtures/bwt/` (`manifest.tsv`, `gen.py`).
 
@@ -53,6 +53,9 @@ Block b decodes to `min(block_size, orig_size − b·block_size)` bytes (the las
 encoder), 40 original CRC32C, 44 body CRC32C, 48 header CRC32C (over the 64 bytes with this field 0), 52/56/60 reserved 0; then
 index_count u32 BWT sampling indexes, then the entropy payload. `orig_n` equals the block's decoded size; `r` is the smallest
 power of two ≥ ceil(trans_n / 8), at least 2; `index_count = 1 + (trans_n − 1) / r` ≤ 256; every index unique, in 1..trans_n.
+
+A whole-archive decode also checks the XXH3-64 of the output against the header (the blocks' CRC32C do not bind their order);
+a region decode checks the CRCs of the blocks it covers.
 
 Decoding a frame: check the frame header and body CRCs, sizes and indexes; entropy-decode `trans_n` BWT bytes; inverse BWT
 (libsais `unbwt_aux`); undo the filter; check the original CRC32C. The reference encoder writes the smaller complete frame of

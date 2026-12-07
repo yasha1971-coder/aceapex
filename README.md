@@ -163,6 +163,24 @@ Measured on the 2.7.0 release package (AMD EPYC 4344P, every run byte-checked, 2
 on 1 thread. On 13 pieces of mixed data (92 097 318 B), 1 thread: 20.49 %, compression 0.43 MB/s, decompression 4.62 MB/s.
 For scale on the same machine, zstd 22 writes 52 288 827 B (24.67 %) on silesia.tar.
 
+## BWT profile (2.8.0)
+
+The same container again (header version 5), every block of 8 MiB independent: a Burrows-Wheeler transform (libsais)
+after an optional filter (E8/E9, dictionary), then one of two entropy coders (V3, QFCdf) - the encoder keeps the smaller
+frame, or stores the block when that is smaller. Library level 22 (`--profile bwt` in the CLI). Specification:
+[docs/FORMAT_BWT.md](docs/FORMAT_BWT.md).
+
+```bash
+./aceapex c --in file --out file.aet --profile bwt    # = --level 22
+./aceapex d --in file.aet --out file
+```
+
+The header and the block table carry CRC32C, every block the CRC32C of its original bytes, and the memory a block decoder
+needs is in the header, checked before anything is allocated (80 MiB per decoding thread, `ACEAPEX_BWT_MEM_LIMIT`). It is
+built with `AX_BWT` (the Makefile, CMake option `ACEAPEX_BWT`, the release package); a library built without it, the C99
+decoder, the Python package and the GPU library refuse version 5 with `ACEAPEX_ERR_DATA`. libsais (Apache-2.0 WITH
+LLVM-exception) is vendored in `third_party/libsais`; see NOTICE.
+
 ---
 
 ## lzbench 2.3 / 2.4
