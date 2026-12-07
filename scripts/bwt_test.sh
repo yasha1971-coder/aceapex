@@ -26,7 +26,7 @@ OB="$OB $T/libsais.o"
 F="-std=c++17 -O2 -DACEAPEX_ENV_TUNING -DAX_BWT -Isrc -Ithird_party/libsais/include"
 if [ -z "$berr" ] && $CXX $F verify/repro/bwt/bwt_test.cpp $OB -o $T/bwt_test -lzstd -lpthread 2>>$T/b.err && $CXX $F -DAX_BWT_HDR_NO_CHECK verify/repro/bwt/bwt_test.cpp $OB -o $T/bwt_ctl -lzstd -lpthread 2>>$T/b.err; then
   for m in api reject mem allocfail; do o=$($T/bwt_test $m 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt_')
-    n=$(case $m in api) echo head_bwt_roundtrip;; reject) echo head_bwt_reject;; mem) echo head_bwt_memlimit;; *) echo head_bwt_alloc_fail;; esac)
+    if [ $m = api ]; then n=head_bwt_roundtrip; elif [ $m = reject ]; then n=head_bwt_reject; elif [ $m = mem ]; then n=head_bwt_memlimit; else n=head_bwt_alloc_fail; fi   # no case in $(): bash 3.2 (macOS)
     [ -n "$l" ] && echo "$l" || printf '%s\tfail\tno result line: %s\n' "$n" "$(echo "$o" | tail -1 | head -c 150)"; done
   for m in reject mem; do o=$($T/bwt_ctl $m 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt_'); [ -n "$l" ] && echo "$l" || printf 'head_bwt_%s_control\tfail\tno result line\n' "$([ $m = reject ] && echo reject || echo memlimit)"; done
 else for c in roundtrip reject reject_control memlimit memlimit_control alloc_fail; do printf 'head_bwt_%s\tfail\tbuild failed: %s\n' $c "$(head -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi
@@ -44,10 +44,7 @@ for md in $MODES; do mode=${md%%:*}; X=${md#*:}
   done < verify/fixtures/bwt/manifest.tsv
   fsum="$fsum $mode: encode $enc/$ne, decode $dec/$nd;"; done
 # the product: the CLI's level-22 archive of each one-block input carries the reference best frame as block 0 (or stored)
-np=0
-while IFS=$'\t' read -r name n m fb ent flt sha file; do case "$name" in \#*|"") continue;; esac; [ "$m" = best ] && [ "$n" -gt 0 ] || continue; np=$((np+1))
-  env -i PATH="$PATH" $B c --in $T/in/$name --out $T/p.aet --profile bwt --threads 2 >/dev/null 2>&1 || { fbad="$fbad cli:$name"; continue; }
-  v=$(python3 - $T/p.aet $T/in/$name $sha <<'PY'
+cat > $T/blk0.py <<'PY'
 import sys, hashlib, struct
 a = open(sys.argv[1], 'rb').read(); src = open(sys.argv[2], 'rb').read()
 ver, = struct.unpack_from('<I', a, 8); nb, = struct.unpack_from('<I', a, 24)
@@ -57,7 +54,10 @@ if blk[0] == 1: print('ok' if hashlib.sha256(blk[1:]).hexdigest() == sys.argv[3]
 elif blk[0] == 0: print('ok' if blk[5:] == src and len(blk) == 5 + len(src) else 'stored')
 else: print('kind')
 PY
-)
+np=0
+while IFS=$'\t' read -r name n m fb ent flt sha file; do case "$name" in \#*|"") continue;; esac; [ "$m" = best ] && [ "$n" -gt 0 ] || continue; np=$((np+1))
+  env -i PATH="$PATH" $B c --in $T/in/$name --out $T/p.aet --profile bwt --threads 2 >/dev/null 2>&1 || { fbad="$fbad cli:$name"; continue; }
+  v=$(python3 $T/blk0.py $T/p.aet $T/in/$name $sha)
   [ "$v" = ok ] || fbad="$fbad cli:$name:$v"
 done < verify/fixtures/bwt/manifest.tsv
 [ -z "$fbad" ] && [ -n "$fsum" ] && printf 'head_bwt_frames\tpass\treference frames of the H2.32 tag build (verify/fixtures/bwt):%s the CLI level-22 block of %d one-block inputs = the reference best frame or stored (%s)\n' "$fsum" $np "$(uname -sm)" \
