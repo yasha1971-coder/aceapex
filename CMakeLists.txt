@@ -21,6 +21,10 @@ if(ACEAPEX_BWT)
   set(ACEAPEX_BWT_SOURCES src/bwt/archive_h23.cpp src/bwt/entropy_qf.cpp src/bwt/entropy_v3.cpp src/bwt/library_bwt.cpp
                           src/bwt/preprocess.cpp third_party/libsais/src/libsais.c)
 endif()
+if(ACEAPEX_BWT)   # BWT-1 B4: the block codec at -O2 (-O3 cost the QFCdf decoder ~2.6 % D); the last -O wins for GCC and Clang
+  set_source_files_properties(src/bwt/archive_h23.cpp src/bwt/entropy_qf.cpp src/bwt/entropy_v3.cpp src/bwt/library_bwt.cpp src/bwt/preprocess.cpp
+    PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-O2>")
+endif()
 function(aceapex_bwt tgt)
   if(ACEAPEX_BWT)
     target_compile_definitions(${tgt} PRIVATE AX_BWT)

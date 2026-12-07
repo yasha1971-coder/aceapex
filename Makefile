@@ -40,7 +40,11 @@ CXXFLAGS += -DAX_BWT -Ithird_party/libsais/include
 endif
 third_party/libsais/src/libsais.o: third_party/libsais/src/libsais.c third_party/libsais/include/libsais.h
 	$(CC) -O3 -march=native -Ithird_party/libsais/include -c -o $@ $<
-$(BWT_SRCS:.cpp=.o): src/bwt/archive_h23.hpp src/bwt/entropy_qf.hpp src/bwt/entropy_v3.hpp src/bwt/library_bwt.hpp src/bwt/preprocess.hpp src/bwt/bwt_compat.hpp src/bwt/bwt_sse_emul.hpp
+# src/bwt at -O2 without -funroll-loops (BWT-1 B4, 07.12): with the CLI's -O3 -funroll-loops the QFCdf decoder lost ~2.6 % D
+# (HOLD-2 D/bsc 0e0 0.964 -> 0.989 at -O2 -march=native; yasha-context ACEAPEX/bwt1/B4_DIAG.log, B4_FIX.log). Same output bytes.
+BWT_CXXFLAGS = -std=c++17 -O2 -march=native -Ithird_party/libsais/include
+$(BWT_SRCS:.cpp=.o): %.o: %.cpp src/bwt/archive_h23.hpp src/bwt/entropy_qf.hpp src/bwt/entropy_v3.hpp src/bwt/library_bwt.hpp src/bwt/preprocess.hpp src/bwt/bwt_compat.hpp src/bwt/bwt_sse_emul.hpp
+	$(CXX) $(BWT_CXXFLAGS) -c -o $@ $<
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) $(ZSTD_CFLAGS) -Isrc -c -o $@ $<

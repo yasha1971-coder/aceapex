@@ -18,8 +18,8 @@ for f in $Z/lib/common/*.c $Z/lib/compress/*.c $Z/lib/decompress/*.c $Z/lib/deco
   [ -f "$f" ] && gcc -O3 -march=x86-64-v2 -I$Z/lib -I$Z/lib/common -c -o $B/zstd/$(basename $f).o $f; done
 ar rcs $B/libzstd.a $B/zstd/*.o
 mkdir -p $B/bwt; gcc -O3 -march=x86-64-v2 -Ithird_party/libsais/include -c -o $B/bwt/libsais.o third_party/libsais/src/libsais.c
-for f in archive_h23 entropy_qf entropy_v3 library_bwt preprocess; do
-  g++ -std=c++17 -O3 -march=x86-64-v2 -Ithird_party/libsais/include -c -o $B/bwt/$f.o src/bwt/$f.cpp; done
+for f in archive_h23 entropy_qf entropy_v3 library_bwt preprocess; do   # -O2 -mtune=generic: BWT-1 B4 (HOLD-2 D/bsc 0.984; -O3 lost ~2.6 %)
+  g++ -std=c++17 -O2 -march=x86-64-v2 -mtune=generic -Ithird_party/libsais/include -c -o $B/bwt/$f.o src/bwt/$f.cpp; done
 g++ -std=c++17 -O3 -march=x86-64-v2 -funroll-loops -static -DACEAPEX_CLI -DAX_BWT -DACEAPEX_BUILD_ID="\"$ID\"" -I$Z/lib -Isrc \
     -Ithird_party/libsais/include -o $D/aceapex src/aceapex_api.cpp $B/bwt/*.o $B/libzstd.a -Wl,--whole-archive -lpthread -Wl,--no-whole-archive
 strip $D/aceapex
