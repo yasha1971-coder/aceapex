@@ -10,10 +10,10 @@
 #include <atomic>
 
 size_t aceapex_compress_bound(size_t src_size) {
-    // Worst case: incompressible data + header overhead; the largest of the three profiles' bounds (2.7.0: the CM
-    // profile's, ax_cm_bound - the plain candidate's buffer is n + n/4 + 64 per block)
-    const size_t d = src_size + src_size/8 + 1024, f = ax_fast_bound(src_size), c = ax_cm_bound(src_size);
-    return std::max(d, std::max(f, c));
+    // Worst case: incompressible data + header overhead; the largest of the profiles' bounds (2.7.0: the CM profile's,
+    // ax_cm_bound - the plain candidate's buffer is n + n/4 + 64 per block; 2.8.0: BWT, every block stored = n + 5 per block)
+    const size_t d = src_size + src_size/8 + 1024, f = ax_fast_bound(src_size), c = ax_cm_bound(src_size), b = ax_bwt_bound(src_size);
+    return std::max(std::max(d, b), std::max(f, c));
 }
 
 // 2.6.3: the public functions are thin wrappers (ax_api, end of this file) over these ax_*_impl: every exception and
@@ -37,6 +37,10 @@ static int64_t ax_compress_impl(
 #ifdef ACEAPEX_ENV_TUNING
     if (axlm::wanted()) return axlm::compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, level, threads);
 #endif
+    if (ax_bwt_level(level)) {                         // level 22: the BWT profile (header version 5, 2.8.0; refused without AX_BWT)
+        const int64_t r = ax_bwt_compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
+    }
     if (ax_cm_level(level)) {                          // level 21: the CM profile (header version 4, 2.7.0)
         const int64_t r = ax_cm_compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
@@ -278,6 +282,9 @@ static int64_t ax_decompress_mt_impl(
     if (axlm::is(src, src_size)) return dst ? axlm::decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads) : ACEAPEX_ERR_DATA;
 #endif
     if (src && axf_is_v3((const uint8_t*)src, src_size)) return dst ? ax_fast_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads) : ACEAPEX_ERR_DATA;
+    if (src && axb::is_v5((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;   // BWT profile (2.8.0)
+        const int64_t r = ax_bwt_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (src && axc::is_v4((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;
         const int64_t r = ax_cm_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
@@ -307,7 +314,7 @@ static int ax_decode_streams_impl(const void* src, size_t src_size, aceapex_stre
 {
     if (!out) return ACEAPEX_ERR_DATA;
     memset(out, 0, sizeof(*out));
-    if (src && (axf_is_v3((const uint8_t*)src, src_size) || axc::is_v4((const uint8_t*)src, src_size))) return ACEAPEX_ERR_DATA;   // the fast and CM profiles have no entropy streams
+    if (src && (axf_is_v3((const uint8_t*)src, src_size) || axc::is_v4((const uint8_t*)src, src_size) || axb::is_v5((const uint8_t*)src, src_size))) return ACEAPEX_ERR_DATA;   // the fast, CM and BWT profiles have no entropy streams
     AxStreams S; int64_t r = ax_entropy_decode(src, src_size, 0, S);
     if (r < 0) return (int)r;
     if (r == 0) { out->block_size = S.hdr.block_size; return 0; }   // empty archive: no streams
@@ -386,6 +393,11 @@ static int64_t ax_decompress_region_impl(
     if (axf_is_v3(p, src_size)) {                      // fast profile: the covering blocks, one thread
         axf_arc_t a; if (axf_open(p, src_size, &a) != 0 || !dst) return ACEAPEX_ERR_DATA;
         return ax_fast_region(a, (uint8_t*)dst, dst_capacity, offset, length, 1);
+    }
+    if (axb::is_v5(p, src_size)) {                     // BWT profile (2.8.0): the covering blocks, one thread
+        if (!dst && length) return ACEAPEX_ERR_DATA;
+        const int64_t r = ax_bwt_region(p, src_size, (uint8_t*)dst, dst_capacity, offset, length);
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
     }
     if (axc::is_v4(p, src_size)) {                     // CM profile: the covering blocks, one thread
         if (!dst && length) return ACEAPEX_ERR_DATA;
@@ -558,6 +570,7 @@ static int64_t ax_decompress_ranges_impl(
 
     const uint8_t* p=(const uint8_t*)src;
     if (axf_is_v3(p, src_size)) return ax_fast_ranges(p, src_size, ranges, count, threads);
+    if (axb::is_v5(p, src_size)) { const int64_t r = ax_bwt_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }   // BWT (2.8.0)
     if (axc::is_v4(p, src_size)) { const int64_t r = ax_cm_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     AetHeader hdr; memcpy(&hdr,p,sizeof(hdr));
     if(memcmp(hdr.magic,"ACEPX2\0\0",8)!=0) return ACEAPEX_ERR_DATA;
@@ -758,6 +771,8 @@ static int64_t ax_decompress_stream_impl(aceapex_read_fn rd, void* rctx, aceapex
     AetHeader hdr; if (!st_read(c, 0, &hdr, sizeof hdr)) return ACEAPEX_ERR_DATA;
     if (memcmp(hdr.magic, "ACEPX2\0\0", 8) != 0) return ACEAPEX_ERR_DATA;
     if (axf_is_v3((const uint8_t*)&hdr, sizeof hdr)) return ax_fast_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);
+    if (axb::is_v5((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_bwt_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // BWT (2.8.0)
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (axc::is_v4((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_cm_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (!ax_version_ok(hdr.version)) return ACEAPEX_ERR_DATA;   // 2.6.6: version 2 only on this path (ax_header_ok)

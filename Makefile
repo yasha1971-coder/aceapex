@@ -30,19 +30,35 @@ PROG = aceapex
 SRCS = src/aceapex_api.cpp
 OBJS := $(SRCS:.cpp=.o)
 
+# BWT profile (2.8.0, docs/FORMAT_BWT.md): the block codec src/bwt (separate units) and libsais (third_party, Apache-2.0).
+# AX_BWT=0 builds the library without it (level 22 and header version 5 refused), as TurboBench and lzbench build it.
+AX_BWT ?= 1
+ifeq ($(AX_BWT),1)
+BWT_SRCS = src/bwt/archive_h23.cpp src/bwt/entropy_qf.cpp src/bwt/entropy_v3.cpp src/bwt/library_bwt.cpp src/bwt/preprocess.cpp
+BWT_OBJS = $(BWT_SRCS:.cpp=.o) third_party/libsais/src/libsais.o
+CXXFLAGS += -DAX_BWT -Ithird_party/libsais/include
+endif
+third_party/libsais/src/libsais.o: third_party/libsais/src/libsais.c third_party/libsais/include/libsais.h
+	$(CC) -O3 -march=native -Ithird_party/libsais/include -c -o $@ $<
+# src/bwt at -O2 without -funroll-loops (BWT-1 B4, 07.12): with the CLI's -O3 -funroll-loops the QFCdf decoder lost ~2.6 % D
+# (HOLD-2 D/bsc 0e0 0.964 -> 0.989 at -O2 -march=native; yasha-context ACEAPEX/bwt1/B4_DIAG.log, B4_FIX.log). Same output bytes.
+BWT_CXXFLAGS = -std=c++17 -O2 -march=native -Ithird_party/libsais/include
+$(BWT_SRCS:.cpp=.o): %.o: %.cpp src/bwt/archive_h23.hpp src/bwt/entropy_qf.hpp src/bwt/entropy_v3.hpp src/bwt/library_bwt.hpp src/bwt/preprocess.hpp src/bwt/bwt_compat.hpp src/bwt/bwt_sse_emul.hpp
+	$(CXX) $(BWT_CXXFLAGS) -c -o $@ $<
+
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) $(ZSTD_CFLAGS) -Isrc -c -o $@ $<
 
 all: $(PROG)
 
-$(PROG): $(OBJS) $(ZSTD_DEP)
-	$(LD) -o $@ $(OBJS) -lpthread $(ZSTD_LIBS)
+$(PROG): $(OBJS) $(BWT_OBJS) $(ZSTD_DEP)
+	$(LD) -o $@ $(OBJS) $(BWT_OBJS) -lpthread $(ZSTD_LIBS)
 
 clean:
-	rm -rf $(OBJS) $(PROG) axdec libaceapex_decode.so libaceapex_gpu.so.1 libaceapex_gpu.so build/zstd
+	rm -rf $(OBJS) $(BWT_OBJS) $(PROG) axdec libaceapex_decode.so libaceapex_gpu.so.1 libaceapex_gpu.so build/zstd
 
 # aceapex_api.cpp #includes aceapex_main.cpp; make must see that edge.
-src/aceapex_api.o: src/aceapex_main.cpp src/aceapex.h src/ax_align.h src/ax_fast.h src/ax_fast_enc.h src/ax_fast_glue.h src/ax_zframe.h src/lit_fse.cpp src/ax_cm.h src/ax_cm_model.h
+src/aceapex_api.o: src/aceapex_main.cpp src/aceapex.h src/ax_align.h src/ax_fast.h src/ax_fast_enc.h src/ax_fast_glue.h src/ax_zframe.h src/lit_fse.cpp src/ax_cm.h src/ax_cm_model.h src/ax_cm_model_v2.h src/ax_bwt.h src/bwt/archive_h23.hpp
 
 # Standalone C99 decoder (no C++, no threads): CLI and a shared library for bindings.
 axdec: c/axdec.c c/aceapex_decode.c c/aceapex_decode.h c/ax_rans.h c/ax_lit_open.h c/ax_env.h c/ax_fast.h

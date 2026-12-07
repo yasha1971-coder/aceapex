@@ -1,0 +1,23 @@
+# BWT-1 (2.8.0) - the frozen sources of the BWT level (rel280/PLAN_280.md part B, approved plan 05.12.2026).
+# H2.32: yasha1971-coder/hw-apex-bench, tag crown2-h232-freeze (tag object 407ee59b0a51a424adb3c43612fe24a07ee73f2f)
+#   -> commit 423acef8c6a4f1949510a23b8581df4fdfc8d945 (head of PR #102), research/crown2-bwt/, MIT (Yakiv Shavidze), plan copy of research commit 3b190439
+#   not ported: baseline_archive.* (libbsc wrapper), phase_hooks.hpp (includes it), h232_silesia.cpp (benchmark driver)
+# libsais: IlyaGrebnov/libsais commit b1aa1fde090e00a4e2030b9fb54198698b84e463, Apache-2.0 (git blob hashes checked 05.12)
+# sha256  path (as at the source)
+cbe25aa6670fe3680e5235dcd25b983310d365da95e8344c0b9ebc54f2d9038c  research/crown2-bwt/archive_h23.cpp
+cd146d0893e8722187eec401bc305816d12bd77ced99ca4391656cb0cb8becb9  research/crown2-bwt/archive_h23.hpp
+13be9d236a560a2917caea2bc4674cd6935f6c8f329a3cd686a2b4962c4ed685  research/crown2-bwt/entropy_qf.cpp
+a040e9e94335f43b26378bc872e013a208b940e92ae6859ac89904b8fa877741  research/crown2-bwt/entropy_qf.hpp
+1f33ae0fc4c9bacc2da0ca7166fd2146fbd8c31d8e6af17968ce66204a0a1034  research/crown2-bwt/entropy_v3.cpp
+5ce0f329647e6bbc23c2c5f7eca612cc4595c98832e37d0fa3ac871fdbd8991c  research/crown2-bwt/entropy_v3.hpp
+fecbd4127ef7bd57b952f79996d0296eee9770d3ad2fc4f10d9ccfc1e792f48c  research/crown2-bwt/preprocess.cpp
+1e741d7744657163b5a05b5a967ad2a3e0c6390bb9b819e67d6df0089911afb9  research/crown2-bwt/preprocess.hpp
+4593f84775d167846162130315bd8ca70d792b64509aaae193bcfca158b932dc  research/crown2-bwt/library_bwt.cpp
+dffa3fda0462d554711ab43c10b21ee8f41050e9798964d3420e6465ceaf4f3b  research/crown2-bwt/library_bwt.hpp
+441e3f98770aa39842ecdbae77d661891c9035eb6b13793d4ae13ebdaffe3acc  research/crown2-bwt/LICENSE
+023ef21a122027aa6152ffb0cad6163090f0e4b095b647ef7c3e0da91a00a0aa  research/crown2-bwt/LICENSE_XQBPB
+91240cbaa7126d6e2f124d77214af1ed5bd3d871265a34cedf7371a0acc22de9  research/crown2-bwt/PREPROCESS_SOURCES.md
+5a4a21346837fa448cccd5a36f8f79e33066c2779739cd8b92c83c2c7553e078  research/crown2-bwt/INTEGRATION_H232.md
+812ce5891348817bf0b1c45480fb7efeacdf9c2bc7a0d7c2f37abd240f20728f  libsais/src/libsais.c
+45ca126e92a323e56bd63893a8a3826e93107883c4b9fefc14eef97928a17f01  libsais/include/libsais.h
+e4abf9cd071e2e784ff04751fdf566ec4f1fe339bbef8bdcf6f56133f609a516  libsais/LICENSE

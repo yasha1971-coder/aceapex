@@ -1,0 +1,27 @@
+# BWT-1 reference frames C2BWT001 from the frozen H2.32 sources (tag crown2-h232-freeze, 423acef; libsais b1aa1fde), built with
+# g++ 11.4 -std=c++20 -O2 -march=x86-64-v3 (frame_tool, ACEAPEX/bwt1/ in yasha-context); inputs from gen.py; deterministic 24/24, decoded 24/24.
+# input	bytes	entropy (v3 | cdf | best = smaller complete frame, ties V3)	frame bytes	chosen entropy	filter	frame sha256	file in this directory (- = hash only)
+bwt_allbytes_256k	262144	v3	1032	V3	2	5962d86af43c38b053c43da5d1f3280b84068e68511fdeeb21d084f4d31d88a6	bwt_allbytes_256k.v3.c2bwt
+bwt_allbytes_256k	262144	cdf	1202	QFCdf	2	49ff7f23fd197b34ac9b1897d58b80bb4d15fd71ac486949103ef2462dcca97d	bwt_allbytes_256k.cdf.c2bwt
+bwt_allbytes_256k	262144	best	1032	V3	2	5962d86af43c38b053c43da5d1f3280b84068e68511fdeeb21d084f4d31d88a6	-
+bwt_crlf_40k	40000	v3	2901	V3	2	f8d9d1fd0b2be51143114d4b2a0795f771720e71c9426ac62b64e0b417fdec63	bwt_crlf_40k.v3.c2bwt
+bwt_crlf_40k	40000	cdf	3071	QFCdf	2	c911f880b38a910a6698e1879eae01928133d397556204d78e4ce3f3e21c7b8e	bwt_crlf_40k.cdf.c2bwt
+bwt_crlf_40k	40000	best	2901	V3	2	f8d9d1fd0b2be51143114d4b2a0795f771720e71c9426ac62b64e0b417fdec63	-
+bwt_dna_100k	100000	v3	21691	V3	0	6b68d2461580ff783f2be62cf7e5ca5e7644a1c2208f568abdfe9593530f97ff	bwt_dna_100k.v3.c2bwt
+bwt_dna_100k	100000	cdf	20880	QFCdf	0	8169bbe7fa9a885c637cc9580385c10ac63287ff495ef3ddbf93b182dfc76834	bwt_dna_100k.cdf.c2bwt
+bwt_dna_100k	100000	best	20880	QFCdf	0	8169bbe7fa9a885c637cc9580385c10ac63287ff495ef3ddbf93b182dfc76834	-
+bwt_empty	0	v3	81	V3	0	8ba36fa93250817753527662a0955fd41d053a3e88e025f294e1c69ac964ae21	bwt_empty.v3.c2bwt
+bwt_empty	0	cdf	78	QFCdf	0	aae3e16820ed4ed4c03fcb348fe0d4cc28267ecdb9bac1719dded3487677a967	bwt_empty.cdf.c2bwt
+bwt_empty	0	best	78	QFCdf	0	aae3e16820ed4ed4c03fcb348fe0d4cc28267ecdb9bac1719dded3487677a967	-
+bwt_one	1	v3	86	V3	0	f003ad6bb39d04fb1a67ea252c4110f9828bce25439eea3bb33c48fbeb9664ad	bwt_one.v3.c2bwt
+bwt_one	1	cdf	83	QFCdf	0	a1eb160d9d519d3397d731697a33aee39b2e4125ad8508088f7d621bab24e210	bwt_one.cdf.c2bwt
+bwt_one	1	best	83	QFCdf	0	a1eb160d9d519d3397d731697a33aee39b2e4125ad8508088f7d621bab24e210	-
+bwt_rand_70k	70000	v3	70103	V3	0	b38a2590751f6e82ef1223fa97e06c40671fea2c57762d6a497eb0459c8a63d0	bwt_rand_70k.v3.c2bwt
+bwt_rand_70k	70000	cdf	70100	QFCdf	0	4ea85df95b8fbe69f00d341c0bfe2c77cfd5112c0ec0fc23bf987060881a2906	bwt_rand_70k.cdf.c2bwt
+bwt_rand_70k	70000	best	70100	QFCdf	0	4ea85df95b8fbe69f00d341c0bfe2c77cfd5112c0ec0fc23bf987060881a2906	-
+bwt_text_64k	65536	v3	4576	V3	2	1d0d607a5546351aa5057fa000668dbc4d89203265dede30f8856aee346bf95e	bwt_text_64k.v3.c2bwt
+bwt_text_64k	65536	cdf	4756	QFCdf	2	9d506ed15f1a646b331a610f129c2aa0697c61b6cbd6c3da148a84762699b571	bwt_text_64k.cdf.c2bwt
+bwt_text_64k	65536	best	4576	V3	2	1d0d607a5546351aa5057fa000668dbc4d89203265dede30f8856aee346bf95e	-
+bwt_text_8m	8388608	v3	533872	V3	2	c560c97636f16fa4a3bc7d338880440cdcc3ac69effdde510f0490bd15e857ca	-
+bwt_text_8m	8388608	cdf	540220	QFCdf	2	2dd0e73e81318d7f5bfbc325bbf996336f3c29da536c9ec07ff79ee609eda89a	-
+bwt_text_8m	8388608	best	533872	V3	2	c560c97636f16fa4a3bc7d338880440cdcc3ac69effdde510f0490bd15e857ca	-
