@@ -9,6 +9,8 @@
 #   head_bwt_frames            src/bwt writes the reference frames of verify/fixtures/bwt (H2.32 tag build) byte for byte with the
 #                              SIMD path and with AX_BWT_SCALAR, decodes the stored ones, and the CLI's level-22 block 0 is the
 #                              reference "best" frame (or a stored block where that is smaller)
+#   head_bwt_fixtures          verify/fixtures/bwt/v5: the CLI decodes each version-5 archive (written on x86-64 Linux) to its
+#                              input and re-encodes the input to the same archive bytes - on every host the judge runs on (B1)
 #   head_bwt_c99_reject        the C99 decoder refuses version 5 with ACEAPEX_ERR_DATA (FORMAT_BWT 4)
 #   head_bwt_python_reject     the Python package (ctypes over the C99 decoder) raises DecodeError on version 5
 #   head_bwt_no_libbsc         no bsc_ symbol in the CLI (nm) nor in the link map of its objects, no libbsc header in src or third_party
@@ -62,6 +64,17 @@ while IFS=$'\t' read -r name n m fb ent flt sha file; do case "$name" in \#*|"")
 done < verify/fixtures/bwt/manifest.tsv
 [ -z "$fbad" ] && [ -n "$fsum" ] && printf 'head_bwt_frames\tpass\treference frames of the H2.32 tag build (verify/fixtures/bwt):%s the CLI level-22 block of %d one-block inputs = the reference best frame or stored (%s)\n' "$fsum" $np "$(uname -sm)" \
   || printf 'head_bwt_frames\tfail\t%s\n' "$(echo "${fbad:- no modes}" | head -c 300)"
+# version-5 fixtures: decode to the input, re-encode to the same bytes (archive bytes are the same on every host)
+xbad=""; nx=0
+while IFS=$'\t' read -r name inp bs isha asha; do case "$name" in \#*|"") continue;; esac; nx=$((nx+1)); f=verify/fixtures/bwt/v5/$name
+  [ "$(sha256sum < $f | cut -c1-64)" = "$asha" ] || xbad="$xbad $name:archive-sha"
+  [ "$(sha256sum < $T/in/$inp | cut -c1-64)" = "$isha" ] || xbad="$xbad $name:gen.py"
+  env -i PATH="$PATH" $B d --in $f --out $T/x.out >/dev/null 2>&1; [ "$(sha256sum < $T/x.out 2>/dev/null | cut -c1-64)" = "$isha" ] || xbad="$xbad $name:decode"
+  E=""; [ "$bs" != "-" ] && E="ACEAPEX_BS=$bs"
+  env -i PATH="$PATH" $E $B c --in $T/in/$inp --out $T/x.aet --profile bwt --threads 2 >/dev/null 2>&1; [ "$(sha256sum < $T/x.aet 2>/dev/null | cut -c1-64)" = "$asha" ] || xbad="$xbad $name:encode-bytes"
+done < verify/fixtures/bwt/v5/manifest.tsv
+[ -z "$xbad" ] && [ $nx -gt 0 ] && printf 'head_bwt_fixtures\tpass\t%d version-5 archives (written on x86-64 Linux) decode to their inputs and the encoder writes the same bytes again (%s)\n' $nx "$(uname -sm)" \
+  || printf 'head_bwt_fixtures\tfail\t%s\n' "${xbad:- no fixtures}"
 # C99 and Python refuse version 5
 env -i PATH="$PATH" $B c --in $T/in/bwt_text_64k --out $T/v5.aet --profile bwt --threads 1 >/dev/null 2>&1
 if [ "$(od -An -tu4 -j8 -N4 $T/v5.aet 2>/dev/null | tr -d ' ')" != 5 ]; then

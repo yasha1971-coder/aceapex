@@ -148,6 +148,7 @@ head_bwt_memlimit	always
 head_bwt_memlimit_control	always
 head_bwt_alloc_fail	always
 head_bwt_frames	always
+head_bwt_fixtures	always
 head_bwt_c99_reject	always
 head_bwt_python_reject	always
 head_bwt_no_libbsc	always
