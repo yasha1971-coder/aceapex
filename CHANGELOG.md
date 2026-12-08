@@ -4,7 +4,12 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## v2.8.0 — unreleased
+## v2.8.0 — 2026-12-09 (released early, as a fix)
+
+- **Why now, not on 18.12:** TurboBench's plugin already uses the 2.8.0 level numbers (TurboBench #78), and since
+  2026-12-08 its aceapex submodule follows `main`, which held 2.7.1: under "aceapex 1 / 3 / 21" the TurboBench tables would
+  show the 2.7.x default profile and CM model 1 instead of the fast profile and CM model 2. Released one week after 2.7.1,
+  an exception to the two-week rhythm by the maintainer's decision; every 2.8.0 gate was passed on the candidate before.
 
 - **Level numbers (incompatible numbering, same bytes; TurboBench #78):** 1–8 = the fast profile (until 2.7.x 11–18),
   11–14 = the default profile (until 2.7.x 1–4), 21 = CM unchanged; no level (0) = 12, the bytes of 2.7.x level 2. The
@@ -29,6 +34,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   decoder, the Python package and the GPU library refuse level 22 and version 5 with `ACEAPEX_ERR_DATA`. Claims
   `head_bwt_*` (round trip, one mutant per refusal rule, memory, allocation failure, reference frames byte for byte with
   and without SIMD, C99 / Python refusal, no libbsc code); the fuzz jobs and ClusterFuzzLite build it in.
+
+- **Performance (gate J5, 2.8.0 against 2.7.1, the per-row noise method, AMD EPYC 4344P):** six rows within their
+  thresholds; chr1 at level 12 (2.7.x level 2) decompresses faster, +10.1 % on 1 thread and +8.9 % on 16, outside the ±1 % /
+  ±2.6 % thresholds. Accepted by the maintainer's decision: the same user-space instructions (−0.002 %) and the same output
+  bytes; the gain is code and data placement around the DNA decoder, not new work. Pinning that placement is planned for 2.8.x.
 
 ## v2.7.1 — 2026-12-04 (security fix)
 
