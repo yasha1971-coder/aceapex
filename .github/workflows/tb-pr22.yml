@@ -31,10 +31,10 @@ jobs:
         git submodule update --init --recursive -q
         echo "TurboBench $(git log --oneline -2 | tr '\n' ' '); aceapex $(git -C aceapex rev-parse --short HEAD); $(gcc --version | head -1)"
     - name: make (dynamic)
-      run: cd tb && { make -j4 RUST=0 BLOSC=0 OPENZL=0 || make -j1 RUST=0 BLOSC=0 OPENZL=0; } && mv turbobench ../tb_dyn && nm ../tb_dyn | grep -E ' T (aceapex_)?libsais_bwt_aux$'
+      run: cd tb && { make -j4 RUST=0 BLOSC=0 OPENZL=0 FIRETRAIL=0 || make -j1 RUST=0 BLOSC=0 OPENZL=0 FIRETRAIL=0; } && mv turbobench ../tb_dyn && nm ../tb_dyn | grep -E ' T (aceapex_)?libsais_bwt_aux$'
     - name: make STATIC=1
       run: |
-        cd tb && { make -j4 STATIC=1 RUST=0 BLOSC=0 OPENZL=0 BUILD=build-static || make -j1 STATIC=1 RUST=0 BLOSC=0 OPENZL=0 BUILD=build-static; } && mv turbobench ../tb_static
+        cd tb && { make -j4 STATIC=1 RUST=0 BLOSC=0 OPENZL=0 FIRETRAIL=0 BUILD=build-static || make -j1 STATIC=1 RUST=0 BLOSC=0 OPENZL=0 FIRETRAIL=0 BUILD=build-static; } && mv turbobench ../tb_static
         file ../tb_static
     - name: run both builds
       run: |
