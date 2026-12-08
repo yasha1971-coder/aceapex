@@ -17,6 +17,17 @@
 #include "bwt_sse_emul.hpp"   // the same operations on plain lanes (ARM, macOS arm64; AX_BWT_SCALAR for the judge)
 #endif
 
+// BWT-QLFC-1 (decoder only, same bytes): QF_C1 interleaves the 4 independent lanes of the categorical decoder; QF_C2 writes
+// short runs with one 16-byte store inside the lane; QF_C5 moves the inverse-MTF list in 16-byte blocks for ranks >= 16.
+#ifndef QF_C1
+#define QF_C1 1
+#endif
+#ifndef QF_C2
+#define QF_C2 1
+#endif
+#ifndef QF_C5
+#define QF_C5 1
+#endif
 namespace crown2h23 {
 namespace {
 
@@ -650,6 +661,17 @@ void move_head(std::array<uint8_t, 256>& list, uint32_t rank, uint8_t symbol) {
             return;
         }
     }
+#if QF_C5
+    if (Suffix == QfRankSuffix::Categorical && rank >= 16) {   // list[j] = list[j+1] for j < rank, in 16-byte blocks
+        uint8_t tail[16], block[16];
+        std::memcpy(tail, list.data() + rank - 15, 16);          // source of the last block, read before any store
+        uint32_t j = 0;
+        for (; j + 16 <= rank; j += 16) { std::memcpy(block, list.data() + j + 1, 16); std::memcpy(list.data() + j, block, 16); }
+        std::memcpy(list.data() + rank - 16, tail, 16);           // overlapping tail: the same shifted values
+        list[rank] = symbol;
+        return;
+    }
+#endif
     for (uint32_t j = 0; j < rank; ++j) list[j] = list[j + 1];
     list[rank] = symbol;
 }
@@ -676,6 +698,11 @@ void decode_run(LaneDecoder<Suffix>& lane, Bytes& output) {
         update_mean(lane.models.rank_mean[symbol], rank);
     }
     uint8_t* const target = output.data() + spec.begin + lane.produced;
+#if QF_C2
+    if (Suffix == QfRankSuffix::Categorical && length <= 16 && spec.length - lane.produced >= 16) {   // one store inside the lane
+        uint8_t block[16]; std::memset(block, symbol, 16); std::memcpy(target, block, 16);
+    } else
+#endif
     if (Suffix == QfRankSuffix::Categorical && length == 1) *target = symbol;
     else std::fill_n(target, length, symbol);
     lane.produced += length;
@@ -1012,7 +1039,30 @@ bool qf_decode_impl(const Bytes& payload, uint32_t expected_n, Bytes& output, st
                 std::copy_n(dec.spec->letters.data(),dec.spec->alphabet,dec.list.data());
             start_chunk(dec,payload);
         }
-        if constexpr (Suffix == QfRankSuffix::Categorical) {
+        if constexpr (Suffix == QfRankSuffix::Categorical && QF_C1) {
+            // Rounds of one run per active lane, as many as the shortest current chunk allows; lanes write disjoint quarters.
+            for (;;) {
+                LaneDecoder<Suffix>* act[4]; uint32_t k = 0;
+                for (uint32_t lane = 0; lane < lanes; ++lane) if (decoders[lane].active) act[k++] = &decoders[lane];
+                if (k == 0) break;
+                uint32_t m = act[0]->chunk_remaining;
+                for (uint32_t j = 1; j < k; ++j) m = std::min(m, act[j]->chunk_remaining);
+                if (k == 4) {
+                    auto& a = *act[0]; auto& b = *act[1]; auto& c = *act[2]; auto& d = *act[3];
+                    for (uint32_t r = 0; r < m; ++r) {
+                        decode_run<Suffix, false>(a, output); decode_run<Suffix, false>(b, output);
+                        decode_run<Suffix, false>(c, output); decode_run<Suffix, false>(d, output);
+                    }
+                } else {
+                    for (uint32_t r = 0; r < m; ++r)
+                        for (uint32_t j = 0; j < k; ++j) decode_run<Suffix, false>(*act[j], output);
+                }
+                for (uint32_t j = 0; j < k; ++j) {
+                    act[j]->chunk_remaining -= m;
+                    if (act[j]->chunk_remaining == 0) finish_chunk(*act[j], payload);
+                }
+            }
+        } else if constexpr (Suffix == QfRankSuffix::Categorical) {
             for (uint32_t lane = 0; lane < lanes; ++lane) {
                 auto& dec = decoders[lane];
                 while (dec.active) {
