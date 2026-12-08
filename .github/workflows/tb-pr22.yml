@@ -1,0 +1,48 @@
+# tb-pr22.yml - temporary check (branch tb-pr22-ci only, not for dev): the local TurboBench patch ci/tb-pr22.patch (aceapex level 22,
+# robot line aceapex,21t4,22, libsais symbols renamed) on upstream powturbo/TurboBench 25c2c19, ubuntu-24.04: make and make STATIC=1
+# (word of Yakiv 08.12: STATIC=1 in CI before the PR is sent). Nothing is pushed anywhere.
+name: tb-pr22 check
+on:
+  push:
+    branches: [tb-pr22-ci]
+permissions: read-all
+jobs:
+  tb:
+    runs-on: ubuntu-24.04
+    env:
+      TB_SHA: 25c2c19
+      SIL_SHA: a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with: {path: ace}
+    - name: deps
+      run: sudo apt-get update && sudo apt-get install -y nasm libomp-dev
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with: {path: ~/corpus/silesia.tar, key: silesia-a667bac80089b3d0}
+    - name: silesia.tar
+      run: |
+        mkdir -p ~/corpus
+        [ -s ~/corpus/silesia.tar ] || curl -sL https://github.com/DataCompression/corpus-collection/raw/main/Silesia-Corpus/silesia.tar.gz | gunzip -c > ~/corpus/silesia.tar
+        echo "$SIL_SHA  $HOME/corpus/silesia.tar" | sha256sum -c -
+    - name: upstream TurboBench + patch
+      run: |
+        git clone -q https://github.com/powturbo/TurboBench.git tb && cd tb && git checkout -q $TB_SHA
+        git -c user.name=ci -c user.email=ci@localhost am -q ../ace/ci/tb-pr22.patch
+        git submodule update --init --recursive -q
+        echo "TurboBench $(git log --oneline -2 | tr '\n' ' '); aceapex $(git -C aceapex rev-parse --short HEAD); $(gcc --version | head -1)"
+    - name: make (dynamic)
+      run: cd tb && { make -j4 RUST=0 BLOSC=0 OPENZL=0 || make -j1 RUST=0 BLOSC=0 OPENZL=0; } && mv turbobench ../tb_dyn && nm ../tb_dyn | grep -E ' T (aceapex_)?libsais_bwt_aux$'
+    - name: make STATIC=1
+      run: |
+        cd tb && { make -j4 STATIC=1 RUST=0 BLOSC=0 OPENZL=0 BUILD=build-static || make -j1 STATIC=1 RUST=0 BLOSC=0 OPENZL=0 BUILD=build-static; } && mv turbobench ../tb_static
+        file ../tb_static
+    - name: run both builds
+      run: |
+        mkdir run && cp ~/corpus/silesia.tar run/ && head -c 16777216 run/silesia.tar > run/sil16m
+        for b in dyn static; do
+          ( cd run && ../tb_$b -eaceapex,1,3 -i1,1 silesia.tar && ../tb_$b -eaceapex,21t4,22/bsc,0e0 -i1,1 sil16m ) > tb_$b.log 2>&1; echo "$b rc $?"
+          sed 's/\x1b\[[0-9;]*m//g' tb_$b.log | grep -E '^ +[0-9]+ .*(aceapex|bsc)' | awk '{print $1, $2, $6, $7, $8}' | sort > sizes_$b.txt; echo "== $b"; cat sizes_$b.txt; done
+        ! grep -qiE 'error|mismatch' tb_dyn.log tb_static.log
+        [ "$(wc -l < sizes_dyn.txt)" = 5 ] && cmp sizes_dyn.txt sizes_static.txt
+        grep -q '130490328' sizes_dyn.txt && echo "aceapex 1 = 130490328 B (61.57 %, reference)"
+        grep -q 'aceapex 22' sizes_dyn.txt && grep -q 'aceapex 21t4' sizes_dyn.txt && echo "levels 22 and 21t4 present"

@@ -1,0 +1,114 @@
+From 24397aa08526fd5f9395e3fb0a789747ec548232 Mon Sep 17 00:00:00 2001
+From: Yakiv Shavidze <aceapex.contour@outlook.com>
+Date: Tue, 8 Dec 2026 07:03:28 +0000
+Subject: [PATCH] aceapex 2.8.0: level 22 (BWT profile) and robot line
+ aceapex,21t4,22
+
+- makefile: build aceapex/src/bwt and aceapex's own libsais (third_party/libsais) with -DAX_BWT; its 25 libsais symbols renamed by
+  aceapex_libsais_rename.h (forced include) so they do not collide with the libsais copies of libbsc, Turbo-Range-Coder and others
+- plugin.cc: aceapex levels list gets 22
+- release.yml: BWT group runs aceapex,21t4,22 instead of aceapex,21 (level 21 on 4 threads, as its blocks are independent)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .github/workflows/release.yml |  2 +-
+ aceapex_libsais_rename.h      | 31 +++++++++++++++++++++++++++++++
+ makefile                      | 15 ++++++++++++++-
+ plugin.cc                     |  2 +-
+ 4 files changed, 47 insertions(+), 3 deletions(-)
+ create mode 100644 aceapex_libsais_rename.h
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 89583fa..f45b4d5 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -110,7 +110,7 @@ jobs:
+             ./turbobench silesia.tar -U -eFAST -V0 -i1,3
+           fi
+           if [ '${{ matrix.arch }}' = 'x86_64' ]; then
+-            ./turbobench silesia.tar -V0 -eBWT/aceapex,21 -aBWT -i1,3
++            ./turbobench silesia.tar -V0 -eBWT/aceapex,21t4,22 -aBWT -i1,3
+             ./turbobench silesia.tar -V0 -U -ebwtsatan,7b68m,8b68m,9b68m -b68m -aBWT
+             ./turbobench silesia.tar@BWT.tbb -p4
+             mv -f silesia.tar.md "${{ matrix.name }}.silesia.tar@BWT.md"
+diff --git a/aceapex_libsais_rename.h b/aceapex_libsais_rename.h
+new file mode 100644
+index 0000000..9f5908c
+--- /dev/null
++++ b/aceapex_libsais_rename.h
+@@ -0,0 +1,31 @@
++/* aceapex_libsais_rename.h - the aceapex BWT profile (level 22) carries its own libsais (aceapex/third_party/libsais, b1aa1fde);
++   libbsc, bzip3 and others in TurboBench carry theirs. Forced-included (-include) into aceapex libsais.c and src/bwt, it renames the
++   25 global libsais symbols so the copies do not collide at link time. */
++#ifndef ACEAPEX_LIBSAIS_RENAME_H
++#define ACEAPEX_LIBSAIS_RENAME_H
++#define libsais aceapex_libsais
++#define libsais_bwt aceapex_libsais_bwt
++#define libsais_bwt_aux aceapex_libsais_bwt_aux
++#define libsais_bwt_aux_ctx aceapex_libsais_bwt_aux_ctx
++#define libsais_bwt_ctx aceapex_libsais_bwt_ctx
++#define libsais_bwt_cyclic aceapex_libsais_bwt_cyclic
++#define libsais_bwt_cyclic_ctx aceapex_libsais_bwt_cyclic_ctx
++#define libsais_create_ctx aceapex_libsais_create_ctx
++#define libsais_ctx aceapex_libsais_ctx
++#define libsais_free_ctx aceapex_libsais_free_ctx
++#define libsais_gsa aceapex_libsais_gsa
++#define libsais_gsa_ctx aceapex_libsais_gsa_ctx
++#define libsais_int aceapex_libsais_int
++#define libsais_lcp aceapex_libsais_lcp
++#define libsais_plcp aceapex_libsais_plcp
++#define libsais_plcp_gsa aceapex_libsais_plcp_gsa
++#define libsais_plcp_int aceapex_libsais_plcp_int
++#define libsais_unbwt aceapex_libsais_unbwt
++#define libsais_unbwt_aux aceapex_libsais_unbwt_aux
++#define libsais_unbwt_aux_ctx aceapex_libsais_unbwt_aux_ctx
++#define libsais_unbwt_create_ctx aceapex_libsais_unbwt_create_ctx
++#define libsais_unbwt_ctx aceapex_libsais_unbwt_ctx
++#define libsais_unbwt_cyclic aceapex_libsais_unbwt_cyclic
++#define libsais_unbwt_cyclic_ctx aceapex_libsais_unbwt_cyclic_ctx
++#define libsais_unbwt_free_ctx aceapex_libsais_unbwt_free_ctx
++#endif
+diff --git a/makefile b/makefile
+index 32d7d5a..ed5ef00 100755
+--- a/makefile
++++ b/makefile
+@@ -196,9 +196,22 @@ ACEAPEX_FLAGS := $(CFLAGS)
+ else
+ ACEAPEX_FLAGS := $(_SSE)
+ endif
++# aceapex 2.8.0 BWT profile (level 22): src/bwt and aceapex's own libsais (third_party/libsais), the libsais symbols renamed by
++# aceapex_libsais_rename.h so they do not collide with the libsais copies of libbsc, bzip3 and others; src/bwt at -O2 (aceapex BWT-1 B4)
++ACEAPEX_BWT_SRC := $(wildcard aceapex/src/bwt/*.cpp)
++ifneq ($(ACEAPEX_BWT_SRC),)
++ACEAPEX_DEFS := -DAX_BWT -Iaceapex/third_party/libsais/include -include aceapex_libsais_rename.h
++$(BUILD)/aceapex/src/bwt/%.o: aceapex/src/bwt/%.cpp $(wildcard aceapex/src/bwt/*.hpp) aceapex_libsais_rename.h
++	@mkdir -p $(dir $@)
++	$(CXX) -O2 -std=c++17 $(ACEAPEX_FLAGS) $(ACEAPEX_DEFS) -c $< -o $@
++$(BUILD)/aceapex/third_party/libsais/src/libsais.o: aceapex/third_party/libsais/src/libsais.c aceapex_libsais_rename.h
++	@mkdir -p $(dir $@)
++	$(CC) -O3 $(ACEAPEX_FLAGS) -Iaceapex/third_party/libsais/include -include aceapex_libsais_rename.h -c $< -o $@
++OB += $(patsubst %.cpp,$(BUILD)/%.o,$(ACEAPEX_BWT_SRC)) $(BUILD)/aceapex/third_party/libsais/src/libsais.o
++endif
+ $(BUILD)/$(ACEAPEX_DIR)/aceapex_api.o: $(ACEAPEX_DIR)/aceapex_api.cpp $(wildcard $(ACEAPEX_DIR)/*.cpp) $(wildcard $(ACEAPEX_DIR)/*.h) 
+ 	@mkdir -p $(dir $@)
+-	$(CXX) -O3 -std=c++17 $(ACEAPEX_FLAGS) -DXXH_INLINE_ALL -Izstd/lib -I$(ACEAPEX_DIR) -c $< -o $@
++	$(CXX) -O3 -std=c++17 $(ACEAPEX_FLAGS) $(ACEAPEX_DEFS) -DXXH_INLINE_ALL -Izstd/lib -I$(ACEAPEX_DIR) -c $< -o $@
+ OB += $(BUILD)/$(ACEAPEX_DIR)/aceapex_api.o
+ endif
+ 
+diff --git a/plugin.cc b/plugin.cc
+index fb3ad70..216cf97 100644
+--- a/plugin.cc
++++ b/plugin.cc
+@@ -2210,7 +2210,7 @@ HUF_PUBLIC_API size_t HUF_decompress(void* dst,  size_t originalSize, const void
+   
+ //------------------------------------------------- registry -------------------------------------------------------------------------------------------------
+ struct plugs plugs[] = {
+-  { P_ACE,           "aceapex",       _ACEAPEX,    "aceapex",                     "1,2,3,4,11,12,13,14,15,16,17,18,21/t#" }, //{ P_ACECUDA,       "aceapex_cuda",  _ACEAPEX,    "aceapex cuda",                "1,2" },
++  { P_ACE,           "aceapex",       _ACEAPEX,    "aceapex",                     "1,2,3,4,11,12,13,14,15,16,17,18,21,22/t#" }, //{ P_ACECUDA,       "aceapex_cuda",  _ACEAPEX,    "aceapex cuda",                "1,2" },
+   { P_AOCL_LZ4,      "aocl-lz4",      _AOCL,       "AMD aocl-compression lz4",    "0,1,2,3,4,5,6,7,8,9,10,11,12" },
+   { P_AOCL_LZMA,     "aocl-lzma",     _AOCL,       "AMD aocl-compression lzma",   "1,2,3,4,5,6,7,8,9" },
+   { P_AOCL_BZIP2,    "aocl-bzip2",    _AOCL,       "AMD aocl-compression bzip2",  "" },
+-- 
+2.34.1
+
