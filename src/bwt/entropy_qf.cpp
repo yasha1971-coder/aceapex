@@ -28,6 +28,15 @@
 #ifndef QF_C5
 #define QF_C5 0                           // step 1 measured slower (x0.99); off
 #endif
+// TRINITY-QLFC-3: QF_IL = lanes decoded together (1 = one after another, 2 = in pairs, 4 = all four; QF_C1 = 1 is IL 4);
+// QF_B = 1 decodes without value-dependent branches: no single-length fast path, fixed-length predicated bit / uniform steps
+// (an inactive step has frequency 4096 / start 0: state unchanged, no byte read, model unchanged), runs <= 8 in one store.
+#ifndef QF_IL
+#define QF_IL (QF_C1 ? 4 : 1)
+#endif
+#ifndef QF_B
+#define QF_B 0
+#endif
 namespace crown2h23 {
 namespace {
 
@@ -255,6 +264,28 @@ struct RansReader {
         const uint32_t frequency = uint32_t{1} << (ScaleBits-q);
         const uint32_t value = (state & (Scale-1)) >> (ScaleBits-q);
         advance<MaskedRefill>(frequency, state & (frequency - 1));
+        return value;
+    }
+    // QF_B: a binary decision when active, else the identity step (frequency Scale, start 0: no state change, no byte, no update)
+    uint32_t bit_if(uint16_t& p1, uint32_t active) {
+        const uint32_t a = 0u - active, p = p1 & a;
+        const uint32_t zero_frequency = Scale - p;
+        const uint32_t slot = state & (Scale - 1);
+        const uint32_t value = static_cast<uint32_t>(slot >= zero_frequency);
+        const uint32_t mask = 0u - value;
+        const uint32_t frequency = zero_frequency ^ ((zero_frequency ^ p) & mask);
+        const uint32_t start = zero_frequency & mask;
+        const uint32_t next = ((31u * (p + value)) >> 5) + (value << 7);
+        advance<true>(frequency, slot - start);
+        const uint32_t updated = next + (next == 0) - (next >> ScaleBits);
+        p1 = static_cast<uint16_t>((updated & a) | (p1 & ~a));
+        return value;
+    }
+    // QF_B: q uniform bits when q >= 1; q == 0 is the identity step and returns 0
+    uint32_t uniform_raw(uint32_t q) {
+        const uint32_t frequency = uint32_t{1} << (ScaleBits - q);
+        const uint32_t value = (state & (Scale - 1)) >> (ScaleBits - q);
+        advance<true>(frequency, state & (frequency - 1));
         return value;
     }
     template<bool MaskedRefill = false>
@@ -513,7 +544,21 @@ void encode_length(Intervals& events, CategoricalModels& models, uint8_t symbol,
 }
 
 uint32_t decode_length(RansReader& reader, CategoricalModels& models, uint8_t symbol) {
+#if QF_B
+    const uint32_t qb = read_exponent<false>(reader, models.by_byte[symbol].length);   // the same symbol and update as the fast path
+    if (qb != 7) [[likely]] {
+        uint32_t length = 1u << qb;
+        const uint32_t base = qb * (qb - (qb != 0)) / 2;
+        for (uint32_t i = 0; i < 6; ++i) {
+            const uint32_t act = static_cast<uint32_t>(i < qb);
+            length |= reader.bit_if(models.length_low[base + i], act) << ((qb - 1 - i) & 31);
+        }
+        return length;
+    }
+    uint32_t q = qb;
+#else
     uint32_t q = read_exponent<true>(reader, models.by_byte[symbol].length);
+#endif
     if (q == 0) return 1;
     if (q == 7) {
         q += reader.uniform<true>(5);
@@ -554,6 +599,22 @@ uint32_t decode_rank(RansReader& reader, CategoricalModels& models, uint8_t symb
                      bool last, uint32_t alphabet) {
     if (last && reader.uniform<true>(1)) return 0;
     const uint32_t q = read_exponent(reader, models.by_byte[symbol].rank);
+#if QF_B
+    {
+        const uint32_t hi = static_cast<uint32_t>(q >= 4);
+        const uint32_t u = reader.uniform_raw(q & (0u - hi));      // q >= 4: q uniform bits, else the identity step
+        uint32_t node = 1;
+        for (uint32_t i = 0; i < 3; ++i) {
+            const uint32_t act = static_cast<uint32_t>(i < q) & (hi ^ 1u);
+            const uint32_t idx = (RankOffsets[q] + node - 1) & (0u - act);
+            const uint32_t bit = reader.bit_if(models.rank_low[idx], act);
+            node = act ? node * 2 + bit : node;
+        }
+        const uint32_t rank_b = hi ? ((1u << q) | u) : node;
+        require(rank_b < alphabet, "qf categorical decoded rank exceeds alphabet");
+        return rank_b;
+    }
+#endif
     uint32_t rank = 1u << q;
     if (q >= 4) rank |= reader.uniform<true>(q);
     else {
@@ -698,6 +759,11 @@ void decode_run(LaneDecoder<Suffix>& lane, Bytes& output) {
         update_mean(lane.models.rank_mean[symbol], rank);
     }
     uint8_t* const target = output.data() + spec.begin + lane.produced;
+#if QF_B
+    if (Suffix == QfRankSuffix::Categorical && length <= 8 && spec.length - lane.produced >= 8) {   // one store inside the lane
+        const uint64_t v = 0x0101010101010101ull * symbol; std::memcpy(target, &v, 8);
+    } else
+#endif
 #if QF_C2
     if (Suffix == QfRankSuffix::Categorical && length <= 16 && spec.length - lane.produced >= 16) {   // one store inside the lane
         uint8_t block[16]; std::memset(block, symbol, 16); std::memcpy(target, block, 16);
@@ -1039,7 +1105,21 @@ bool qf_decode_impl(const Bytes& payload, uint32_t expected_n, Bytes& output, st
                 std::copy_n(dec.spec->letters.data(),dec.spec->alphabet,dec.list.data());
             start_chunk(dec,payload);
         }
-        if constexpr (Suffix == QfRankSuffix::Categorical && QF_C1) {
+        if constexpr (Suffix == QfRankSuffix::Categorical && QF_IL == 2) {
+            // Lanes in pairs (0+1, then 2+3): a fixed 2-lane body, fewer live values than all four.
+            for (uint32_t g = 0; g < lanes; g += 2) {
+                for (;;) {
+                    LaneDecoder<Suffix>* act[2]; uint32_t k = 0;
+                    for (uint32_t lane = g; lane < std::min(g + 2, lanes); ++lane) if (decoders[lane].active) act[k++] = &decoders[lane];
+                    if (k == 0) break;
+                    const uint32_t m = k == 2 ? std::min(act[0]->chunk_remaining, act[1]->chunk_remaining) : act[0]->chunk_remaining;
+                    if (k == 2) { auto& a = *act[0]; auto& b = *act[1];
+                        for (uint32_t r = 0; r < m; ++r) { decode_run<Suffix, false>(a, output); decode_run<Suffix, false>(b, output); } }
+                    else { auto& a = *act[0]; for (uint32_t r = 0; r < m; ++r) decode_run<Suffix, false>(a, output); }
+                    for (uint32_t j = 0; j < k; ++j) { act[j]->chunk_remaining -= m; if (act[j]->chunk_remaining == 0) finish_chunk(*act[j], payload); }
+                }
+            }
+        } else if constexpr (Suffix == QfRankSuffix::Categorical && QF_IL == 4) {
             // Rounds of one run per active lane, as many as the shortest current chunk allows; lanes write disjoint quarters.
             for (;;) {
                 LaneDecoder<Suffix>* act[4]; uint32_t k = 0;
