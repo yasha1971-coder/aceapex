@@ -2077,7 +2077,7 @@ static int ax_cli_lm_compress(const char* in, const char* out, int threads, int 
     std::vector<uint8_t> z(aceapex_compress_bound(s.size()) + 4096); const double t0 = now_sec();
     const int64_t n = aceapex_compress(s.data(), s.size(), z.data(), z.size(), ax_level_internal(level), threads);   // internal number -> public (the map is its own inverse)
     if (n <= 0) { fprintf(stderr, "compress failed (%lld)\n", (long long)n); return 1; }
-    FILE* f = fopen(out, "wb"); if (!f || fwrite(z.data(), 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "Cannot write: %s\n", out); return 1; } fclose(f);
+    FILE* f = fopen(out, "wb"); if (!f || fwrite(z.data(), 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "Cannot write: %s\n", out); if (f) fclose(f); return 1; } if (fclose(f)) { fprintf(stderr, "Cannot write: %s\n", out); return 1; }
     fprintf(stderr, "  AX_LINEMODEL: %zu -> %lld bytes (ratio %.4f) in %.2f s\n", s.size(), (long long)n, (double)s.size() / n, now_sec() - t0); return 0; }
 static int ax_cli_lm_decompress(const char* in, const char* out, int threads) {
     bool ok; std::vector<uint8_t> z = ax_cli_slurp(in, ok); if (!ok || z.size() < 16) { fprintf(stderr, "Cannot read: %s\n", in); return 1; }
@@ -2085,7 +2085,7 @@ static int ax_cli_lm_decompress(const char* in, const char* out, int threads) {
     const int64_t n = aceapex_decompress_mt(z.data(), z.size(), o.data(), o.size(), threads);
     if (n != (int64_t)orig) { fprintf(stderr, "decode failed (%lld)\n", (long long)n); return 1; }
     uint64_t want; memcpy(&want, z.data() + 16, 8); const bool h = XXH3_64bits(o.data(), orig) == want;
-    FILE* f = strcmp(out, "-") ? fopen(out, "wb") : stdout; if (!f || fwrite(o.data(), 1, orig, f) != orig) { fprintf(stderr, "Cannot write: %s\n", out); return 1; } if (f != stdout) fclose(f);
+    FILE* f = strcmp(out, "-") ? fopen(out, "wb") : stdout; if (!f || fwrite(o.data(), 1, orig, f) != orig) { fprintf(stderr, "Cannot write: %s\n", out); if (f && f != stdout) fclose(f); return 1; } if (f != stdout ? fclose(f) != 0 : fflush(f) != 0) { fprintf(stderr, "Cannot write: %s\n", out); return 1; }
     fprintf(stderr, "  AX_LINEMODEL: %llu bytes in %.2f s, hash %s\n", (unsigned long long)orig, now_sec() - t0, h ? "OK" : "MISMATCH"); return h ? 0 : 1; }
 #endif
 // `--in -` or `--in /dev/stdin` from a pipe: the whole of stdin goes to an anonymous in-memory file (memfd; a
@@ -2412,11 +2412,16 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         uint8_t* dst = ax_big_malloc((size_t)a.orig); if (!dst) { free(arc); return 1; }
         const int T = ax_decode_budget(threads, a.orig);
         const double t0 = now_sec(); const bool ok_dec = ax_fast_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
-        const uint64_t dv = OUR_CHECKSUM(dst, (size_t)a.orig), hv3 = axf_rd64(hdr.xxhash); const bool ok = ok_dec && dv == hv3;
-        if (ok) { FILE* fout = fopen(out_path, "wb"); if (fout) { fwrite(dst, 1, (size_t)a.orig, fout); fclose(fout); } }   // 2.7.1: only a decoded, checked original
+        const uint64_t dv = OUR_CHECKSUM(dst, (size_t)a.orig), hv3 = axf_rd64(hdr.xxhash); bool ok = ok_dec && dv == hv3;
+        // 2.7.1: only a decoded, checked original. 2.8.x (CLI-WRITE-1): a failed open, short write or failed close is an error
+        // (exit 1, the temporary file removed by ax_cli_decompress_file) - until 2.8.0 it was ignored: exit 0 and, on a full
+        // disk, a truncated FILE renamed into place
+        if (ok) { FILE* fout = fopen(out_path, "wb"); bool wok = fout && fwrite(dst, 1, (size_t)a.orig, fout) == (size_t)a.orig;
+                  if (fout && fclose(fout) != 0) wok = false;
+                  if (!wok) { fprintf(stderr,"Cannot write: %s\n",out_path); ok = false; } }
         fprintf(stderr,"  Profile: fast (min match %u), %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs, algorithmic)\n  Decode wall: %.2f MB/s  (%.3fs, wall clock)\n",
                 a.mm, a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time, a.orig / (now_sec() - t_wall) / 1e6, now_sec() - t_wall);
-        if (!ok_dec) fprintf(stderr,"  Status: ❌ DECODE ERROR (corrupt block)\n"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
+        if (!ok_dec) fprintf(stderr,"  Status: ❌ DECODE ERROR (corrupt block)\n"); else if (dv != hv3) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
         free(dst); free(arc); return ok ? 0 : 1;
     }
     if (axb::is_v5((const uint8_t*)&hdr, sizeof hdr)) {   // BWT profile (2.8.0): the whole file in memory, blocks on the pool
@@ -2578,7 +2583,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     // file first (a 6.5 KB archive of failed blocks wrote 6.7 GB to the temporary file, then removed it)
     if (ok) { FILE* fout=fopen(out_path,"wb");
         if (!fout || fwrite(dst,1,hdr.orig_size,fout)!=hdr.orig_size) { fprintf(stderr,"Cannot write: %s\n",out_path); ok=false; }
-        if (fout) fclose(fout); }
+        if (fout && fclose(fout) != 0 && ok) { fprintf(stderr,"Cannot write: %s (close)\n",out_path); ok=false; } }   // 2.8.x (CLI-WRITE-1): a failed close (delayed write error) is an error
     double wall=now_sec()-t_wall;
     fprintf(stderr,"  Decode: %.2f MB/s  (%.3fs, algorithmic)\n",hdr.orig_size/dec_time/1e6,dec_time);
     fprintf(stderr,"  Decode wall: %.2f MB/s  (%.3fs, wall clock)\n",hdr.orig_size/wall/1e6,wall);
@@ -2723,8 +2728,8 @@ static int do_region_cli(const char* in_path,const char* out_path,uint64_t off,u
     if((uint64_t)r!=len){fprintf(stderr,"region beyond end: %lld of %llu bytes\n",(long long)r,(unsigned long long)len);free(dst);return 1;}
     FILE* fo=fopen(out_path,"wb");
     if(!fo){fprintf(stderr,"Cannot create: %s\n",out_path);free(dst);return 1;}
-    size_t w=fwrite(dst,1,(size_t)len,fo); fclose(fo); free(dst);
-    if(w!=(size_t)len){fprintf(stderr,"short write: %s\n",out_path);return 1;}
+    size_t w=fwrite(dst,1,(size_t)len,fo); const int ce=fclose(fo); free(dst);
+    if(w!=(size_t)len||ce!=0){fprintf(stderr,"short write: %s\n",out_path);return 1;}   // 2.8.x (CLI-WRITE-1): a failed close too
     return 0;
 }
 #endif

@@ -11,6 +11,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   show the 2.7.x default profile and CM model 1 instead of the fast profile and CM model 2. Released one week after 2.7.1,
   an exception to the two-week rhythm by the maintainer's decision; every 2.8.0 gate was passed on the candidate before.
 
+- **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
+  of the output: exit 0 and, when the disk filled up, a truncated FILE in place of the original. Now exit 1, FILE not
+  created, the temporary file removed. A failed close is also an error in the default profile, `r` and the tuning-only
+  line-model path. The library was not affected. Claim `head_cli_write_fail` (`/dev/full` and a file-size limit, every profile).
+
 - **Level numbers (incompatible numbering, same bytes; TurboBench #78):** 1–8 = the fast profile (until 2.7.x 11–18),
   11–14 = the default profile (until 2.7.x 1–4), 21 = CM unchanged; no level (0) = 12, the bytes of 2.7.x level 2. The
   map is 1…10 ↔ 11…20 (TurboBench's `(lev + 10) % 20`): a 2.7.x level N writes the bytes of 2.8.0 level N±10. CLI:
