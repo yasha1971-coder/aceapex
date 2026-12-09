@@ -2147,7 +2147,7 @@ static int ax_cli_fast_compress(const char* in_path, const char* out_path, const
     FILE* fout = ax_cli_open_out(out_path); if (!fout) { fprintf(stderr, "Cannot write: %s\n", out_path); return 1; }
     fwrite(arc.data(), 1, (size_t)total, fout); if (ax_cli_close_out(fout, out_path)) return 1;
     uint64_t hv; memcpy(&hv, arc.data() + 28, 8);
-    fprintf(stderr, "  Profile:    fast level %d (min match %u, %s parse), %zu blocks of %u\n", ax_fast_level(level), P.mm, P.optimal ? "optimal" : P.mm == 16 ? "sparse-probe" : "greedy/lazy", blocks.size(), bs);
+    fprintf(stderr, "  Profile:    fast level %d (min match %u, %s parse), %zu blocks of %u\n", ax_fast_level(level), P.mm, P.p4 ? "distance-tier optimal" : P.optimal ? "optimal" : P.mm == 16 ? "sparse-probe" : "greedy/lazy", blocks.size(), bs);
     fprintf(stderr, "  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx\n", src_size, (long long)total, (double)src_size / (double)total);
     fprintf(stderr, "  Encode: %.2f MB/s  (%.3fs, %d threads)\n  XXH3:   %016llx\n", src_size / t_enc / 1e6, t_enc, threads, (unsigned long long)hv);
     return 0;
@@ -2641,7 +2641,7 @@ static int do_test(const char* in_path, int threads, int level=2) {
         }
         std::sort(ts.begin(), ts.end()); const double t_dec = ts.empty() ? 1 : ts[ts.size() / 2];
         fprintf(stderr,"\n  ====================================================\n  ACEAPEX FAST PROFILE TEST REPORT\n  ====================================================\n");
-        fprintf(stderr,"  Profile:    fast level %d (min match %u, %s parse), %zu blocks of %u\n", ax_fast_level(level), P.mm, P.optimal ? "optimal" : P.mm == 16 ? "sparse-probe" : "greedy/lazy", blocks.size(), bs);
+        fprintf(stderr,"  Profile:    fast level %d (min match %u, %s parse), %zu blocks of %u\n", ax_fast_level(level), P.mm, P.p4 ? "distance-tier optimal" : P.optimal ? "optimal" : P.mm == 16 ? "sparse-probe" : "greedy/lazy", blocks.size(), bs);
         fprintf(stderr,"  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n", src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size);
         fprintf(stderr,"  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.4fs median of %d, min %.4fs, %d threads)\n", src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, reps, ts.empty() ? 0.0 : ts[0], ax_decode_budget(threads, src_size));
         fprintf(stderr,"  Status: %s\n  ====================================================\n", ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
@@ -2855,7 +2855,7 @@ int main(int argc, char** argv) {
             "  %s d --in <f.aet> --out <f> [--max-out BYTES]   (--in -: stdin; --out - or -c: streaming decode to stdout)\n  %s t --in <f> [--threads N]\n"
             "  %s r --in <f.aet> --out <f> --region OFFSET LENGTH   (bytes of the original)\n"
             "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n"
-            "  c, t: --level N (1-8 fast, 11-14 default, 21 CM, 22 BWT; none = 12) or --profile fast|default|cm|bwt [--level k]\n",
+            "  c, t: --level N (1-9 fast, 11-14 default, 21 CM, 22 BWT; none = 12) or --profile fast|default|cm|bwt [--level k]\n",
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
@@ -2872,11 +2872,11 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"bwt")) bwt=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm, bwt)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
-    // 2.8.0 level numbers (TurboBench #78; ax_level_internal in ax_fast_glue.h): --level N is the library's level - 1..8 the
+    // 2.8.0 level numbers (TurboBench #78; ax_level_internal in ax_fast_glue.h): --level N is the library's level - 1..9 the
     // fast profile, 11..14 the default profile, 21 CM, none = 12. With --profile, --level k is the profile's k-th level:
-    // fast 1..8 (= library 1..8), default 1..4 (= library 11..14), cm 1 (= 21), bwt 1 (= 22). AX_PROFILE=fast (tuning builds) = --profile fast.
+    // fast 1..9 (= library 1..9), default 1..4 (= library 11..14), cm 1 (= 21), bwt 1 (= 22). AX_PROFILE=fast (tuning builds) = --profile fast.
     { const char* e = ax_getenv("AX_PROFILE"); if (e && !strcmp(e,"fast")) fast=true; }
-    if (fast) { if (!lvset || level == 0) level = 1; if (level < 1 || level > 8) { fprintf(stderr,"--profile fast has levels 1..8\n"); return 1; } }
+    if (fast) { if (!lvset || level == 0) level = 1; if (level < 1 || level > 9) { fprintf(stderr,"--profile fast has levels 1..9\n"); return 1; } }
     else if (dflt) { if (!lvset || level == 0) level = 12; else if (level >= 1 && level <= 4) level += 10; else if (level < 11 || level > 14) { fprintf(stderr,"--profile default has levels 1..4\n"); return 1; } }
     else if (cm) { if (level == 0 || level == 1) level = 21; else if (level != 21) { fprintf(stderr,"--profile cm has level 1 only\n"); return 1; } }
     else if (bwt) { if (level == 0 || level == 1) level = 22; else if (level != 22) { fprintf(stderr,"--profile bwt has level 1 only\n"); return 1; } }   // BWT (2.8.0) = library level 22

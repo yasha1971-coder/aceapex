@@ -12,6 +12,7 @@
 //     6       12      optimal parse                   48.9 %
 //     7        8      optimal parse                   41.8 %
 //     8        5      optimal parse                   39.2 %
+//     9        5      optimal + distance tiers        42.5 %  (FASTP4, 2.8.x: enc_p4 below; matches <= 32 B, decoder A)
 //
 // Level 1 uses enc_sparse (below): probes every 3 bytes, table positions every 2nd (coprime strides), backward extension;
 // results/hwenc2-2026-10-28-8201fb2.log: silesia 61.21 % at 482 MB/s against the greedy + lazy parse's 61.35 % at 25.8 MB/s,
@@ -33,12 +34,12 @@ enum : uint32_t { LL_EXT = 63, ML_EXT = 63, D_MAX = (1u << 20) - 1, WIN = AXF_BL
 static const double LAMBDA = 2.0;        // optimal parse: decode cost of a token, in bytes
 static const int    DEPTH_GREEDY = 64, DEPTH_OPT = 512;
 
-struct Params { uint32_t mm; int depth; bool lazy, optimal; };
-// fast-profile level 1..8 -> parameters; 0 = unknown level
+struct Params { uint32_t mm; int depth; bool lazy, optimal, p4; };
+// fast-profile level 1..9 -> parameters; 0 = unknown level. Level 9 (FASTP4) = the level-8 parse re-solved by enc_p4.
 static inline bool level_params(int level, Params& p) {
-    static const uint32_t MM[8] = {16, 12, 8, 5, 16, 12, 8, 5};
-    if (level < 1 || level > 8) return false;
-    p.mm = MM[level - 1]; p.optimal = level >= 5; p.lazy = true; p.depth = p.optimal ? DEPTH_OPT : DEPTH_GREEDY;
+    static const uint32_t MM[9] = {16, 12, 8, 5, 16, 12, 8, 5, 5};
+    if (level < 1 || level > 9) return false;
+    p.mm = MM[level - 1]; p.optimal = level >= 5; p.lazy = true; p.depth = p.optimal ? DEPTH_OPT : DEPTH_GREEDY; p.p4 = level == 9;
     return true;
 }
 // bytes a block of n input bytes can take in the worst case. Every token carries a match of at least mm >= 4 bytes, so
@@ -49,8 +50,13 @@ static inline size_t enc_bound(size_t n, uint32_t mm) {
     return AXF_BHDR + AXF_PAD + n + n / 32 + 16;
 }
 
+struct P4Choices { uint32_t d[3]; uint8_t l[3]; };            // enc_p4: the best match per distance tier at one position
+struct P4Score { int32_t cost, work, end; };
+struct P4Move { int32_t previous, start, distance; };
 struct Enc { std::vector<uint32_t> head, chain; std::vector<uint32_t> bl, bd; std::vector<double> price; std::vector<uint32_t> from, mlen, mdist;
-             std::vector<uint32_t> stab, stok; std::vector<uint8_t> slit, sext; std::vector<uint8_t> out; };
+             std::vector<uint32_t> stab, stok; std::vector<uint8_t> slit, sext; std::vector<uint8_t> out;
+             std::vector<uint32_t> ms, ml, md;                                      // the optimal parse, last match first
+             std::vector<P4Choices> pch; std::vector<int32_t> phead, plink; std::vector<P4Score> pcost; std::vector<P4Move> ptrace; };
 
 // little-endian on every host (axf_le32/64 in ax_fast.h): the hash keys, the 8-byte XOR compares (ctz counts matching
 // bytes from the lower address, clz from the higher one) and every written field give the same archive bytes on
@@ -227,8 +233,9 @@ static size_t enc_sparse(const uint8_t* in, uint32_t n, uint8_t* out, const Para
     return (size_t)(p - out);
 }
 
-// optimal parse: the longest match at every position (depth DEPTH_OPT), then a forward DP over the block
-static size_t enc_optimal(const uint8_t* in, uint32_t n, uint8_t* out, const Params& P, Enc& e, Out& o) {
+// optimal parse: the longest match at every position (depth DEPTH_OPT), then a forward DP over the block; the matches go
+// to e.ms / e.ml / e.md (start, length, distance), last match first
+static void opt_parse(const uint8_t* in, uint32_t n, const Params& P, Enc& e) {
     const uint32_t HB = 16, HN = 1u << HB, mm = P.mm; e.head.assign(HN, 0xffffffffu); e.chain.assign(n + 1, 0xffffffffu);
     auto H = [&](uint32_t p) { return (rd32(in + p) * 0x9E3779B1u) >> (32 - HB); };
     e.bl.assign(n + 1, 0); e.bd.assign(n + 1, 0);
@@ -263,8 +270,14 @@ static size_t enc_optimal(const uint8_t* in, uint32_t n, uint8_t* out, const Par
         for (uint32_t l = mm; l <= top; l++) { const uint32_t j = i + l; if (c < e.price[j]) { e.price[j] = c; e.from[j] = i; e.mlen[j] = l; e.mdist[j] = e.bd[i]; } }
         if (L > AXF_COPY) { const uint32_t j = i + L; if (c < e.price[j]) { e.price[j] = c; e.from[j] = i; e.mlen[j] = L; e.mdist[j] = e.bd[i]; } }
     }
-    std::vector<uint32_t> ms, ml, md;
+    std::vector<uint32_t>& ms = e.ms; std::vector<uint32_t>& ml = e.ml; std::vector<uint32_t>& md = e.md;
+    ms.clear(); ml.clear(); md.clear();
     for (uint32_t j = n; j > 0; ) { const uint32_t i = e.from[j]; if (e.mlen[j]) { ms.push_back(i); ml.push_back(e.mlen[j]); md.push_back(e.mdist[j]); } j = i; }
+}
+static size_t enc_optimal(const uint8_t* in, uint32_t n, uint8_t* out, const Params& P, Enc& e, Out& o) {
+    const uint32_t mm = P.mm;
+    opt_parse(in, n, P, e);
+    const std::vector<uint32_t>& ms = e.ms; const std::vector<uint32_t>& ml = e.ml; const std::vector<uint32_t>& md = e.md;
     o.tok.reserve(ms.size());
     uint32_t anchor = 0;
     for (size_t k = ms.size(); k-- > 0; ) {
@@ -276,8 +289,148 @@ static size_t enc_optimal(const uint8_t* in, uint32_t n, uint8_t* out, const Par
     return o.write(out, n - anchor);
 }
 
+// ---- level 9 (FASTP4, 2.8.x): the level-8 parse, re-solved with distance tiers ---------------------------------------
+// Port of the HW prototype (hw-apex-bench codex/fast2-step10 a55c472, fast2-step5 reparse.py --cap-only, step6 optimal.cpp,
+// step9 reparse_source.py, step10 distance_source.py + distance_choices.h; HW-FAST2-11: silesia 42.474 %, D at par with
+// misa77 3). Same format and decoder as levels 1-8 (min match 5); only the parse differs:
+//  1. the level-8 optimal parse (opt_parse); every match is cut into pieces of at most 32 bytes (a rest below 5 bytes takes
+//     5 - rest bytes from the last full piece), so each position inside a piece offers (piece end - position, distance);
+//  2. every position p >= 64 also probes a hash chain (19-bit hash of 5 bytes, 8 candidates, sources at least 64 back,
+//     matches at most 32 bytes) and keeps the longest match of each distance tier: <= 32 KiB, <= 256 KiB, farther;
+//  3. a forward DP prices a parse as 4 x stored bytes + W x branch units + PEN x tier per match (W = 4, PEN = 4): one unit
+//     per token, one more for a literal run of 17..32 bytes, two for 33..62, three for >= 63 (an extension). Ties: fewer
+//     units, then the later end. The parse is written as v3 tokens (matches <= 32 bytes: never an escaped length).
+enum : int { P4_MM = 5, P4_MAX = 32, P4_SCALE = 4, P4_W = 4, P4_PEN = 4, P4_INF = 1 << 29, P4_PERIOD = 255, P4_HB = 19, P4_PROBES = 8 };
+static inline int p4_tier(uint32_t d) { return (d > (32u << 10)) + (d > (256u << 10)); }
+static inline void p4_add(P4Choices& c, uint32_t len, uint32_t d) {
+    if (len < (uint32_t)P4_MM) return;
+    const int t = p4_tier(d);
+    if (len > c.l[t] || (len == c.l[t] && d < c.d[t])) { c.l[t] = (uint8_t)len; c.d[t] = d; }
+}
+static inline bool p4_better(const P4Score& a, const P4Score& b) {
+    if (a.cost != b.cost) return a.cost < b.cost;
+    if (a.work != b.work) return a.work < b.work;
+    return a.end > b.end;
+}
+static inline P4Score p4_best(const P4Score& a, const P4Score& b) { return p4_better(a, b) ? a : b; }
+static inline P4Score p4_shift(const P4Score& s, int cost, int work = 0) { return s.end < 0 ? s : P4Score{s.cost + cost, s.work + work, s.end}; }
+static const P4Score P4_NONE = {P4_INF, P4_INF, -1};
+// monotone window of the best start for a literal run in a length range (at most 31 live entries; ring of 64)
+struct P4Window {
+    P4Score q[64]; unsigned h = 0, t = 0;
+    void extend(const P4Score& s, int first) {
+        if (s.end >= 0) { while (t != h && p4_better(s, q[(t - 1) & 63])) t--; q[t++ & 63] = s; }
+        while (t != h && q[h & 63].end < first) h++;
+    }
+    P4Score minimum() const { return t == h ? P4_NONE : q[h & 63]; }
+};
+// literal runs of >= 63 bytes: the best start per (end mod 255), a segment tree over the 255 remainders
+struct P4Rem {
+    P4Score tree[512];
+    P4Rem() { for (auto& x : tree) x = P4_NONE; }
+    void add(const P4Score& s) {
+        if (s.end < 0) return;
+        int node = 256 + s.end % P4_PERIOD;
+        if (!p4_better(s, tree[node])) return;
+        tree[node] = s;
+        while ((node /= 2) > 0) tree[node] = p4_best(tree[2 * node], tree[2 * node + 1]);
+    }
+    P4Score minimum(int first, int stop) const {
+        P4Score s = P4_NONE;
+        for (first += 256, stop += 256; first < stop; first /= 2, stop /= 2) {
+            if (first % 2) s = p4_best(s, tree[first++]);
+            if (stop % 2) s = p4_best(s, tree[--stop]);
+        }
+        return s;
+    }
+};
+static size_t enc_p4(const uint8_t* in, uint32_t n32, uint8_t* out, const Params& P, Enc& e) {
+    const int n = (int)n32;
+    opt_parse(in, n32, P, e);
+    // 1. the capped stock matches
+    P4Choices zero; memset(&zero, 0, sizeof zero);
+    e.pch.assign((size_t)n + 1, zero); P4Choices* C = e.pch.data();
+    {   for (size_t k = e.ms.size(); k-- > 0; ) {
+            const int st = (int)e.ms[k], len = (int)e.ml[k]; const uint32_t d = e.md[k];
+            int q = st;
+            const int full = len > P4_MAX ? len / P4_MAX : 0, rest = len > P4_MAX ? len % P4_MAX : len;
+            auto piece = [&](int c) { for (int j = 0; j + P4_MM <= c; j++) p4_add(C[q + j], (uint32_t)(c - j), d); q += c; };
+            if (len <= P4_MAX) piece(len);
+            else if (rest > 0 && rest < P4_MM) { for (int f = 0; f < full - 1; f++) piece(P4_MAX); piece(P4_MAX - (P4_MM - rest)); piece(P4_MM); }
+            else { for (int f = 0; f < full; f++) piece(P4_MAX); if (rest) piece(rest); }
+        }
+    }
+    // 2. hash-chain probes, sources inserted 64 bytes behind the probe
+    e.phead.assign((size_t)1 << P4_HB, -1); e.plink.assign((size_t)n + 1, -1);
+    int32_t* head = e.phead.data(); int32_t* link = e.plink.data();
+    auto hash = [&](int p) { const uint64_t key = (uint64_t)rd32(in + p) | ((uint64_t)in[p + 4] << 32);
+                             return (uint32_t)((key * 0x9e3779b97f4a7c15ull) >> (64 - P4_HB)); };
+    for (int p = 64; p + P4_MM <= n; ++p) {
+        P4Choices& c = C[p];
+        const uint32_t ins = hash(p - 64); link[p - 64] = head[ins]; head[ins] = p - 64;
+        const int lim = std::min<int>(P4_MAX, n - p);
+        for (int q = head[hash(p)], probes = 0; q >= 0 && probes < P4_PROBES; q = link[q], ++probes) {
+            const uint32_t d = (uint32_t)(p - q);
+            // the chain runs in ascending distance: once the nearest tier holds a match of the limit, the rest are dominated
+            if (c.l[0] == (uint32_t)lim && c.d[0] <= d) break;
+            int l = 0;
+            for (; l + 8 <= lim; l += 8) { const uint64_t x = rd64(in + p + l) ^ rd64(in + q + l); if (x) { l += (int)(ctz64(x) >> 3); goto done; } }
+            while (l < lim && in[p + l] == in[q + l]) ++l;
+        done:
+            p4_add(c, (uint32_t)l, d);
+        }
+    }
+    // 3. the DP
+    e.pcost.assign((size_t)n + 1, P4_NONE); e.ptrace.assign((size_t)n + 1, P4Move{0, 0, 0});
+    P4Score* cost = e.pcost.data(); P4Move* trace = e.ptrace.data();
+    cost[0] = P4Score{0, 0, 0};
+    P4Window shortw, mediumw, widew; P4Rem longr; P4Score total = P4_NONE;
+    for (int p = 0; p <= n; ++p) {
+        total = p4_best(total, p4_shift(cost[p], P4_SCALE * (n - p)));
+        shortw.extend(p4_shift(cost[p], -P4_SCALE * p), p - 16);
+        if (p >= 17) { const int end = p - 17; mediumw.extend(p4_shift(cost[end], -P4_SCALE * end), p - 32); }
+        if (p >= 33) { const int end = p - 33; widew.extend(p4_shift(cost[end], -P4_SCALE * end), p - 62); }
+        if (p >= 63) { const int end = p - 63; longr.add(p4_shift(cost[end], -P4_SCALE * (end + end / P4_PERIOD))); }
+        if (p == n) continue;
+        const P4Choices& c = C[p];
+        if (c.l[0] < P4_MM && c.l[1] < P4_MM && c.l[2] < P4_MM) continue;
+        P4Score from = p4_best(shortw.minimum(), p4_shift(mediumw.minimum(), P4_W, 1));
+        from = p4_best(from, p4_shift(widew.minimum(), 2 * P4_W, 2));
+        if (p >= 63) {   // literal extension bytes = 1 + floor((p - previous - 63) / 255)
+            const int split = (p - 63) % P4_PERIOD + 1;
+            const P4Score lr = p4_best(longr.minimum(0, split), p4_shift(longr.minimum(split, P4_PERIOD), -P4_SCALE));
+            from = p4_best(from, p4_shift(lr, P4_SCALE * (1 + (p - 63) / P4_PERIOD) + 3 * P4_W, 3));
+        }
+        if (from.end < 0) continue;   // cannot happen: the start of the block is always reachable
+        const P4Score tok = p4_shift(from, P4_SCALE * (p + 4) + P4_W, 1);
+        int covered = P4_MM - 1;
+        for (int t = 0; t < 3; ++t) {
+            const int len = c.l[t];
+            for (int l = covered + 1; l <= len; ++l) {
+                const int end = p + l; const P4Score cand{tok.cost + P4_PEN * t, tok.work, end};
+                if (!p4_better(cand, cost[end])) continue;
+                cost[end] = cand; trace[end] = P4Move{from.end, p, (int32_t)c.d[t]};
+            }
+            covered = std::max(covered, len);
+        }
+    }
+    // 4. the block: walk back from the best end, then write the tokens in order
+    std::vector<uint32_t>& stk = e.ms; stk.clear();
+    for (int end = total.end; end > 0; end = trace[end].previous) stk.push_back((uint32_t)end);
+    Out o; o.tok.reserve(stk.size()); o.lit.reserve(n32);
+    for (size_t k = stk.size(); k-- > 0; ) {
+        const P4Move& m = trace[stk[k]];
+        o.lit.insert(o.lit.end(), in + m.previous, in + m.start);
+        o.put((uint32_t)(m.start - m.previous), stk[k] - (uint32_t)m.start, (uint32_t)m.distance, P4_MM);
+    }
+    const int last = total.end < 0 ? 0 : total.end;
+    o.lit.insert(o.lit.end(), in + last, in + n);
+    return o.write(out, (uint32_t)(n - last));
+}
+
 // one block -> out (at least enc_bound(n, P.mm) bytes); returns the block's size, pad included
 static size_t enc_block(const uint8_t* in, uint32_t n, uint8_t* out, const Params& P, Enc& e) {
+    if (P.p4) return enc_p4(in, n, out, P, e);
     if (!P.optimal && P.mm == 16) return enc_sparse(in, n, out, P, e);
     Out o; o.lit.reserve(n); o.tok.reserve(n / 8 + 1);
     return P.optimal ? enc_optimal(in, n, out, P, e, o) : enc_greedy(in, n, out, P, e, o);
