@@ -4,6 +4,20 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.8.x, after 2.8.0)
+
+- **Fast level 9 (FASTP4):** the level-8 parse re-solved for decode speed - matches cut to at most 32 bytes, a hash
+  chain per position for the best match of each distance tier (≤ 32 KiB, ≤ 256 KiB, farther), a DP over stored bytes,
+  branch units and a penalty per tier. Same format (header version 3, min match 5) and decoder: every reader decodes it.
+  Port of the HW prototype (hw-apex-bench fast2-step10 a55c472): the same archive bytes on silesia, enwik8 and the judge's
+  6 MB mix. Levels 1–8 write the same bytes as before. Public level 9 was not a fast level until now (it wrote the
+  default profile).
+- **Decoder A (C++ library, x86-64 with AVX2, min match 5 = levels 4, 8, 9):** groups of 4 tokens with one 16-byte literal
+  and one 32-byte match copy (blocks without matches above 32 bytes) or with second copies (other blocks), picked per
+  block; the bytes are those of `axf_dec_block`, which the C99 and Python readers, other CPUs and `ACEAPEX_FAST_DEC=scalar`
+  (CLI) use. Claims `head_fastp4_*` (round trip, pinned level-9 bytes, scalar = default decode, differential fuzzing of
+  both group paths against `axf_dec_block` under ASan/UBSan with a negative control).
+
 ## v2.8.0 — unreleased
 
 - **Level numbers (incompatible numbering, same bytes; TurboBench #78):** 1–8 = the fast profile (until 2.7.x 11–18),

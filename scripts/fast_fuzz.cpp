@@ -25,7 +25,7 @@ int main(int argc, char** argv) {
     while (now() - t0 < T) {
         uint32_t n = (uint32_t)(rng() % 81921); if (rng() % 8 == 0) n = (uint32_t)(rng() % 300); if (n > fn) n = (uint32_t)fn; if (!n) n = 1;
         const size_t off = fn > n ? rng() % (fn - n) : 0;
-        const int lvl = 1 + (int)(rng() % 8);
+        const int lvl = 1 + (int)(rng() % 9);   // 1..9 (9: FASTP4, 2.8.x)
         std::vector<uint8_t> z(aceapex_compress_bound(n));
         const int64_t zs = aceapex_compress(in.data() + off, n, z.data(), z.size(), lvl, 1);
         if (zs <= 0) { printf("COMPRESS FAILED n=%u lvl=%d\n", n, lvl); return 2; }
@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
             if (ok) accepted++; else rejected++;
         }
     }
-    printf("head_fast_fuzz\tpass\t%llu valid archives (levels 11..18, exact buffers, block decoder and library), %llu mutants: %llu rejected, %llu decoded to the declared size; no ASan/UBSan report in %.0f s\n",
+    printf("head_fast_fuzz\tpass\t%llu valid archives (levels 1..9, exact buffers, block decoder and library), %llu mutants: %llu rejected, %llu decoded to the declared size; no ASan/UBSan report in %.0f s\n",
            (unsigned long long)seeds, (unsigned long long)mutants, (unsigned long long)rejected, (unsigned long long)accepted, now() - t0);
     return 0;
 }
