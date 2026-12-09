@@ -17,6 +17,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   block; the bytes are those of `axf_dec_block`, which the C99 and Python readers, other CPUs and `ACEAPEX_FAST_DEC=scalar`
   (CLI) use. Claims `head_fastp4_*` (round trip, pinned level-9 bytes, scalar = default decode, differential fuzzing of
   both group paths against `axf_dec_block` under ASan/UBSan with a negative control).
+- **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
+  of the output: exit 0 and, when the disk filled up, a truncated FILE in place of the original. Now exit 1, FILE not
+  created, the temporary file removed. A failed close is also an error in the default profile, `r` and the tuning-only
+  line-model path. The library was not affected. Claim `head_cli_write_fail` (`/dev/full` and a file-size limit, every profile).
 
 ## v2.8.0 — unreleased
 
