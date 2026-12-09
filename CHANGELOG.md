@@ -4,17 +4,15 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## v2.8.0 — 2026-12-09 (released early, as a fix)
-
-- **Why now, not on 18.12:** TurboBench's plugin already uses the 2.8.0 level numbers (TurboBench #78), and since
-  2026-12-08 its aceapex submodule follows `main`, which held 2.7.1: under "aceapex 1 / 3 / 21" the TurboBench tables would
-  show the 2.7.x default profile and CM model 1 instead of the fast profile and CM model 2. Released one week after 2.7.1,
-  an exception to the two-week rhythm by the maintainer's decision; every 2.8.0 gate was passed on the candidate before.
+## v2.8.0 — 2026-12-18
 
 - **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
   of the output: exit 0 and, when the disk filled up, a truncated FILE in place of the original. Now exit 1, FILE not
   created, the temporary file removed. A failed close is also an error in the default profile, `r` and the tuning-only
   line-model path. The library was not affected. Claim `head_cli_write_fail` (`/dev/full` and a file-size limit, every profile).
+  If you decompressed fast-profile archives (2.7.x levels 11–18) with `aceapex d --out FILE` of 2.4.0–2.7.1 onto a disk
+  that filled up or under a file-size limit, check those files: `aceapex d --in A.aet --out - | cmp - FILE` (decompression
+  to stdout checks XXH3 and reports a failed write with a non-zero exit status, in 2.4.0 and later).
 
 - **Level numbers (incompatible numbering, same bytes; TurboBench #78):** 1–8 = the fast profile (until 2.7.x 11–18),
   11–14 = the default profile (until 2.7.x 1–4), 21 = CM unchanged; no level (0) = 12, the bytes of 2.7.x level 2. The
