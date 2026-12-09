@@ -23,10 +23,10 @@
 #define QF_C1 1
 #endif
 #ifndef QF_C2
-#define QF_C2 1
+#define QF_C2 0                           // step 1 measured slower (x0.97); off
 #endif
 #ifndef QF_C5
-#define QF_C5 1
+#define QF_C5 0                           // step 1 measured slower (x0.99); off
 #endif
 namespace crown2h23 {
 namespace {
