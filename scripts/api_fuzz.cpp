@@ -1,4 +1,4 @@
-// api_fuzz.cpp - corrupted archives through the C API, every profile (default levels 1-3, fast levels 11-18), under
+// api_fuzz.cpp - corrupted archives through the C API, every profile (default levels 11-13, fast levels 1-9), under
 // ASan+UBSan (FREEZE-2 a). Seeds: seeded text, DNA lines, zeros, random, short periods and a mix, 1 B .. 2.3 MiB.
 // Mutants: bit flips, byte overwrites, truncation, extension, header field edits, zero runs. For each mutant:
 //   1) aceapex_decompress_mt into a heap buffer of exactly the size the header claims (<= 64 MiB): ASan sees any byte
@@ -41,7 +41,7 @@ struct Sink { const std::vector<uint8_t>* want; size_t pos; bool diff; };
 static int wr(void* c, const void* b, size_t n) { Sink* s = (Sink*)c; if (s->pos + n > s->want->size() || memcmp(s->want->data() + s->pos, b, n)) s->diff = true; s->pos += n; return 0; }
 struct Stat { long total = 0, err = 0, ok = 0, silent = 0, vok = 0, verr = 0, vsilent = 0, bad = 0, xok = 0, xerr = 0, xsilent = 0; };
 int main(int argc, char** argv) {
-    static const int levels[] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 21, 22};   // 2.8.0 numbers: 11-13 default, 1-8 fast   // 21: the CM profile (header version 4, 2.7.0)   // 22: BWT (version 5, 2.8.0)
+    static const int levels[] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 21, 22};   // 2.8.0 numbers: 11-13 default, 1-9 fast (9: FASTP4, 2.8.x)   // 21: the CM profile (header version 4, 2.7.0)   // 22: BWT (version 5, 2.8.0)
     static const size_t sizes[] = {1, 7, 80, 300, 4096, 70000, 300000, 1048577, 2300000};
     if (argc > 1 && !strcmp(argv[1], "control")) {
         std::vector<uint8_t> in = gen(0, 300000), z(aceapex_compress_bound(in.size()));
@@ -54,10 +54,10 @@ int main(int argc, char** argv) {
     const int secs = argc > 1 ? atoi(argv[1]) : 60; if (argc > 2) rs ^= strtoull(argv[2], 0, 10) * 0x9E3779B97F4A7C15ull;
     Stat st[4]; const time_t t0 = time(nullptr); long seeds = 0;
     bool bwt = false; { uint8_t a[16] = {1, 2, 3}, z[512]; bwt = aceapex_compress(a, sizeof a, z, sizeof z, 22, 1) > 0; }   // level 22 in this build?
-    const int nlev = bwt ? 13 : 12;
+    const int nlev = bwt ? 14 : 13;
     while (time(nullptr) - t0 < secs) {
-        const int lv = levels[rnd() % nlev], prof = lv == 22 ? 3 : lv >= 21 ? 2 : lv <= 8; size_t n = sizes[rnd() % 9];
-        if (lv >= 5 && lv <= 8 && n > (256u << 10)) n = 256u << 10;
+        const int lv = levels[rnd() % nlev], prof = lv == 22 ? 3 : lv >= 21 ? 2 : lv <= 9; size_t n = sizes[rnd() % 9];
+        if (lv >= 5 && lv <= 9 && n > (256u << 10)) n = 256u << 10;
         if (lv >= 21 && n > (64u << 10)) n = 64u << 10;    // the CM encoder codes 5-7 model passes: a seed within the time budget under ASan   // the optimal parse (15-18) is slow on some inputs under ASan: keep a seed within the time budget
         const std::vector<uint8_t> in = gen((int)(rnd() % 6), n);
         std::vector<uint8_t> z(aceapex_compress_bound(n));
