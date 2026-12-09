@@ -4,6 +4,13 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.8.x, after 2.8.0)
+
+- **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
+  of the output: exit 0 and, when the disk filled up, a truncated FILE in place of the original. Now exit 1, FILE not
+  created, the temporary file removed. A failed close is also an error in the default profile, `r` and the tuning-only
+  line-model path. The library was not affected. Claim `head_cli_write_fail` (`/dev/full` and a file-size limit, every profile).
+
 ## v2.8.0 — unreleased
 
 - **Level numbers (incompatible numbering, same bytes; TurboBench #78):** 1–8 = the fast profile (until 2.7.x 11–18),

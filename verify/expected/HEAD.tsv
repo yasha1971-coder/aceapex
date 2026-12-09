@@ -120,6 +120,7 @@ head_armv7_cdecoder_conf	always
 head_armv7_cli_roundtrip	always
 head_cli_stdin	always
 head_cli_atomic	always
+head_cli_write_fail	always
 head_portability	always
 head_fast_cli_roundtrip	always
 head_fast_fixture_encode	always
