@@ -136,6 +136,7 @@ head_region_200	always
 head_cm_model_verbatim	always
 head_cm2_model_verbatim	always
 head_cm3_model_verbatim	always
+head_cm4_model_verbatim	always
 head_cm_roundtrip	always
 head_cm_reject	always
 head_cm_reject_control	always

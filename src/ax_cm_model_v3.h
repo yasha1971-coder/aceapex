@@ -74,6 +74,11 @@
 #error "ax_cm_model_v3.h: S2 already defined with another value (model v1 file)"
 #endif
 namespace axcm_snap_v3 {
+#if defined(_WIN32)
+// MinGW / MSVC runtimes have no C11 aligned_alloc: the snapshot's HAlloc (rev 64) then takes plain malloc - its 2 MiB alignment
+// only serves transparent huge pages, which a Windows build never asks for (madvise is Linux-only there); free() matches malloc
+static inline void* aligned_alloc(size_t, size_t n) { return malloc(n); }
+#endif
 #pragma push_macro("main")
 #undef main
 #define main axcm_snapshot_v3_main

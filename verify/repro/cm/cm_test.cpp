@@ -113,7 +113,7 @@ static std::vector<Mut> mutants(const std::vector<uint8_t>& z) {
     const uint32_t nb = axc::rd32(z.data() + 24), bs = axc::rd32(z.data() + 20); const size_t head = 68 + 8 * ((size_t)nb + 1);
     std::vector<uint8_t> a;
     a = z; put32(a, 36, 3); add("profile != 2", false, a);
-    a = z; a[48] = 3; add("model_version 3 (unknown; 2.8.0 reads 1 and 2)", false, a);
+    a = z; a[48] = 5; add("model_version 5 (unknown; 2.9.0 reads 1 to 4)", false, a);
     a = z; a[49] = 21; add("model_hb != the version's", false, a);
     a = z; a[50] = 1; add("reserved u16 != 0", false, a);
     a = z; a[60] = 1; add("reserved u64 != 0", false, a);

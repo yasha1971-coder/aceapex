@@ -3,6 +3,7 @@
 #   head_cm_model_verbatim    the snapshot part of src/ax_cm_model.h is byte for byte the file named in verify/cm/model.sha256
 #   head_cm2_model_verbatim   the same for model 2: src/ax_cm_model_v2.h against verify/cm/model_v2.sha256 (2.8.0)
 #   head_cm3_model_verbatim   the same for model 3: src/ax_cm_model_v3.h against verify/cm/model_v3.sha256 (2.9.0)
+#   head_cm4_model_verbatim   the same for model 4 (level 23): src/ax_cm_model_v4.h against verify/cm/model_v4.sha256 (2.9.0)
 #   head_cm_roundtrip         C API on 28 inputs (verify/repro/cm/cm_test.cpp api)
 #   head_cm_reject            one mutant per refusal rule -> ACEAPEX_ERR_DATA (cm_test reject)
 #   head_cm_reject_control    negative control: -DAX_CM_HDR_NO_CHECK lets the memory rules' mutants through
@@ -41,6 +42,13 @@ s=open('src/ax_cm_model_v3.h','rb').read(); a=s.index(b'(verbatim) ====\n')+len(
 import hashlib; print(hashlib.sha256(s[a:b]+b'\n').hexdigest())" 2>/dev/null)
 [ -n "$want3" ] && [ "$got3" = "$want3" ] && printf 'head_cm3_model_verbatim\tpass\tsnapshot part of src/ax_cm_model_v3.h = %s… (%s)\n' "${got3:0:16}" "$(sed -n 2p verify/cm/model_v3.sha256)" \
   || printf 'head_cm3_model_verbatim\tfail\tsnapshot sha256 %s, recorded %s\n' "${got3:0:16}" "${want3:0:16}"
+# model 4 (2.9.0, level 23): the snapshot part of src/ax_cm_model_v4.h (xqbpb cmlite2 014f0db; the file ends with a newline)
+want4=$(head -1 verify/cm/model_v4.sha256 2>/dev/null | cut -c1-64)
+got4=$(python3 -c "
+s=open('src/ax_cm_model_v4.h','rb').read(); a=s.index(b'(verbatim) ====\n')+len(b'(verbatim) ====\n'); b=s.index(b'\n// ==== END')
+import hashlib; print(hashlib.sha256(s[a:b]+b'\n').hexdigest())" 2>/dev/null)
+[ -n "$want4" ] && [ "$got4" = "$want4" ] && printf 'head_cm4_model_verbatim\tpass\tsnapshot part of src/ax_cm_model_v4.h = %s… (%s)\n' "${got4:0:16}" "$(sed -n 2p verify/cm/model_v4.sha256)" \
+  || printf 'head_cm4_model_verbatim\tfail\tsnapshot sha256 %s, recorded %s\n' "${got4:0:16}" "${want4:0:16}"
 F="-std=c++17 -O2 -DACEAPEX_ENV_TUNING -DACEAPEX_CM_MEM_LIMIT=(176ull<<20) -Isrc"   # 2.9.0: model 3 needs 150.4 MiB + its block buffers (default limit 176 MiB)
 if $CXX $F verify/repro/cm/cm_test.cpp -o $T/cm_test -lzstd -lpthread 2>$T/b.err && $CXX $F -DAX_CM_HDR_NO_CHECK verify/repro/cm/cm_test.cpp -o $T/cm_ctl -lzstd -lpthread 2>>$T/b.err; then
   for m in api reject mem; do o=$($T/cm_test $m 2>&1); l=$(echo "$o" | grep -m1 '^head_cm_'); n=$([ $m = api ] && echo head_cm_roundtrip || ([ $m = reject ] && echo head_cm_reject || echo head_cm_memlimit))
@@ -64,11 +72,12 @@ while IFS=$'\t' read -r name inp osha asha bs model; do case "$name" in \#*|"") 
   [ "$(sha256sum < $f | cut -c1-64)" = "$asha" ] || bad="$bad $name:archive-sha"
   env -i PATH="$PATH" $B d --in $f --out $T/$name.out >/dev/null 2>&1; [ "$(sha256sum < $T/$name.out 2>/dev/null | cut -c1-64)" = "$osha" ] || bad="$bad $name:decode"
   [ "$(sha256sum < $T/$inp | cut -c1-64)" = "$osha" ] || bad="$bad $name:gen.py"
-  if [ "$model" = 2 ]; then n2=$((n2+1)); E=""; [ "$bs" != "-" ] && E="ACEAPEX_BS=$bs"   # model 1: written by 2.7.x, read only since 2.8.0
-    env -i PATH="$PATH" $E $B c --in $T/$inp --out $T/$name.aet --profile cm --threads 2 >/dev/null 2>&1; [ "$(sha256sum < $T/$name.aet 2>/dev/null | cut -c1-64)" = "$asha" ] || bad="$bad $name:encode-bytes"
+  if [ "$model" = 3 ] || [ "$model" = 4 ]; then n2=$((n2+1)); E=""; [ "$bs" != "-" ] && E="ACEAPEX_BS=$bs"   # models 1, 2: written by 2.7.x / 2.8.0, read only since 2.9.0
+    cl=1; [ "$model" = 4 ] && cl=2   # --profile cm --level 1 = library 21 (model 3), 2 = library 23 (model 4)
+    env -i PATH="$PATH" $E $B c --in $T/$inp --out $T/$name.aet --profile cm --level $cl --threads 2 >/dev/null 2>&1; [ "$(sha256sum < $T/$name.aet 2>/dev/null | cut -c1-64)" = "$asha" ] || bad="$bad $name:encode-bytes"
   else n1=$((n1+1)); fi
 done < verify/fixtures/cm/manifest.tsv
-[ -z "$bad" ] && [ $n -gt 0 ] && printf 'head_cm_fixtures\tpass\t%d version-4 archives decode to their inputs (%d of model 1, written by 2.7.x; %d of model 2) and the encoder writes the model-2 bytes again (%s)\n' $n $n1 $n2 "$(uname -sm)" \
+[ -z "$bad" ] && [ $n -gt 0 ] && printf 'head_cm_fixtures\tpass\t%d version-4 archives decode to their inputs (%d of models 1 and 2, written by 2.7.x and 2.8.0; %d of models 3 and 4) and the encoder writes the model-3 (level 21) and model-4 (level 23) bytes again (%s)\n' $n $n1 $n2 "$(uname -sm)" \
   || printf 'head_cm_fixtures\tfail\t%s\n' "${bad:- no fixtures}"
 # C99 and Python refuse version 4
 if $CC -std=c99 -O2 -Ic -o $T/axdec c/axdec.c c/aceapex_decode.c -lzstd 2>/dev/null; then
