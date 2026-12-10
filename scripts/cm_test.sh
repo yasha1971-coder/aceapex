@@ -41,7 +41,7 @@ s=open('src/ax_cm_model_v3.h','rb').read(); a=s.index(b'(verbatim) ====\n')+len(
 import hashlib; print(hashlib.sha256(s[a:b]+b'\n').hexdigest())" 2>/dev/null)
 [ -n "$want3" ] && [ "$got3" = "$want3" ] && printf 'head_cm3_model_verbatim\tpass\tsnapshot part of src/ax_cm_model_v3.h = %s… (%s)\n' "${got3:0:16}" "$(sed -n 2p verify/cm/model_v3.sha256)" \
   || printf 'head_cm3_model_verbatim\tfail\tsnapshot sha256 %s, recorded %s\n' "${got3:0:16}" "${want3:0:16}"
-F="-std=c++17 -O2 -DACEAPEX_ENV_TUNING -DACEAPEX_CM_MEM_LIMIT=(64ull<<20) -Isrc"
+F="-std=c++17 -O2 -DACEAPEX_ENV_TUNING -DACEAPEX_CM_MEM_LIMIT=(176ull<<20) -Isrc"   # 2.9.0: model 3 needs 150.4 MiB + its block buffers (default limit 176 MiB)
 if $CXX $F verify/repro/cm/cm_test.cpp -o $T/cm_test -lzstd -lpthread 2>$T/b.err && $CXX $F -DAX_CM_HDR_NO_CHECK verify/repro/cm/cm_test.cpp -o $T/cm_ctl -lzstd -lpthread 2>>$T/b.err; then
   for m in api reject mem; do o=$($T/cm_test $m 2>&1); l=$(echo "$o" | grep -m1 '^head_cm_'); n=$([ $m = api ] && echo head_cm_roundtrip || ([ $m = reject ] && echo head_cm_reject || echo head_cm_memlimit))
     [ -n "$l" ] && echo "$l" || printf '%s\tfail\tno result line: %s\n' "$n" "$(echo "$o" | tail -1 | head -c 150)"; done

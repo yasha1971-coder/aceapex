@@ -9,7 +9,7 @@
 //   cm_test mem     head_cm_memlimit: peak live bytes of operator new during a 1-thread decode <= (model_kib + block_kib)
 //                   KiB + 2 MiB; an archive whose block_kib puts it over the limit is refused having allocated < 1 MiB in all
 //                   (the model, allocated in 4 MiB tables, never is). Control: -DAX_CM_HDR_NO_CHECK - the model is allocated
-// Build: g++ -std=c++17 -O2 -DACEAPEX_ENV_TUNING -DACEAPEX_CM_MEM_LIMIT='(64ull<<20)' -Isrc verify/repro/cm/cm_test.cpp -lzstd -lpthread
+// Build: g++ -std=c++17 -O2 -DACEAPEX_ENV_TUNING -DACEAPEX_CM_MEM_LIMIT='(176ull<<20)' -Isrc verify/repro/cm/cm_test.cpp -lzstd -lpthread
 #include "../../../src/aceapex_api.cpp"
 #include <atomic>
 #include <cstdio>
@@ -33,6 +33,25 @@ void operator delete(void* p) noexcept { acct_free(p); }
 void operator delete[](void* p) noexcept { acct_free(p); }
 void operator delete(void* p, size_t) noexcept { acct_free(p); }
 void operator delete[](void* p, size_t) noexcept { acct_free(p); }
+// 2.9.0 (V3EMBED-1): model 3's large tables (rev 64 HAlloc) come from aligned_alloc and go back through free, not through
+// operator new / delete - counted here too (a small table of live aligned blocks), so peak and sum cover the whole model
+extern "C" void __libc_free(void*);
+extern "C" void* __libc_memalign(size_t, size_t);
+static std::atomic_flag g_al_lock = ATOMIC_FLAG_INIT; static void* g_al_p[256]; static size_t g_al_n[256];
+extern "C" void* aligned_alloc(size_t al, size_t n) {
+    void* p = __libc_memalign(al, n); if (!p) return nullptr;
+    while (g_al_lock.test_and_set()) {}
+    for (int i = 0; i < 256; ++i) if (!g_al_p[i]) { g_al_p[i] = p; g_al_n[i] = n; break; }
+    g_al_lock.clear();
+    if (g_track.load()) { const size_t l = g_live.fetch_add(n) + n; size_t pk = g_peak.load(); while (l > pk && !g_peak.compare_exchange_weak(pk, l)) {}
+        size_t mr = g_maxreq.load(); while (n > mr && !g_maxreq.compare_exchange_weak(mr, n)) {} g_sum.fetch_add(n); }
+    return p; }
+extern "C" void free(void* p) {
+    if (p) { size_t n = 0; while (g_al_lock.test_and_set()) {}
+        for (int i = 0; i < 256; ++i) if (g_al_p[i] == p) { n = g_al_n[i]; g_al_p[i] = nullptr; break; }
+        g_al_lock.clear();
+        if (n && g_track.load()) g_live.fetch_sub(std::min(n, g_live.load())); }
+    __libc_free(p); }
 
 static uint64_t rs = 0x9E3779B97F4A7C15ull;
 static uint64_t rnd() { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs; }

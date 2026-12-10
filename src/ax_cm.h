@@ -45,7 +45,7 @@ constexpr uint8_t MODEL_VERSION = WRITE_VERSION;   // (name kept for the tests o
 // case: ModelX + stage 2 with m and the case-coded text at their bounds = 77.5 MiB). An API parameter:
 // -DACEAPEX_CM_MEM_LIMIT=<bytes>.
 #ifndef ACEAPEX_CM_MEM_LIMIT
-#define ACEAPEX_CM_MEM_LIMIT (176ull << 20)   // 2.9.0 (V3EMBED-1): model 3 = 150.4 MiB + block buffers (G1 47 pieces: at most 17.45 MiB); PROVISIONAL - Yakiv's decision pending
+#define ACEAPEX_CM_MEM_LIMIT (176ull << 20)   // 2.9.0 (word of Yakiv 10.12): model 3 = 150.4 MiB + block buffers (G1 47 pieces: at most 17.45 MiB) -> 176 MiB per thread; models 1, 2, 4 fit in 80
 #endif
 inline uint32_t model_kib(const Model* md = write_model()) { return (uint32_t)((md->model_bytes + 1023) / 1024); }
 // F_max(block_size): F with every stage on and m at the model's bound (docs/CM-1.md 3), in bytes
