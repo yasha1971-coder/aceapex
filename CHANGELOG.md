@@ -6,13 +6,23 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (2.8.x, after 2.8.0)
 
+- **Fast level 9 (FASTP4):** the level-8 parse re-solved for decode speed - matches cut to at most 32 bytes, a hash
+  chain per position for the best match of each distance tier (≤ 32 KiB, ≤ 256 KiB, farther), a DP over stored bytes,
+  branch units and a penalty per tier. Same format (header version 3, min match 5) and decoder: every reader decodes it.
+  Port of the HW prototype (hw-apex-bench fast2-step10 a55c472): the same archive bytes on silesia, enwik8 and the judge's
+  6 MB mix. Levels 1–8 write the same bytes as before. Public level 9 was not a fast level until now (it wrote the
+  default profile).
+- **Decoder A (C++ library, x86-64 with AVX2, min match 5 = levels 4, 8, 9):** groups of 4 tokens with one 16-byte literal
+  and one 32-byte match copy (blocks without matches above 32 bytes) or with second copies (other blocks), picked per
+  block; the bytes are those of `axf_dec_block`, which the C99 and Python readers, other CPUs and `ACEAPEX_FAST_DEC=scalar`
+  (CLI) use. Claims `head_fastp4_*` (round trip, pinned level-9 bytes, scalar = default decode, differential fuzzing of
+  both group paths against `axf_dec_block` under ASan/UBSan with a negative control).
 - **CLI file → file at several threads (CLI-MT-1):** `aceapex d --out FILE` maps the archive instead of reading it with one
   `fread`. On Linux with 2 or more decode threads it decodes straight into a shared mapping of the output (temporary) file
   instead of a buffer written by one `fwrite`. Space is reserved with `posix_fallocate`, except on tmpfs (ftruncate; a
   SIGBUS there removes the temporary file and exits 1). The file is still renamed only after the XXH3 matched. One thread,
   macOS and Windows keep the buffer path. pwrite of block ranges from the threads was measured first and does not scale
   (the inode lock serialises buffered writes to one file).
-
 - **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
   of the output: exit 0 and, when the disk filled up, a truncated FILE in place of the original. Now exit 1, FILE not
   created, the temporary file removed. A failed close is also an error in the default profile, `r` and the tuning-only

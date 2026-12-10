@@ -16,8 +16,9 @@ int64_t aceapex_compress(
     const void* src, size_t src_size,
     void*       dst, size_t dst_capacity,
     int         level,    /* 2.8.0 numbering (TurboBench #78; until 2.7.x 1-4 and 11-18 were the other way round):
-                             1..8 = the FAST profile (2.4.0, docs/FORMAT_FAST.md): no entropy stage, header version 3,
-                             min match 16/12/8/5: 1 sparse-probe parse, 2-4 greedy, 5-8 the optimal parse;
+                             1..9 = the FAST profile (2.4.0, docs/FORMAT_FAST.md): no entropy stage, header version 3,
+                             min match 16/12/8/5: 1 sparse-probe parse, 2-4 greedy, 5-8 the optimal parse,
+                             9 (2.8.x) level 8's parse re-solved with distance tiers, matches <= 32 bytes;
                              11 = fast default profile, 12 = default (also level <= 0), 13 = l1 encoder on any input (DNA
                              uses l1 at every level, ADR-020), 14 = 12 with the 4-part literal layout: 11-12 cut non-DNA
                              literals in 1 MiB chunks that decode in parallel, 13-14 do not;
