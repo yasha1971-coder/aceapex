@@ -17,12 +17,16 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   block; the bytes are those of `axf_dec_block`, which the C99 and Python readers, other CPUs and `ACEAPEX_FAST_DEC=scalar`
   (CLI) use. Claims `head_fastp4_*` (round trip, pinned level-9 bytes, scalar = default decode, differential fuzzing of
   both group paths against `axf_dec_block` under ASan/UBSan with a negative control).
+
+## v2.8.0 — 2026-12-11
+
 - **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
   of the output: exit 0 and, when the disk filled up, a truncated FILE in place of the original. Now exit 1, FILE not
   created, the temporary file removed. A failed close is also an error in the default profile, `r` and the tuning-only
   line-model path. The library was not affected. Claim `head_cli_write_fail` (`/dev/full` and a file-size limit, every profile).
-
-## v2.8.0 — unreleased
+  If you decompressed fast-profile archives (2.7.x levels 11–18) with `aceapex d --out FILE` of 2.4.0–2.7.1 onto a disk
+  that filled up or under a file-size limit, check those files: `aceapex d --in A.aet --out - | cmp - FILE` (decompression
+  to stdout checks XXH3 and reports a failed write with a non-zero exit status, in 2.4.0 and later).
 
 - **Level numbers (incompatible numbering, same bytes; TurboBench #78):** 1–8 = the fast profile (until 2.7.x 11–18),
   11–14 = the default profile (until 2.7.x 1–4), 21 = CM unchanged; no level (0) = 12, the bytes of 2.7.x level 2. The
@@ -47,6 +51,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   decoder, the Python package and the GPU library refuse level 22 and version 5 with `ACEAPEX_ERR_DATA`. Claims
   `head_bwt_*` (round trip, one mutant per refusal rule, memory, allocation failure, reference frames byte for byte with
   and without SIMD, C99 / Python refusal, no libbsc code); the fuzz jobs and ClusterFuzzLite build it in.
+
+- **Performance (gate J5, 2.8.0 against 2.7.1, the per-row noise method, AMD EPYC 4344P):** six rows within their
+  thresholds; chr1 at level 12 (2.7.x level 2) decompresses faster, +10.1 % on 1 thread and +8.9 % on 16, outside the ±1 % /
+  ±2.6 % thresholds. Accepted by the maintainer's decision: the same user-space instructions (−0.002 %) and the same output
+  bytes; the gain is code and data placement around the DNA decoder, not new work. Pinning that placement is planned for 2.8.x.
 
 ## v2.7.1 — 2026-12-04 (security fix)
 
