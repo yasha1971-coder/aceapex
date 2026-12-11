@@ -4,6 +4,16 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.8.1 — unreleased (packaging; archive bytes, CLI and API of 2.8.0 unchanged)
+
+- **Shared library names and pkg-config (SOVER-1):** the CMake build sets the library's VERSION and SOVERSION as zstd and lz4
+  do - `libaceapex.so.2.8.1` with SONAME `libaceapex.so.2` (links `.so.2`, `.so`) - and installs `lib/pkgconfig/aceapex.pc`
+  (Requires.private libzstd; the C++ runtime and threads in Libs.private for `pkg-config --static`). One source of the
+  version: the `ACEAPEX_VERSION_*` macros of `src/aceapex.h`; configure stops when the string disagrees with
+  MAJOR.MINOR.PATCH. Exported symbols of the shared library: the same 227 as a 2.8.0 shared build (none removed).
+  Claim `head_install_sover` (shared and static install, a C99 consumer from pkg-config alone, find_package; control: a
+  mismatched version string stops configure; the 2.8.0 tree fails it).
+
 ## v2.8.0 — 2026-12-11
 
 - **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
