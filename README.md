@@ -1,8 +1,19 @@
 # ACEAPEX
 
-**A parallel LZ77 codec that resolves every back-reference to an absolute position at encode time — so any region decodes on the GPU without touching the rest of the file.**
+**A block-parallel LZ77 codec: match search never leaves its block, so any region of the original decodes from its own
+blocks — on the CPU or on the GPU — without touching the rest of the file.**
 
-Full device-resident GPU decode pipeline. Position-invariant random access on genomic data.
+```bash
+V=2.8.0   # Linux x86-64 release package: a static binary
+curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
+tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
+./aceapex c --in chr1.fa --out chr1.aet                                     # compress
+./aceapex r --in chr1.aet --out part.fa --region 100000000 1000000          # 1 MB from offset 100 000 000, nothing else decoded
+```
+
+GPU: the open profile decodes on the device with no external GPU library; the default profile takes nvCOMP's zstd
+(proprietary) for its entropy stage. Measured against bgzip and zstd-seekable on the same operations:
+[hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/).
 
 [![CI](https://github.com/yasha1971-coder/aceapex/actions/workflows/ci.yml/badge.svg)](https://github.com/yasha1971-coder/aceapex/actions/workflows/ci.yml)
 [![lzbench](https://img.shields.io/badge/lzbench-2.4-blue.svg)](https://github.com/inikep/lzbench/releases/tag/v2.4)
@@ -14,7 +25,9 @@ Full device-resident GPU decode pipeline. Position-invariant random access on ge
 ![ACEAPEX passport: 197 GB/s range-decode on T2T, +18.5% denser than nvCOMP zstd, 4/4 streams NVIDIA-decodable, 0.3-0.4 ms per 16 KiB block](docs/aceapex_passport.png)
 
 *Historical card: pod run 2026-09-27, commit a833414 (before v2.1.0), NVIDIA H100 80GB HBM3 (RunPod), libzstd 1.4.8
-([results/pod-2026-09-27.json](results/pod-2026-09-27.json)); not re-measured on 2.6.3.*
+([results/pod-2026-09-27.json](results/pod-2026-09-27.json)); not re-measured on 2.6.3. T2T = the human genome assembly
+T2T-CHM13 (3.16 GB FASTA); "4/4 streams NVIDIA-decodable" = the four entropy streams of the default profile (tokens,
+literals, offsets, lengths) decode with nvCOMP's zstd on the GPU.*
 
 **Every number on that card has a judge. One command runs them all:**
 
@@ -24,59 +37,32 @@ Judges the contract, 200 random regions and all 6 paper tags from a clean enviro
 writes `results/<tag>.json` with provenance (host, cores, libzstd, compiler) and prints
 pass / fail / known-deviation per claim. GPU claims need an H100 + nvCOMP 5.3;
 without one they are marked `skipped-gpu`, never `pass`.
-Encode is CPU-only, one pass: chr1 (254 MB) in 0.94 s on 8 threads = 270 MB/s, peak RSS 0.87 GB; archive bytes do not depend on thread count (ace-core, libzstd 1.4.8).
+Encode is CPU-only, one pass: chr1 (human chromosome 1, FASTA, 254 MB) in 0.94 s on 8 threads = 270 MB/s, peak RSS 0.87 GB; archive bytes do not depend on thread count (test host ace-core: AMD EPYC 4344P, libzstd 1.4.8).
 Consumer-class GPU: Tesla T4 (Colab, CUDA 12.8, libzstd 1.5.5) decodes chr1 at 25.9 GB/s, bit-perfect, 7-run median; make test there: 21 pass / 0 fail. Log: [results/colab-t4-2026-09-28.log](results/colab-t4-2026-09-28.log).
-Full GPU path on the archive as written, one process (nvCOMP zstd + unpack kernels + match kernel, G chosen by a probe), T4: 27.8 ms on-device for chr1 = 9.1 GB/s, 33.4 ms with H2D = 7.6 GB/s delivered, bit-perfect; harness `aceapex_gpu.cu`.
+The full GPU path decodes the archive as written in one process: nvCOMP's zstd, two unpack kernels and the match kernel (its thread-group size G picked by a short probe run). On the T4 chr1 decodes in 27.8 ms on the device (9.1 GB/s) and in 33.4 ms with the host-to-device copy (7.6 GB/s), bit-perfect; harness `aceapex_gpu.cu`.
 Pod-day record: [`results/pod-2026-09-27.json`](results/pod-2026-09-27.json) (31 claims), raw log, [decisions](docs/DECISIONS.md).
 Details: [Verify every published number](#verify-every-published-number).
 
-**Embedding.** The whole decoder is [`c/aceapex_decode.c`](c/aceapex_decode.c): 261 lines of C99, libzstd the only
-dependency, region and batch API with the names of [`src/aceapex.h`](src/aceapex.h); `make axdec libaceapex_decode.so`.
+**Embedding.** A standalone C99 decoder is [`c/aceapex_decode.c`](c/aceapex_decode.c) (515 lines; the fast-profile
+reader is `c/ax_fast.h`): libzstd the only dependency, region and batch API with the names of [`src/aceapex.h`](src/aceapex.h);
+`make axdec libaceapex_decode.so`. It reads the default and fast profiles (header versions 2 and 3); CM and BWT archives
+(versions 4 and 5) need the C++ library.
 The format is specified in [`docs/FORMAT_ACEPX2.md`](docs/FORMAT_ACEPX2.md) and pinned by the conformance fixtures in
 [`verify/fixtures/`](verify/fixtures/) (14 archives + cross-libzstd + empty), which `make test` judges for both decoders.
 Python: `pip install ./python` (needs libzstd-dev), then `aceapex.open("x.aet").read(offset, length)` or `.ranges([...])`.
 GPU: [`aceapex_gpu.cu`](aceapex_gpu.cu) reads the same archive on the device through nvCOMP's zstd, two unpack kernels and the match kernel.
 
-## Known issues
+## Known limitations
 
-Open in 2.6.5, fixed in 2.6.6 — security: the C++ library could return success with part of a block not written when it
-decoded a damaged or crafted archive. Affected: the C++ library and what embeds it (lzbench, TurboBench), the CLI when it
-writes to stdout (`d --out -`). Not affected: the CLI writing a file (checked by the archive's XXH3), the C99 decoder, the
-Python package, the GPU library, the fast profile. Also fixed in 2.6.6: the C++ library read an archive with an unknown header
-version as the current one (the CLI and the C99 decoder refused it); a DNA pack declaring exceptions without their frames
-decoded to wrong bytes in the C++ library, the C99 decoder and the Python package (the CLI writing a file and the GPU
-library refused it); the C99 decoder and the Python package accepted stream headers that the C++ library refuses; a
-damaged block table could make a block decode another block's literals with success (all CPU decoders; the CLI writing a
-file refused it by XXH3). Open in 2.6.6, fixed in 2.6.7: the GPU decoder did not check that block slices follow each
-other or two stream-header rules (it refused an unknown header version; until 2.6.7: `ACEAPEX_GPU_VERIFY_XXH3`).
+- The raw API (`aceapex_decompress`, `_mt`, region, ranges) does not check the content of what it decodes; for
+  untrusted archives use a checked path - see [Integrity](#integrity).
+- Region and range reads are not fuzzed yet; the streaming decoder on default levels 13-14 (3-4 before 2.8.0) of
+  non-DNA input holds about half of the literal stream in memory.
+- Vulnerabilities fixed in 2.6.4 - 2.6.7 and who was affected: [SECURITY.md](SECURITY.md#fixed-in-earlier-releases).
 
-Open in 2.6.6, fixed in 2.6.7: on macOS the CLI reading an archive from a pipe (`d --in -`) failed with an error on
-archives whose literal stream is not chunked; Linux was not affected, no wrong bytes.
-
-Open in 2.6.4, fixed in 2.6.5 — security: a decoder built against a libzstd that has legacy-format support (the system
-libzstd of Debian and Ubuntu, likely Homebrew's) handed the bytes of a crafted archive to that library's legacy (v0.x)
-decoders. Affected: the C99 decoder, the Python package and the CLI or library built with `make` on such a libzstd. Not
-affected: the released static binaries (zstd built without legacy support), lzbench and TurboBench builds.
-
-Open in 2.6.3, fixed in 2.6.4 — **do not open untrusted archives through the C99 or Python decoders, region / ranges,
-the CLI or `aceapex faidx` until 2.6.4**:
-
-- The C99 and Python decoders (`c/`, `python/`), `aceapex_decompress_region` / `aceapex_decompress_ranges`, the CLI
-  and `aceapex faidx` do not bound memory allocation by the archive fields, and the header checks of the C99 decoder
-  are incomplete.
-- The streaming decoder (`aceapex_decompress_stream`) does not cap its token buffers by the original size.
-- The C99 decoder has undefined behaviour in one size check on 32-bit builds.
-- `CMakeLists.txt` does not build (the CLI needs the library sources); use `make` or the command below.
-- Not changed in 2.6.4: the streaming decoder (`aceapex_decompress_stream`, `aceapex d --out -`) on levels 3-4 of
-  non-DNA input (the 4-part literal layout) holds about half of the literal stream in memory; for untrusted archives,
-  limit the memory of the process.
-
-What is checked is listed under [Integrity](#integrity): the raw API `aceapex_decompress` / `_mt` / `_stream` is fuzzed
-under ASan and UBSan; the paths above are not fuzzed yet.
-
-Measured against bgzip and zstd-seekable on the same operation, nine axes, every answer verified
-byte for byte: [hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/). ACEAPEX does not
-lead every column there, and the ones it loses are printed as they came out.
+Nine axes against bgzip and zstd-seekable, every answer verified byte for byte, in
+[hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/). ACEAPEX does not lead every column there, and the
+ones it loses are printed as they came out.
 
 **Every published claim is answered with a number and a way to check it — see [CLAIMS.md](docs/research/CLAIMS.md).**
 
@@ -131,7 +117,7 @@ Specification: [docs/FORMAT_FAST.md](docs/FORMAT_FAST.md).
 What is checked for this decoder: corrupted archives under ASan/UBSan (`scripts/fast_fuzz.cpp` in `make test`,
 ClusterFuzzLite in CI) for `aceapex_decompress`, `_mt` and `_stream`, and out-of-memory handling on every entry point
 of the C++ library (claim `head_alloc_fail`, 2.6.3). Not yet checked: region / ranges and the C99 and Python decoders —
-see [Known issues](#known-issues). There is no second, looser decoder. Research numbers
+see [Known limitations](#known-limitations). There is no second, looser decoder. Research numbers
 of the same layout before the release (ace-core EPYC 4344P, lzbench's single-thread method, silesia.tar, median of 7;
 `research/fastblk/d1-lzbench-2026-10-26.md`): min match 16 at 61.3 % decodes 11 523 MB/s against zxc 0.15.0 -1
 at 61.7 % and 10 634 MB/s in the same binary; min match 12 at 54.1 %, 11 237 MB/s. The release decoder is measured
@@ -162,7 +148,7 @@ C++ library and the CLI read and write version 4; the C99 decoder, the Python pa
 Measured on the 2.7.0 release package (AMD EPYC 4344P, every run byte-checked, 2 runs): silesia.tar 211 947 520 B →
 44 379 278 B (20.94 %), compression 2.47 MB/s and decompression 23.1–23.9 MB/s on 16 threads, decompression 4.0–4.3 MB/s
 on 1 thread. On 13 pieces of mixed data (92 097 318 B), 1 thread: 20.49 %, compression 0.43 MB/s, decompression 4.62 MB/s.
-For scale on the same machine, zstd 22 writes 52 288 827 B (24.67 %) on silesia.tar.
+For scale on the same machine, zstd 22 writes 52 288 827 B (24.67 %) on silesia.tar (size only; its speed was not measured in this run).
 
 ## BWT profile (2.8.0)
 
@@ -176,8 +162,8 @@ frame, or stores the block when that is smaller. Library level 22 (`--profile bw
 ./aceapex d --in file.aet --out file
 ```
 
-The header and the block table carry CRC32C, every block the CRC32C of its original bytes, and the memory a block decoder
-needs is in the header, checked before anything is allocated (80 MiB per decoding thread, `ACEAPEX_BWT_MEM_LIMIT`). It is
+The header and the block table carry CRC32C checksums, each block stores the CRC32C of its original bytes, and the
+memory a block decoder needs is declared in the header and checked before anything is allocated (80 MiB per decoding thread, `ACEAPEX_BWT_MEM_LIMIT`). It is
 built with `AX_BWT` (the Makefile, CMake option `ACEAPEX_BWT`, the release package); a library built without it, the C99
 decoder, the Python package and the GPU library refuse version 5 with `ACEAPEX_ERR_DATA`. libsais (Apache-2.0 WITH
 LLVM-exception) is vendored in `third_party/libsais`; see NOTICE.
@@ -186,7 +172,7 @@ LLVM-exception) is vendored in `third_party/libsais`; see NOTICE.
 
 ## lzbench 2.3 / 2.4
 
-ACEAPEX (CPU) and `aceapex_cuda` (GPU) are included in the [official lzbench 2.3 release](https://github.com/inikep/lzbench/releases/tag/v2.3) and carried as `aceapex 1.0.1` in [lzbench 2.4](https://github.com/inikep/lzbench/releases/tag/v2.4) (format 1 line; this repository is format 2, see CHANGELOG.md) — third-party validation by construction. GPU decoders for LZ77-family formats have been in lzbench since nvcomp's LZ4 and GDeflate; what `aceapex_cuda` adds is a GPU decode path for a format with absolute offsets and position-invariant random access.
+ACEAPEX (CPU) and `aceapex_cuda` (GPU) are included in the [official lzbench 2.3 release](https://github.com/inikep/lzbench/releases/tag/v2.3) and carried as `aceapex 1.0.1` in [lzbench 2.4](https://github.com/inikep/lzbench/releases/tag/v2.4) (format 1 line; this repository is format 2, see CHANGELOG.md); lzbench's maintainer builds and runs it in those releases. GPU decoders for LZ77-family formats have been in lzbench since nvcomp's LZ4 and GDeflate; what `aceapex_cuda` adds is a GPU decode path for a format with absolute offsets and position-invariant random access.
 
 ACEAPEX is also part of [TurboBench](https://github.com/powturbo/TurboBench) since v2.2.1 ([PR #57](https://github.com/powturbo/TurboBench/pull/57)).
 
@@ -196,7 +182,7 @@ ACEAPEX is also part of [TurboBench](https://github.com/powturbo/TurboBench) sin
 
 ### CPU
 
-The CPU table that stood here (lzbench 2.3, `aceapex 1.0.1`, format 1) is out of date and moved to
+The CPU table previously shown here (lzbench 2.3, `aceapex 1.0.1`, format 1) is out of date and was moved to
 [docs/history/cpu-lzbench-2.3.md](docs/history/cpu-lzbench-2.3.md). Corrected 2026-11-21: its "3.65x faster than
 zstd -3" compared ACEAPEX `-T8` with one zstd thread; there is no same-thread comparison for the current version, so
 the claim is withdrawn. Numbers of the current version are in [TurboBench](https://github.com/powturbo/TurboBench/blob/master/benchmark.md)
@@ -206,7 +192,7 @@ throughput of its own until a fresh measurement with a log on a named CPU and a 
 ### GPU — open profile on five GPUs (chr1, no zstd, no nvCOMP call)
 
 chr1 (253 935 557 B), open profile with 16 KiB blocks and 64 KiB literal chunks, archive 67 975 888 B
-(the matcher before ADR-020); `aceapex_gpu`, one process, median of 3-7, every row bit-perfect (FNV of the
+(the matcher before [ADR-020](docs/DECISIONS.md)); `aceapex_gpu`, one process, median of 3-7, every row bit-perfect (FNV of the
 GPU output == the original). Logs: `results/colab-2026-09-2*-<gpu>-gpu-open.log`, `results/gpu-open-table.md`.
 
 | GPU | on-device, ms | on-device GB/s | + H2D, ms | H2D GB/s (pinned) |
@@ -235,10 +221,10 @@ on the Blackwell in 2.82 ms on-device (90.1 GB/s, -23 %); T2T (3.16 GB) 27.13 ms
 H2D on the Colab T4/L4/A100 VMs is the host link of the VM (12.3 GB/s on all three), not the GPU. The
 memory column counts only the bytes written (the decoded output), a lower bound of the traffic: decode is
 bound by the dependent steps of the match and entropy stages, not by memory bandwidth. Ratio reference:
-`zstd -19 --long=27 -T16` on chr1 = 61 597 199 B (4.122x, zstd 1.4.8, ace-core, 54 s); ACEAPEX default
+`zstd -19 --long=27 -T16` on chr1 = 61 597 199 B (4.122x, zstd 1.4.8, ace-core, 54 s; measured 2026-09, not re-measured with zstd 1.5.x); ACEAPEX default
 59 429 097 B, open profile 63 083 287 B.
 
-### GPU — Full Device-Resident Pipeline (historical: June 2026, code of Paper 2 / tag v2.0, H100 SXM, 16 KB blocks, nvcomp-accelerated, bit-perfect)
+### GPU — Full Device-Resident Pipeline (historical: June 2026, code of Paper 2 / tag v2.0, H100 SXM, 16 KB blocks, nvcomp-accelerated, bit-perfect; GB/s without the host-to-device copy, unlike the + H2D columns above)
 
 | Dataset | Size | GB/s | Ratio |
 |---------|------|------|-------|
@@ -272,15 +258,15 @@ record, not a reading of the current build, and have not been re-measured.
 
 Single-block seek is **81× faster** than full decode of the same file. Latency is size-independent — it is dominated by fixed kernel-launch overhead, so seeking 1 block and 100 blocks cost almost the same.
 
-**Against other formats, like for like:** at equal block granularity ACEAPEX reads a single region **1.74–2.57× slower than BGZF**. That comparison, and the eight other axes, are in [hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/). The index goes the other way: read-to-block **40 MB** against a 250 MB `.fai`, and index sizes are comparable because both are files on disk.
+**Against other formats, like for like:** at equal block granularity ACEAPEX reads a single region **1.74–2.57× slower than BGZF**. That comparison, and the eight other axes, are in [hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/). The index is smaller: the read-id-to-block index is **40 MB** against 250 MB for the `.fai` of the same data; both are files on disk, so their sizes compare directly.
 
 > We do not publish a speed ratio against `samtools faidx`. It spawns a process per query while ACEAPEX is a resident library, so such a ratio measures process startup rather than retrieval.
 
 > Boundary: this is read-level access (read id → block), not chr:pos coordinate access. Raw FASTQ precedes alignment; chr:pos belongs to BAM and is future work.
 
-### DietGPU ANS (H100, open-source, standalone)
+### DietGPU ANS - a candidate entropy stage, not part of ACEAPEX (H100, standalone)
 
-Meta's open DietGPU ANS: encode **364.9 GB/s**, decode **592.5 GB/s**, bit-perfect. Demonstrates that a fully open replacement for the proprietary entropy stage is viable. Full integration into the ACEAPEX pipeline is future work.
+Meta's open DietGPU ANS measured on its own: encode **364.9 GB/s**, decode **592.5 GB/s**, bit-perfect. These are DietGPU's numbers, not ACEAPEX's: it is a candidate open replacement for the proprietary entropy stage, not integrated.
 
 ---
 
@@ -310,19 +296,19 @@ Meta's open DietGPU ANS: encode **364.9 GB/s**, decode **592.5 GB/s**, bit-perfe
 Two guarantees, kept apart:
 
 - **The raw API** (`aceapex_decompress`, `aceapex_decompress_mt` - what lzbench calls - and
-  `aceapex_decompress_stream`; region / ranges not yet, see [Known issues](#known-issues)) gives **memory safety**:
+  `aceapex_decompress_stream`; region / ranges not yet, see [Known limitations](#known-limitations)) gives **memory safety**:
   any input, corrupted or not, returns either the size or an error, and never
   reads or writes outside the buffers it was given (fuzzed under ASan + UBSan on every push, with a negative control).
   Memory safety here means bounds only, not bounded allocation: `aceapex_decompress_stream` can still allocate more
-  than the original size justifies for a damaged archive, and on levels 3-4 of non-DNA input it holds about half of the
-  literal stream; for untrusted archives, limit the memory of the process (see [Known issues](#known-issues)). It
+  than the original size justifies for a damaged archive, and on default levels 13-14 (3-4 before 2.8.0) of non-DNA input it holds about half of the
+  literal stream; for untrusted archives, limit the memory of the process (see [Known limitations](#known-limitations)). It
   does **not** check the content: it does not hash its output, so a damaged archive can decode to the declared size with
   other bytes.
 - **The checked paths** - the CLI `aceapex d`, `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3` (C++ library and C99
   decoder, 2.6.7), `aceapex_decompress_stream` with `ACEAPEX_STREAM_VERIFY`, `Archive.decompress(verify=True)` of the
   Python package and `decompress()` of the aceapex-fast Python binding - compare the XXH3-64 of the output with the
   archive header and report a mismatch (CLI: exit 1; `_ex`: `ACEAPEX_ERR_DATA`, dst not to be used; stream:
-  `ACEAPEX_ERR_DATA` after the bytes were handed out). Zero wrong bytes accepted.
+  `ACEAPEX_ERR_DATA` after the bytes were handed out). On these paths no damaged archive of the runs below was accepted with other bytes (the 0 column; the raw API column shows what an unchecked read gives).
 - **For untrusted data, use a function with the check**: `aceapex_decompress_ex(..., ACEAPEX_VERIFY_XXH3)` or the CLI.
   `aceapex_decompress` / `_mt` stay unchecked (and unchanged, for benchmarks and trusted data); region and range reads
   cannot be checked (the hash covers the whole original).
