@@ -455,8 +455,8 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 
 ## Citation
 
-Software release v2.7.1 (2026-12-04): [10.5281/zenodo.24837040](https://doi.org/10.5281/zenodo.24837040);
-the DOIs of earlier releases (v2.2.0 … v2.7.0) are listed in [CITATION.cff](CITATION.cff).
+Software release v2.8.0 (2026-12-11): [10.5281/zenodo.25082341](https://doi.org/10.5281/zenodo.25082341);
+the DOIs of earlier releases (v2.2.0 … v2.7.1) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result
 comes from a paper, cite the paper (table above).
