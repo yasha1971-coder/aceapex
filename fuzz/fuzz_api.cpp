@@ -3,7 +3,7 @@
 //   bit 7 = 0, raw path: the rest is an archive. aceapex_decompress_mt into a heap buffer of exactly the size the
 //      header claims (<= 16 MiB), then aceapex_decompress_stream with and without ACEAPEX_STREAM_VERIFY into a sink.
 //      Only the sanitizers judge (ASan/UBSan): the plain API has no checksum, a wrong-bytes success is allowed here.
-//   bit 7 = 1, VERIFY path: byte 0 & 15 picks the level (2.8.0 numbers: 1..9 fast - 11: level 9, FASTP4 - 11..13, 21 = CM model 3, 22, 12: level 23 = CM model 4 since 2.9.0), bytes 1..24 are 8 edits (3 bytes each:
+//   bit 7 = 1, VERIFY path: byte 0 & 15 picks the level (2.8.0 numbers: 1..9 fast - 11: level 9, FASTP4 - 11..13, 21 = CM model 3, 22, 12: level 23 = CM model 4 since 2.9.0, 13: level 10 and 14 (without BWT): level 20 = the PARSE-1 fast levels), bytes 1..24 are 8 edits (3 bytes each:
 //      offset lo, offset hi, xor mask; offset counted after the 68-byte header, mask 0 = no edit), byte 25 a cut
 //      (0 = none, else keep size * byte / 256), the rest the original (<= 256 KiB). The original is compressed, the
 //      edits applied, the archive decoded by decompress_mt (sanitizers only) and by the stream decoder with
@@ -48,9 +48,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     if (size < 26) return 0;
 #ifdef AX_BWT
-    static const int levels[16] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 23, 13, 22, 21};  // 14: the BWT profile (2.8.0), builds with AX_BWT
+    static const int levels[16] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 23, 10, 22, 21};  // 14: the BWT profile (2.8.0), builds with AX_BWT
 #else
-    static const int levels[16] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 23, 13, 1, 21};   // 2.8.0 numbers   // 15: the CM profile (2.7.0)
+    static const int levels[16] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 23, 10, 20, 21};   // 2.8.0 numbers   // 15: the CM profile (2.7.0)
 #endif
     const int lv = levels[data[0] & 15];
     const uint8_t* in = data + 26; size_t n = size - 26; if (n > (256u << 10)) n = 256u << 10;

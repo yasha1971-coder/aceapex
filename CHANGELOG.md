@@ -6,6 +6,14 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (2.8.x, after 2.8.0)
 
+- **Fast levels 10 and 20 (PARSE-1, provisional numbers):** levels 1 and 3 re-parsed - per 1 MiB block the longest match at
+  every position (hash chain, depth 512) and a forward DP priced by the block's real size (literal-run and match extensions
+  included) plus lambda per token (14 with level 1's minimum match 16, matches of 65-128 bytes split as level 1 writes them;
+  3 with level 3's minimum match 8). Same format (header version 3) and decoder: the 2.8.0 release binary reads them byte for
+  byte. silesia.tar: 58.04 % (level 1: 61.57 %) and 42.10 % (level 3: 44.95 %); encode about 1 MB/s. The bytes of
+  xqbpb parse1/axfopt.cpp 8de7711 (TRINITY-PARSE-1, same owner) on silesia, HOLD-2, DEV-2 and boundary inputs (gate
+  PARSE-EMBED-G1); claims `head_parse1_roundtrip`, `head_parse1_fixture` (pinned bytes of the judge's 6 MB mix); both levels
+  in api_fuzz and ClusterFuzzLite. Levels 1-9 and 11-23 write the same bytes as before.
 - **CM model 3 at level 21 (V3EMBED-1):** level 21 writes model 3 = xqbpb core0 rev 66 (tag model-v3-r66, MIT, same owner),
   verbatim in `src/ax_cm_model_v3.h` with a contract section (`src/ax_cm_contract_r66.inc`: bounded copies of every inverse
   transform and of rev 59's ELF section grouping; model flags passed per block, no global written, so blocks code on several
