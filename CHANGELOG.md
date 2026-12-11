@@ -13,6 +13,15 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   MAJOR.MINOR.PATCH. Exported symbols of the shared library: the same 227 as a 2.8.0 shared build (none removed).
   Claim `head_install_sover` (shared and static install, a C99 consumer from pkg-config alone, find_package; control: a
   mismatched version string stops configure; the 2.8.0 tree fails it).
+- **CM model 2 on 32-bit hosts (281-1):** the header's `model_mem_kib` of model 2 is now a constant of the model (the heap
+  plus `sizeof(ModelX)` as on x86-64, with a compile-time check that no host's ModelX is larger) instead of `sizeof` of the
+  host. 2.8.0 wrote the same 41 587 KiB on armv7 only by rounding; no archive changes (x86-64 value unchanged, armv7 under
+  qemu encodes and decodes the x86 fixtures byte for byte). Models 3 and 4 got the same fix before they shipped.
+- **README:** the first screen says what the codec does (the old first sentence - every back-reference resolved at encode
+  time - contradicted Core Idea), with an install command (release package) and a region read (`aceapex r`); the security
+  history of 2.6.x moved to SECURITY.md (supported release: 2.8.x); terms (chr1, T2T, ace-core, G) explained; the
+  C99 decoder described as reading versions 2 and 3 only; the zstd 1.4.8 reference dated; DietGPU marked as not part of
+  ACEAPEX. Review: GEMINI-REVIEW-1, each remark checked against the source.
 
 ## v2.8.0 — 2026-12-11
 
