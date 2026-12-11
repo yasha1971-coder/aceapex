@@ -1,10 +1,13 @@
 # ACEPX2 header version 4 — the CM profile
 
-Since ACEAPEX 2.7.0 (model 1); 2.8.0 adds model 2 and writes it at level 21 (model 1 stays readable). Design and gates:
+Since ACEAPEX 2.7.0 (model 1); 2.8.0 adds model 2 and writes it at level 21; the next release adds model 3 (written at level
+21) and model 4 (written at level 23); every earlier model stays readable. Design and gates:
 [CM-1.md](CM-1.md). Reference code:
 - `src/ax_cm.h` — container, memory checks, block pool, the model table; C++ library and CLI;
 - `src/ax_cm_model.h` — model 1: the snapshot verbatim plus its contract section;
-- `src/ax_cm_model_v2.h` — model 2: the same for its snapshot (2.8.0).
+- `src/ax_cm_model_v2.h` — model 2: the same for its snapshot (2.8.0);
+- `src/ax_cm_model_v3.h`, `src/ax_cm_model_v4.h` — models 3 and 4: their snapshots verbatim; one contract section for both,
+  `src/ax_cm_contract_r66.inc` (after 2.8.0).
 
 Conformance fixtures: `verify/fixtures/cm/*.aet` (`verify/fixtures/cm/gen.py`), judged by `scripts/cm_test.sh`
 (`make test`).
@@ -34,10 +37,10 @@ All integers are little-endian on every host. Offsets are from the start of the 
 | 24 | 4 | num_blocks | ceil(orig_size / block_size) |
 | 28 | 8 | xxhash | XXH3-64 of the original input |
 | 36 | 4 | profile | 2 = CM |
-| 40 | 4 | model_mem_kib | KiB of model state one block decoder holds; a constant of the model version (v1: 37 323; v2: 41 587) |
+| 40 | 4 | model_mem_kib | KiB of model state one block decoder holds; a constant of the model version (v1: 37 323; v2: 41 587; v3: 153 970; v4: 47 462) |
 | 44 | 4 | block_mem_kib | KiB of block buffers the decoder needs for the largest block of this archive (§3), ≥ 1 |
-| 48 | 1 | model_version | 1 (2.7.x) or 2 (2.8.0) |
-| 49 | 1 | model_hb | log2 of the model's hashed tables; v1 and v2: 22 |
+| 48 | 1 | model_version | 1 (2.7.x), 2 (2.8.0), 3 or 4 (after 2.8.0) |
+| 49 | 1 | model_hb | log2 of the model's hashed tables; v1, v2 and v4: 22; v3: 24 |
 | 50 | 2 | reserved | 0 |
 | 52 | 8 | payload_size | bytes of the payload, ≥ num_blocks |
 | 60 | 8 | reserved | 0 |
@@ -103,12 +106,36 @@ The model and coder — context hashing, bit-history states, mixer, SSE, the cod
   (claim `head_cm2_model_verbatim`); its archives are those of rev 53 byte for byte (gate G1, 13 pieces both ways). Model 2 is
   frozen as model 1 is. Model 2 reads no model-1 block: the header's `model_version` chooses the model.
 
+### Models 3 and 4 (after 2.8.0)
+
+    u64  nf             bits 0..33 n, bit 60 ELF class context, 61 shape context, 62 skip context; every other bit 0
+    u8   mode           the bits of model 2, or 0x26 (ELF section grouping)
+    u64  w, u8 regions[], w1[], coded[]   as model 2
+
+    or, with mode 0x26:
+    u64  n              no flag bit
+    u8   0x26
+    varint S            1 ≤ S ≤ n/16 + 16 spans
+    S × (varint gap, varint len, u8 class 0..4)   in order, inside n, len ≥ 1
+    varint bl           = the bytes left
+    u8   inner[bl]      a block of the same model (not grouped) that decodes to the n grouped bytes
+
+- **m** and **decoding** as model 2; a grouped block then puts the spans of each class back in their places (exactly n
+  bytes). One level of grouping only.
+- Model 3 is defined by `src/ax_cm_model_v3.h`: the snapshot xqbpb core0 rev 66, tag model-v3-r66, sha256 `f57e79a8…7cb8`,
+  verbatim (claim `head_cm3_model_verbatim`); its archives are those of rev 66 byte for byte (gate G1, 47 pieces, x86-64 and
+  aarch64, both ways).
+- Model 4 is defined by `src/ax_cm_model_v4.h`: the same source built with three switches (DROP=0x250: no order-4, match or
+  APM input; HB=22; LS=1), xqbpb branch cmlite2 014f0db, sha256 `768567c2…28f6`, verbatim (claim `head_cm4_model_verbatim`);
+  its block format is model 3's, only the model differs (gate G1, 33 pieces both ways).
+- Both are frozen as models 1 and 2 are; the header's `model_version` chooses the model.
+
 ## 3. Memory a reader may be asked for
 
 Checked before anything is allocated:
 1. `model_mem_kib` equals the constant of the model version;
 2. `block_mem_kib` ≤ F_max(block_size) / 1024, where F_max(bs) = 2·M(bs) + 8 + 3·bs + bs/16 with M the model's bound on m
-   (model 1: 2·bs + bs/128 + 1 MiB; model 2: 2·bs + 1 MiB);
+   (model 1: 2·bs + bs/128 + 1 MiB; models 2–4: 2·bs + 1 MiB), plus bs for models 3 and 4 (the grouped bytes);
 3. (model_mem_kib + block_mem_kib) · 1024 ≤ the reader's limit per decoding thread;
 4. per block, before its model is allocated: (m + 8) + (m unless neither bit 2 nor bit 7) + the regions ≤ block_mem_kib ·
    1024;
@@ -119,13 +146,15 @@ Checked before anything is allocated:
 The reference limit is 80 MiB per thread (`ACEAPEX_CM_MEM_LIMIT`). It was set by measurement: on 13 pieces of 4–8 MiB the
 declared amount is at most 58.9 MiB and the real peak at most 44.7 MiB, and the worst block the model-v1 encoder can write
 at 8 MiB fits. Model 2 (2.8.0): model state 42 584 920 B; on the same 13 pieces the largest block needs 17 122 374 B of
-buffers, declared ≤ 56.9 MiB in all. A reader with T threads holds T models.
+buffers, declared ≤ 56.9 MiB in all. Models 3 and 4 (after 2.8.0): model state 157 664 864 B and 48 601 024 B; on 47 pieces
+the largest block needs at most 17.45 MiB of buffers. The reference limit is therefore 176 MiB per thread from that release
+(model 3: 150.4 MiB + buffers); models 1, 2 and 4 fit in 80 MiB. A reader with T threads holds T models.
 
 ## 4. Readers
 
 | reader | version 4 in 2.7.0 / 2.8.0 |
 |---|---|
-| C++ library | reads models 1 (and 2 from 2.8.0); writes model 1 in 2.7.x, model 2 from 2.8.0 |
+| C++ library | reads models 1 (and 2 from 2.8.0, 3 and 4 after it); writes model 1 in 2.7.x, model 2 in 2.8.0, then model 3 (level 21) and model 4 (level 23) |
 | CLI | the same |
 | C99 decoder | refuses it with `ACEAPEX_ERR_DATA` (claims `head_cm_c99_reject`, `head_cm_python_reject`) |
 | Python package | refuses it with `ACEAPEX_ERR_DATA` (same claims) |
@@ -136,7 +165,7 @@ buffers, declared ≤ 56.9 MiB in all. A reader with T threads holds T models.
 ## 5. Versioning
 
 - **New model versions.** A later model is a new `model_version` with its own model file next to the earlier ones
-  (2.8.0: model 2, `src/ax_cm_model_v2.h`).
+  (2.8.0: model 2, `src/ax_cm_model_v2.h`; after it: models 3 and 4).
 - **What readers keep.** A reader keeps every model it shipped and refuses an unknown `model_version`, before allocating
   anything. In the reference library: the table `axc::kModels` (`src/ax_cm.h`), claims `head_cm_model_slot` and
   `head_cm_model_slot_dispatch`.
