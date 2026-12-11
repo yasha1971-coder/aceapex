@@ -7,12 +7,11 @@
 #include "ax_fast_wide.h"   // ax_fast_dec_block: decoder A (AVX2, min match 5) or axf_dec_block
 
 // Internal level numbers 11..19 select the fast profile at its levels 1..9 (public 1..9, aceapex.h); 0 = not the fast profile.
-// PARSE-1 (numbers: word of Yakiv 11.12 - 10; 20 kept after checking that 2.7.x levels 10 and 20 wrote only the default profile): public level 10 (internal 20) = fast 10, PARSE-1 with level 1's minimum
-// match; public level 20 (internal 10) = fast 11, PARSE-1 with level 3's (lambda 5). One line each here to renumber.
-static const int AX_P1_L1_INTERNAL = 20, AX_P1_L3_INTERNAL = 10;
+// PARSE-1 (word of Yakiv 11.12): public level 10 (internal 20) = fast 10, PARSE-1 with level 1's minimum match. Public 20 stays
+// unlisted (falls back to the default profile, as 15-19 and 24 and above).
+static const int AX_P1_L1_INTERNAL = 20;
 static inline int ax_fast_level(int level) {   // internal (2.7.x) numbers; 19 = fast 9 (public level 9, 2.8.x)
     if (level == AX_P1_L1_INTERNAL) return 10;
-    if (level == AX_P1_L3_INTERNAL) return 11;
     return level >= 11 && level <= 19 ? level - 10 : 0; }
 
 // src -> blocks (header + table are written by the caller from the vector). false: bad level.

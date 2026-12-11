@@ -14,8 +14,7 @@
 //     8        5      optimal parse                   39.2 %
 //     9        5      optimal + distance tiers        42.5 %  (FASTP4, 2.8.x: enc_p4 below; matches <= 32 B, decoder A)
 //    10       16      PARSE-1 optimal, lambda 14      58.0 %  (enc_parse1 below; level 1's format and decoder, fewer tokens)
-//    11        8      PARSE-1 optimal, lambda 5       44.1 %  (enc_parse1; level 3's; lambda 5: the smallest with D >= level 3, TurboBench 11.12)
-//   (fast levels 10 and 11 are the library's public levels 10 and 20, ax_fast_glue.h)
+//   (fast level 10 is the library's public level 10, ax_fast_glue.h; a level-3 counterpart was measured and not taken, 11.12)
 //
 // Level 1 uses enc_sparse (below): probes every 3 bytes, table positions every 2nd (coprime strides), backward extension;
 // results/hwenc2-2026-10-28-8201fb2.log: silesia 61.21 % at 482 MB/s against the greedy + lazy parse's 61.35 % at 25.8 MB/s,
@@ -39,17 +38,16 @@ static const int    DEPTH_GREEDY = 64, DEPTH_OPT = 512;
 
 struct Params { uint32_t mm = 0; int depth = 0; bool lazy = false, optimal = false, p4 = false, p1 = false; double lambda = 0; uint32_t split = 0; };
 // fast-profile level 1..11 -> parameters; 0 = unknown level. Level 9 (FASTP4) = the level-8 parse re-solved by enc_p4.
-// Levels 10 and 11 (PARSE-1, TRINITY 11.12.2026): enc_parse1 with level 1's and level 3's minimum match. Level 10: lambda 14 and
-// split as chosen on DEV-2 before silesia (xqbpb parse1/CHOICE_L1.md). Level 11: lambda 5 - the smallest lambda whose decode is
-// not slower than level 3 in both of two TurboBench runs on silesia (ace-core 11.12; lambda 3 of CHOICE_L3.md was slower).
+// Level 10 (PARSE-1, TRINITY 11.12.2026): enc_parse1 with level 1's minimum match, lambda 14 and split as chosen on DEV-2 before
+// silesia (xqbpb parse1/CHOICE_L1.md). The same parse at level 3's minimum match was not taken (word of Yakiv 11.12: lambda 3
+// decoded slower than level 3; lambda 5 was chosen on silesia and on DEV-2 + HOLD-2 wrote more than level 3).
 static inline bool level_params(int level, Params& p) {
-    static const uint32_t MM[11] = {16, 12, 8, 5, 16, 12, 8, 5, 5, 16, 8};
-    if (level < 1 || level > 11) return false;
+    static const uint32_t MM[10] = {16, 12, 8, 5, 16, 12, 8, 5, 5, 16};
+    if (level < 1 || level > 10) return false;
     // 9 keeps optimal = true: enc_p4 runs opt_parse at its depth (512); 5..8 only would drop 9 to depth 64 (G1(c) caught it, 11.12)
-    p.mm = MM[level - 1]; p.optimal = level >= 5 && level <= 9; p.lazy = true; p.p4 = level == 9; p.p1 = level >= 10;
+    p.mm = MM[level - 1]; p.optimal = level >= 5 && level <= 9; p.lazy = true; p.p4 = level == 9; p.p1 = level == 10;
     p.depth = (p.optimal || p.p1) ? DEPTH_OPT : DEPTH_GREEDY;
-    // 11: lambda 5 (word of Yakiv 11.12: D >= level 3; lambda 3 and 4 decoded slower in TurboBench)
-    p.lambda = level == 10 ? 14.0 : level == 11 ? 5.0 : LAMBDA; p.split = level == 10 ? 2 * AXF_COPY : 0;
+    p.lambda = level == 10 ? 14.0 : LAMBDA; p.split = level == 10 ? 2 * AXF_COPY : 0;
     return true;
 }
 // bytes a block of n input bytes can take in the worst case. Every token carries a match of at least mm >= 4 bytes, so
