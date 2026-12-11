@@ -22,7 +22,8 @@ int64_t aceapex_compress(
                              11 = fast default profile, 12 = default (also level <= 0), 13 = l1 encoder on any input (DNA
                              uses l1 at every level, ADR-020), 14 = 12 with the 4-part literal layout: 11-12 cut non-DNA
                              literals in 1 MiB chunks that decode in parallel, 13-14 do not;
-                             21 = the CM profile (2.7.0, docs/FORMAT_CM.md). A 2.7.x level N writes the bytes of 2.8.0
+                             21 = the CM profile (2.7.0, docs/FORMAT_CM.md; 2.9.0: model 3), 23 = the CM profile with model 4
+                             (2.9.0: xqbpb c7 + LS=1 - smaller tables, faster decode). A 2.7.x level N writes the bytes of 2.8.0
                              level N+10 (N 1..10) or N-10 (N 11..20) */
     int         threads   /* 0=auto */
 );

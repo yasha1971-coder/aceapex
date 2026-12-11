@@ -144,8 +144,9 @@ on the CPU only), `aceapex_decode_streams`.
 
 The same container, every block independent (8 MiB blocks, each coded with a fresh model), a context-mixing model with a
 binary arithmetic coder. Library level 21
-(`--profile cm` in the CLI). The model is a frozen snapshot of the CM core of xqbpb (core0 rev 31.2, MIT, the same owner),
-model version 1; a later model gets a new version number and readers keep every model they shipped.
+(`--profile cm` in the CLI) writes model 3, a frozen snapshot of the CM core of xqbpb (core0 rev 66, MIT, the same owner);
+level 23 (`--profile cm --level 2`) writes model 4, a smaller build of the same core. Models 1 (2.7.x) and 2 (2.8.0) stay
+readable: a later model gets a new version number and readers keep every model they shipped.
 Specification: [docs/FORMAT_CM.md](docs/FORMAT_CM.md); design and gates: [docs/CM-1.md](docs/CM-1.md).
 
 ```bash
@@ -153,8 +154,8 @@ Specification: [docs/FORMAT_CM.md](docs/FORMAT_CM.md); design and gates: [docs/C
 ./aceapex d --in file.aet --out file                  # the version is in the header
 ```
 
-Memory is announced in the header and checked before anything is allocated: the model state (37 323 KiB for model 1) and
-the block buffers of the largest block; the default limit is 80 MiB per decoding thread (`ACEAPEX_CM_MEM_LIMIT`). The
+Memory is announced in the header and checked before anything is allocated: the model state (model 3: 150.4 MiB, model 4:
+46.4 MiB) and the block buffers of the largest block; the default limit is 176 MiB per decoding thread (`ACEAPEX_CM_MEM_LIMIT`). The
 C++ library and the CLI read and write version 4; the C99 decoder, the Python package and the GPU library refuse it with
 `ACEAPEX_ERR_DATA` in 2.7.0. Archive bytes are the same on x86-64, aarch64, armv7 and macOS 15 (CI).
 

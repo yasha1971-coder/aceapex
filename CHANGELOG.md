@@ -6,6 +6,20 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (2.8.x, after 2.8.0)
 
+- **CM model 3 at level 21 (V3EMBED-1):** level 21 writes model 3 = xqbpb core0 rev 66 (tag model-v3-r66, MIT, same owner),
+  verbatim in `src/ax_cm_model_v3.h` with a contract section (`src/ax_cm_contract_r66.inc`: bounded copies of every inverse
+  transform and of rev 59's ELF section grouping; model flags passed per block, no global written, so blocks code on several
+  threads). Header version 4 unchanged (`model_version` 3, `model_mem_kib` 153 976, `model_hb` 24). Gate G1: 47 pieces,
+  x86-64 and aarch64, archives = the tag's reference archives byte for byte, cross decoding both ways. Models 1 and 2 stay
+  readable. silesia.tar → 42 082 379 B (TurboBench, 1 thread). Decoder memory limit 176 MiB per thread (`ACEAPEX_CM_MEM_LIMIT`,
+  was 80 MiB): model 3 holds 150.4 MiB of model state.
+- **Level 23 = CM model 4 (L23-1):** the same source with the order-4, match and APM inputs removed and 2^22-state tables
+  (xqbpb cmlite2 014f0db, DROP=0x250 HB=22 LS=1), verbatim in `src/ax_cm_model_v4.h`, the same contract section and block
+  format as model 3 (`model_version` 4, `model_mem_kib` 47 468). Gate G1: 33 pieces both ways. silesia.tar → 43 633 367 B
+  (TurboBench, 1 thread); about 64 MiB per decoding thread. CLI: `--profile cm --level 2`.
+- Claims `head_cm3_model_verbatim`, `head_cm4_model_verbatim`; fixtures `verify/fixtures/cm/cm3_*`, `cm4_*`; level 23 in
+  `api_fuzz` and ClusterFuzzLite (`fuzz_api`). The C99 decoder, the Python package and the GPU library refuse version 4 as before.
+
 - **Fast level 9 (FASTP4):** the level-8 parse re-solved for decode speed - matches cut to at most 32 bytes, a hash
   chain per position for the best match of each distance tier (≤ 32 KiB, ≤ 256 KiB, farther), a DP over stored bytes,
   branch units and a penalty per tier. Same format (header version 3, min match 5) and decoder: every reader decodes it.

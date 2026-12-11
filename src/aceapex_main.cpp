@@ -2203,14 +2203,14 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
     }
     if (ax_cm_level(level)) {                         // CM profile (header version 4, 2.7.0): blocks of 8 MiB on the pool
         const double t0 = now_sec(); std::vector<uint8_t> arc(ax_cm_bound(src_size));
-        const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads); const double t_enc = now_sec() - t0;
+        const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads, level); const double t_enc = now_sec() - t0;
         int rc = 1;
         if (total < 0) fprintf(stderr, "CM encode failed (%lld)\n", (long long)total);
         else { FILE* fout = ax_cli_open_out(out_path);
             if (!fout) fprintf(stderr, "Cannot write: %s\n", out_path);
             else { fwrite(arc.data(), 1, (size_t)total, fout); rc = ax_cli_close_out(fout, out_path);
                 fprintf(stderr, "  Profile:    CM model v%u (%s), blocks of %u\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs, %d threads)\n",
-                        (unsigned)axc::write_model()->version, axc::write_model()->snapshot, axc::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
+                        (unsigned)axc::write_model_for(level)->version, axc::write_model_for(level)->snapshot, axc::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
 #ifdef _WIN32
         free((void*)src);
 #else
@@ -2615,12 +2615,12 @@ static int do_test(const char* in_path, int threads, int level=2) {
         free(src); return ok ? 0 : 1;
     }
     if (ax_cm_level(level)) {                         // CM profile: encode to memory, decode, compare
-        std::vector<uint8_t> arc(ax_cm_bound(src_size)); const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads);
+        std::vector<uint8_t> arc(ax_cm_bound(src_size)); const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads, level);
         const double t_enc = now_sec() - t_total_t; std::vector<uint8_t> dst(src_size ? src_size : 1);
         const double t0 = now_sec(); const int64_t r = total > 0 ? ax_cm_decompress(arc.data(), (size_t)total, dst.data(), dst.size(), threads) : -2; const double t_dec = now_sec() - t0;
         const bool ok = r == (int64_t)src_size && memcmp(dst.data(), src, src_size) == 0;
         fprintf(stderr,"\n  ACEAPEX CM PROFILE TEST: model v%u (%s)\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.3fs, %d threads)\n  Status: %s\n",
-                (unsigned)axc::write_model()->version, axc::write_model()->snapshot, src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
+                (unsigned)axc::write_model_for(level)->version, axc::write_model_for(level)->snapshot, src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
         free(src); return ok ? 0 : 1;
     }
     if (ax_fast_level(level)) {                       // fast profile: encode to memory, decode, compare
@@ -2878,7 +2878,7 @@ int main(int argc, char** argv) {
     { const char* e = ax_getenv("AX_PROFILE"); if (e && !strcmp(e,"fast")) fast=true; }
     if (fast) { if (!lvset || level == 0) level = 1; if (level < 1 || level > 9) { fprintf(stderr,"--profile fast has levels 1..9\n"); return 1; } }
     else if (dflt) { if (!lvset || level == 0) level = 12; else if (level >= 1 && level <= 4) level += 10; else if (level < 11 || level > 14) { fprintf(stderr,"--profile default has levels 1..4\n"); return 1; } }
-    else if (cm) { if (level == 0 || level == 1) level = 21; else if (level != 21) { fprintf(stderr,"--profile cm has level 1 only\n"); return 1; } }
+    else if (cm) { if (level == 0 || level == 1) level = 21; else if (level == 2) level = 23; else if (level != 21 && level != 23) { fprintf(stderr,"--profile cm has levels 1 (= 21) and 2 (= 23)\n"); return 1; } }   // 2.9.0: cm 2 = library 23 (model 4)
     else if (bwt) { if (level == 0 || level == 1) level = 22; else if (level != 22) { fprintf(stderr,"--profile bwt has level 1 only\n"); return 1; } }   // BWT (2.8.0) = library level 22
     level = ax_level_internal(level);   // the encoders keep the 2.7.x numbers (0 -> 2.7.x level 2 = library 12)
     if (!in) { fprintf(stderr,"--in required\n"); return 1; }
