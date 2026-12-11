@@ -54,7 +54,7 @@ if $CXX $F verify/repro/cm/cm_test.cpp -o $T/cm_test -lzstd -lpthread 2>$T/b.err
   for m in api reject mem; do o=$($T/cm_test $m 2>&1); l=$(echo "$o" | grep -m1 '^head_cm_'); n=$([ $m = api ] && echo head_cm_roundtrip || ([ $m = reject ] && echo head_cm_reject || echo head_cm_memlimit))
     [ -n "$l" ] && echo "$l" || printf '%s\tfail\tno result line: %s\n' "$n" "$(echo "$o" | tail -1 | head -c 150)"; done
   for m in reject mem; do o=$($T/cm_ctl $m 2>&1); l=$(echo "$o" | grep -m1 '^head_cm_'); [ -n "$l" ] && echo "$l" || printf 'head_cm_%s_control\tfail\tno result line\n' "$([ $m = reject ] && echo reject || echo memlimit)"; done
-else for c in roundtrip reject reject_control memlimit memlimit_control; do printf 'head_cm_%s\tfail\tbuild failed: %s\n' $c "$(head -c 150 $T/b.err | tr '\n\t' '  ')"; done; fi
+else for c in roundtrip reject reject_control memlimit memlimit_control; do printf 'head_cm_%s\tfail\tbuild failed: %s\n' $c "$( (grep -m1 -iE 'error|undefined' $T/b.err || head -c 150 $T/b.err) | head -c 300 | tr '\n\t' '  ')"; done; fi
 # regression of the 01.12 api_fuzz finding: a ModelX deleted through Model* (verify/repro/cm/model_owner_test.cpp, ASan)
 if $CXX -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc verify/repro/cm/model_owner_test.cpp -o $T/mo 2>$T/mo.err; then
   o=$($T/mo 2>&1); l=$(echo "$o" | grep -m1 '^head_cm_model_owner_asan'); [ -n "$l" ] && echo "$l" || printf 'head_cm_model_owner_asan\tfail\t%s\n' "$(echo "$o" | grep -m1 -E 'ERROR|runtime error' | head -c 150)"
