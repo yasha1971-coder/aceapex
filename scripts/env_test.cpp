@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
         for (int r = 0; r < 6; r++) {
             for (int k = 0; ROWS[r][k]; k++) putenv((char*)ROWS[r][k]);
             std::vector<uint8_t> z(aceapex_compress_bound(I.second.size())), d(I.second.size() + 8);
-            const int64_t zs = aceapex_compress(I.second.data(), I.second.size(), z.data(), z.size(), 1, 1);
+            const int64_t zs = aceapex_compress(I.second.data(), I.second.size(), z.data(), z.size(), 11, 1);
             if (zs <= 0) bad++; else z.resize((size_t)zs);
             if (r == 0) { ref = z; sizes += " " + I.first.substr(I.first.find_last_of('/') + 1) + " " + std::to_string(zs); }
             else if (z != ref) bad++;

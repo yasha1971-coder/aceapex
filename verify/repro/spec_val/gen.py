@@ -9,7 +9,7 @@ controls of the tests decode it).
   zstd_multi.aet      text_767B, its literal chunk (mode 0) followed by a second, empty zstd frame (D8: one frame per chunk)
   varint_cut.aet      dna_open_4097B, the last byte of the offset stream (a raw chunk) with its continuation bit set: the
                       last varint is cut by the slice end (D9)
-  dna_noexc_h3.aet    dna_noexc_intact.aet (70 000 random ACGT, `aceapex c --level 1 --threads 1` of this tree; DNA packs
+  dna_noexc_h3.aet    dna_noexc_intact.aet (70 000 random ACGT, `aceapex c --level 1 --threads 1` of the 2.6.7 tree (2.8.0: --level 11); DNA packs
                       with nexc = 0), an empty zstd frame added as the gap frame of the last chunk, h3 = 9 (D18)
   trunc100.aet        text_767B cut to 100 bytes (D13: a region read of 0 bytes still checks the archive)
   bs128m.aet          dna_4096B (one block) with block_size 128 MiB (D3, GPU plan; the CPU decoders refused it since 2.6.4)

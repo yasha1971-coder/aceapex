@@ -17,7 +17,7 @@ echo "| corpus | level | min match | ratio (%) | encode MB/s (T=$N) | decode 1 t
 echo "|---|---|---|---|---|---|---|"
 for f in $C; do
   [ -s "$f" ] || continue; sz=$(stat -c%s "$f"); nm=$(basename "$f")
-  case "$nm" in silesia*) LV="11 12 13 14 15 16 17 18";; *) LV="11 12 13 14";; esac
+  case "$nm" in silesia*) LV="1 2 3 4 5 6 7 8";; *) LV="1 2 3 4";; esac   # 2.8.0 numbers (2.7.x: 11-18)
   for L in $LV; do
     r1=$(env -i PATH="$PATH" $B t --in "$f" --threads 1 --level $L 2>&1); rN=$(env -i PATH="$PATH" $B t --in "$f" --threads $N --level $L 2>&1)
     ok1=$(echo "$r1" | grep -c BIT-PERFECT); okN=$(echo "$rN" | grep -c BIT-PERFECT)

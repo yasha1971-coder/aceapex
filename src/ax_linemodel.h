@@ -80,7 +80,8 @@ static int64_t compress(const uint8_t* src, size_t n, uint8_t* dst, size_t cap, 
     if (ZSTD_isError(lzn)) return ACEAPEX_ERR_MEMORY;
     const size_t hd = 8 + 8 * 4 + lzn; if (cap < hd) return ACEAPEX_ERR_BUFFER;
     std::vector<uint8_t> img(aceapex_compress_bound(seq.size()));
-    t_inner = 1; const int64_t zn = aceapex_compress(seq.data(), seq.size(), img.data(), img.size(), level, threads); t_inner = 0;
+    // level is the internal (2.7.x) number here; the public API takes the 2.8.0 number - the map is its own inverse on 1..20
+    t_inner = 1; const int64_t zn = aceapex_compress(seq.data(), seq.size(), img.data(), img.size(), ax_level_internal(level), threads); t_inner = 0;
     if (zn < 0) return zn; if (hd + (size_t)zn > cap) return ACEAPEX_ERR_BUFFER;
     const uint64_t h[4] = {(uint64_t)n, XXH3_64bits(src, n), (uint64_t)lm.size(), (uint64_t)lzn};
     memcpy(dst, MAGIC, 8); memcpy(dst + 8, h, 32); memcpy(dst + 40, lz.data(), lzn); memcpy(dst + hd, img.data(), (size_t)zn);

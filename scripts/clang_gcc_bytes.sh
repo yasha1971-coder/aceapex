@@ -16,7 +16,7 @@ echo "gcc: $(g++ --version | head -1) | clang: $(clang++ --version | head -1)"
 python3 scripts/make_fixtures.py --regen >/dev/null || { echo "input regeneration failed"; exit 1; }
 inputs=$(ls /tmp/conf_inputs/*); [ -n "${1:-}" ] && [ -s "$1" ] && inputs="$inputs $1"
 n=0; bad=0
-for f in $inputs; do for lv in 1 2 3 4 11 12 13 14 15 16 17 18; do
+for f in $inputs; do for lv in 11 12 13 14 1 2 3 4 5 6 7 8; do   # 2.8.0 numbers: default 11-14, fast 1-8
     $T/cli_gcc c --in "$f" --out $T/g.aet --level $lv --threads 2 >/dev/null 2>&1 || { echo "DIFF $(basename $f) L$lv: gcc encode failed"; bad=$((bad+1)); continue; }
     env $CE $T/cli_clang c --in "$f" --out $T/c.aet --level $lv --threads 2 >/dev/null 2>&1 || { echo "DIFF $(basename $f) L$lv: clang encode failed"; bad=$((bad+1)); continue; }
     n=$((n+1))

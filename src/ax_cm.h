@@ -4,6 +4,7 @@
 // this file names no model internals. Included by aceapex_main.cpp after ax_fast_glue.h (ax_run_pool, ax_decode_budget).
 #pragma once
 #include "ax_cm_model.h"
+#include "ax_cm_model_v2.h"   // model 2 = xqbpb core0 rev 53 (2.8.0)
 
 // Library level 21 = the CM profile, model version 1 (aceapex.h); 0 = not the CM profile.
 static inline bool ax_cm_level(int level) { return level == 21; }
@@ -23,12 +24,12 @@ struct Model {
 };
 static const Model kModels[] = {
     { 1, (uint8_t)axcm::AXCM_HB, axcm::AXCM_MODEL_BYTES, axcm::AXCM_SNAPSHOT, axcm::axcm_m_bound, axcm::axcm_decode_block, axcm::axcm_encode_block },
-    // model 2: { 2, axcm_v2::AXCM_HB, axcm_v2::AXCM_MODEL_BYTES, ... } - its slot; not inserted until its gates pass
+    { 2, (uint8_t)axcm_v2::AXCM_HB, axcm_v2::AXCM_MODEL_BYTES, axcm_v2::AXCM_SNAPSHOT, axcm_v2::axcm_m_bound, axcm_v2::axcm_decode_block, axcm_v2::axcm_encode_block },   // 2.8.0: xqbpb core0 rev 53
 #ifdef AX_CM_TEST_MODEL2
-    AX_CM_TEST_MODEL2,   // test only (verify/repro/cm/model_slot_test.cpp): a stand-in model 2 that proves the dispatch
+    AX_CM_TEST_MODEL2,   // test only (verify/repro/cm/model_slot_test.cpp): a stand-in model (version 3) that proves the dispatch
 #endif
 };
-constexpr uint8_t WRITE_VERSION = 1;   // the model the encoder writes
+constexpr uint8_t WRITE_VERSION = 2;   // the model the encoder writes (2.8.0: model 2; model 1 stays readable)
 inline const Model* model_of(unsigned v) { for (const Model& m : kModels) if (m.version == v) return &m; return nullptr; }
 inline const Model* write_model() { return model_of(WRITE_VERSION); }
 constexpr uint8_t MODEL_VERSION = WRITE_VERSION;   // (name kept for the tests of 2.7.0)

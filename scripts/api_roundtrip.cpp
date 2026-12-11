@@ -13,7 +13,7 @@ int main() {
     for (size_t n : sizes) for (int kind = 0; kind < 2; kind++) {
         std::vector<unsigned char> in(n);
         for (size_t i = 0; i < n; i++) in[i] = kind ? rnd() : (uint8_t)("ACGTNacgt"[(i * 7 + (i >> 9)) % 9]);
-        for (int lvl = 1; lvl <= 2; lvl++) for (int et : {1, 3, 8}) {
+        for (int lvl = 11; lvl <= 12; lvl++) for (int et : {1, 3, 8}) {
             std::vector<unsigned char> z(aceapex_compress_bound(n));
             int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), lvl, et);
             for (int dt : {1, 2, 8}) {
