@@ -14,7 +14,7 @@ One archive per rule (`gen.py`), each otherwise accepted by the readers of 2.6.6
 | `trunc100.aet` | a 0-byte region read of a truncated archive (D13) | C99 (C++ before) |
 | `bs128m.aet`, `tokch17m.aet` | block_size 128 MiB; token chunk 16 MiB + 4 KiB (D3) | GPU (CPU since 2.6.4) |
 
-`dna_noexc_intact.aet`: 70 000 random ACGT (seed 20261128) compressed by `aceapex c --level 1 --threads 1` of this tree.
+`dna_noexc_intact.aet`: 70 000 random ACGT (seed 20261128) compressed by `aceapex c --level 1 --threads 1` of the 2.6.7 tree (2.8.0 numbering: --level 11).
 
 Tests: `spec_val_test.cpp` (C++, 6 entry points), `spec_val_c99.c` (C99 = the Python package),
 `gpu_plan_267_test.cpp` (GPU host plan). Every test has one negative control: the macros named at its top together give

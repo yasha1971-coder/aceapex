@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
       int pi = 0;
       for (auto& pr : prof) { for (const char* e : pr) if (e) putenv((char*)e);
           for (int k = 0; k < 2; k++) { const uint8_t* s = k ? (const uint8_t*)txt.data() : slice.data(); size_t n2 = k ? txt.size() : slice.size();
-              std::vector<uint8_t> z(aceapex_compress_bound(n2)); int64_t zs = aceapex_compress(s, n2, z.data(), z.size(), 2, 2);
+              std::vector<uint8_t> z(aceapex_compress_bound(n2)); int64_t zs = aceapex_compress(s, n2, z.data(), z.size(), 12, 2);
               if (zs > 0) { z.resize(zs); arch.push_back({std::string(k ? "text" : "chr1slice") + "-p" + std::to_string(pi), z}); } }
           for (const char* e : pr) if (e) { std::string k(e); unsetenv(k.substr(0, k.find('=')).c_str()); }
           pi++; } }

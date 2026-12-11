@@ -129,8 +129,9 @@ int main(int argc, char** argv) {
     const long MAXR = argc > 1 ? atol(argv[1]) : 400;       // refusal points per case and mode (all of them when fewer)
     const Buf T = text(1300000, 7), D = dna(1100000, 11), D2 = dna(300000, 13);   // D2: level 18 (the optimal parse) is slow
     struct Arc { std::string name; const Buf* src; int level; Buf z; };
-    std::vector<Arc> arcs = {{"text-l1", &T, 1, {}}, {"text-l2", &T, 2, {}}, {"text-l3", &T, 3, {}}, {"text-l4", &T, 4, {}},
-                             {"dna-l2", &D, 2, {}}, {"text-f11", &T, 11, {}}, {"text-f14", &T, 14, {}}, {"dna-f18", &D2, 18, {}}};
+    // 2.8.0 level numbers: default profile 11-14 (2.7.x 1-4), fast 1-8 (2.7.x 11-18); the names keep the 2.7.x labels
+    std::vector<Arc> arcs = {{"text-l1", &T, 11, {}}, {"text-l2", &T, 12, {}}, {"text-l3", &T, 13, {}}, {"text-l4", &T, 14, {}},
+                             {"dna-l2", &D, 12, {}}, {"text-f11", &T, 1, {}}, {"text-f14", &T, 4, {}}, {"dna-f18", &D2, 8, {}}};
     for (Arc& a : arcs) { a.z.resize(aceapex_compress_bound(a.src->size()));
         const int64_t r = aceapex_compress(a.src->data(), a.src->size(), a.z.data(), a.z.size(), a.level, 4);
         if (r <= 0) { printf("head_alloc_fail\tfail\tsetup: compress %s gave %lld\n", a.name.c_str(), (long long)r); return 1; }
@@ -145,7 +146,7 @@ int main(int argc, char** argv) {
             if (r >= 0) { Buf o(ap->src->size() + 64); const int64_t d = aceapex_decompress_mt(z->data(), (size_t)r, o.data(), o.size(), 1);
                           c = d == (int64_t)ap->src->size() && !memcmp(o.data(), ap->src->data(), (size_t)d) ? 0 : 2; }
             delete z; return c; }};
-        cc.full = t == 1 && a.level < 11; cs.push_back(cc);       // levels 1-4 on one thread: every k (encode_file, lit_compress)
+        cc.full = t == 1 && a.level >= 11; cs.push_back(cc);       // levels 1-4 on one thread: every k (encode_file, lit_compress)
     }
     for (const Arc& a : arcs) {
         const Arc* ap = &a; const int64_t N = (int64_t)a.src->size();
@@ -169,8 +170,8 @@ int main(int argc, char** argv) {
             Quiet q; int c = r == ACEAPEX_ERR_MEMORY ? 1 : r == (int64_t)cnt ? 0 : 2;
             for (size_t i = 0; c == 0 && i < cnt; i++) if ((*rg)[i].written != (int64_t)(*rg)[i].length || memcmp((*rg)[i].dst, ap->src->data() + (*rg)[i].offset, (*rg)[i].length)) c = 2;
             delete rg; delete o; return c; }};
-            rc.full = cnt == 40 && a.level < 11; cs.push_back(rc); }   // x40: one lane, on the caller - every k (batch_worker span)
-        if (a.level < 11) cs.push_back({"decode_streams " + a.name, [ap] {
+            rc.full = cnt == 40 && a.level >= 11; cs.push_back(rc); }   // x40: one lane, on the caller - every k (batch_worker span)
+        if (a.level >= 11) cs.push_back({"decode_streams " + a.name, [ap] {
             aceapex_streams_t s; const int r = aceapex_decode_streams(ap->z.data(), ap->z.size(), &s);
             if (r < 0) return r == ACEAPEX_ERR_MEMORY && !s.lit && !s.boffs_vec ? 1 : 2;
             const int c = s.num_blocks && s.lit && s.off && s.len && s.cmd && s.boffs ? 0 : 2; aceapex_streams_free(&s); return c; }});

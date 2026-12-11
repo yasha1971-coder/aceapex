@@ -59,7 +59,7 @@ int main() {
     std::string s; if (kind == 0) while (s.size() < 200000) { s += wd[rng() % 10]; s += (rng() % 11) ? ' ' : '\n'; }
     else for (size_t i = 0; i < 200000; i++) s += (i % 61 == 60) ? '\n' : "ACGT"[rng() & 3];
     const Buf in(s.begin(), s.begin() + 200000);
-    Buf z(aceapex_compress_bound(in.size())); const int64_t zs = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 1, 1);
+    Buf z(aceapex_compress_bound(in.size())); const int64_t zs = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 11, 1);
     if (zs <= 0) { printf("head_stream_alloc\tfail\tcompress rc %lld\n", (long long)zs); return 1; }
     z.resize((size_t)zs); uint32_t nb; memcpy(&nb, &z[24], 4);
     Buf a = z; const uint32_t BS = 64u << 20; memcpy(&a[20], &BS, 4);

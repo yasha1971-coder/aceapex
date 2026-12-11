@@ -19,7 +19,7 @@ int main(int argc, char** argv) {   // argv: other ACEAPEX_BS values (the negati
     std::string detail; bool ok = true;
     for (const char* a : asks) {
         setenv("ACEAPEX_BS", a, 1);
-        const int64_t n = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 2, 1);
+        const int64_t n = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 12, 1);
         uint32_t bs = 0; if (n >= 68) memcpy(&bs, z.data() + 20, 4);
         const bool rt = n > 0 && aceapex_decompress(z.data(), (size_t)n, out.data(), out.size()) == (int64_t)in.size() && out == in;
         const bool want = strtoull(a, nullptr, 10) <= ((uint64_t)64 << 20) ? bs == (uint32_t)strtoull(a, nullptr, 10) : bs <= ((uint32_t)64 << 20);

@@ -184,13 +184,13 @@ for m in check control; do D=; [ $m = control ] && D=-DAX_TINY_NO_CHECK
       ta="$ta check: C99 $a, C++ $b; limit 16M: C99 $c, C++ $e; limit 65M: C99 $d, C++ $f; control t_litrans without the limit (must fail): C99 $g, C++ $h"
       [ "$a$b$c$d$e$f" = passpasspasspasspasspass ] && [ "$g" = fail ] && [ "$h" = fail ] || taf=1
     else ta="$ta | control -DAX_TINY_NO_CHECK (must fail): C99 $a, C++ $b"; [ "$a" = fail ] && [ "$b" = fail ] || taf=1; fi
-  else ta="$ta | $m build failed: $(head -c 150 $T/ta.err | tr '\n\t' '  ')"; taf=1; fi
+  else ta="$ta | $m build failed: $(tr -cd '\11\12\40-\176' < $T/ta.err | head -c 150 | tr '\n\t' '  ')"; taf=1; fi
 done
 printf 'head_lz_tiny_alloc\t%s\t%s\n' "$([ $taf = 0 ] && echo pass || echo fail)" "${ta# }"
 if ${CC:-gcc} -std=c99 -O2 -DACEAPEX_ENV_TUNING -fPIC -shared -Ic -o $T/libta_decode.so c/aceapex_decode.c -lzstd 2>$T/tapy.err; then
   po=$(env -u ACEAPEX_LZ_MEM_LIMIT ACEAPEX_DECODE_SO=$T/libta_decode.so PYTHONPATH=python python3 $TA/tiny_alloc_py.py $TA 2>/dev/null)
   echo "$po" | grep '^head_lz_tiny_python' || printf 'head_lz_tiny_python\tfail\tno result line\n'
-else printf 'head_lz_tiny_python\tfail\tbuild failed: %s\n' "$(head -c 150 $T/tapy.err | tr '\n\t' '  ')"; fi
+else printf 'head_lz_tiny_python\tfail\tbuild failed: %s\n' "$(tr -cd '\11\12\40-\176' < $T/tapy.err | head -c 150 | tr '\n\t' '  ')"; fi
 # 2.6.5 SEC-ZSTD-1: only zstd v1 frames reach libzstd (src/ax_zframe.h, copies in c/ and python/csrc/). The four
 # archives of verify/repro/zstd_legacy (a v0.7 frame, a v1 frame + a v0.7 frame, a skippable + a v1 frame, one v1 frame)
 # through every C++ entry point and the CLI, every C99 entry point and the Python package: with the check only zl_v1

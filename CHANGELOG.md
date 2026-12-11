@@ -4,6 +4,45 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.8.0 — 2026-12-11
+
+- **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
+  of the output: exit 0 and, when the disk filled up, a truncated FILE in place of the original. Now exit 1, FILE not
+  created, the temporary file removed. A failed close is also an error in the default profile, `r` and the tuning-only
+  line-model path. The library was not affected. Claim `head_cli_write_fail` (`/dev/full` and a file-size limit, every profile).
+  If you decompressed fast-profile archives (2.7.x levels 11–18) with `aceapex d --out FILE` of 2.4.0–2.7.1 onto a disk
+  that filled up or under a file-size limit, check those files: `aceapex d --in A.aet --out - | cmp - FILE` (decompression
+  to stdout checks XXH3 and reports a failed write with a non-zero exit status, in 2.4.0 and later).
+
+- **Level numbers (incompatible numbering, same bytes; TurboBench #78):** 1–8 = the fast profile (until 2.7.x 11–18),
+  11–14 = the default profile (until 2.7.x 1–4), 21 = CM unchanged; no level (0) = 12, the bytes of 2.7.x level 2. The
+  map is 1…10 ↔ 11…20 (TurboBench's `(lev + 10) % 20`): a 2.7.x level N writes the bytes of 2.8.0 level N±10. CLI:
+  `--level N` is the library's number; `--profile fast|default|cm --level k` is the profile's k-th level; `--fast` = 11.
+
+- CM model 2 (CM-2): level 21 writes model 2 = xqbpb core0 rev 53 (tag model-v2-r53, MIT, same owner), verbatim in
+  `src/ax_cm_model_v2.h` with a contract section (bounded copies of every inverse transform; no write to the snapshot's
+  slot-7 global, so blocks code on several threads); model 1 (2.7.x archives) stays readable through the same model table.
+  Header version 4 unchanged (`model_version` 2, `model_mem_kib` 41 587). Gate G1: 13 pieces, archives built from the tag's
+  source = the author's reference list, cross decoding both ways byte for byte. Claims `head_cm2_model_verbatim`, model-2
+  fixtures in `verify/fixtures/cm` (model-1 fixtures decode only).
+
+- **BWT profile (BWT-1): level 22, header version 5** (`docs/FORMAT_BWT.md`; CLI `--profile bwt`). Blocks of 8 MiB, each
+  independent (regions, parallel and streaming decode as every profile): a Burrows-Wheeler transform (libsais) after an
+  optional filter (E8/E9, dictionary), coded by the V3 or QFCdf entropy coder, the smaller frame kept, or stored. The block
+  codec is H2.32 of hw-apex-bench (tag `crown2-h232-freeze`, MIT, same owner) ported to C++17 in `src/bwt`; libsais
+  b1aa1fde is vendored in `third_party/libsais` (Apache-2.0 WITH LLVM-exception; NOTICE, LICENSE.libsais in the package).
+  Header and block table carry CRC32C; every block a CRC32C of its original; memory a decoder may be asked for is in the
+  header and checked before anything is allocated (80 MiB per thread, `ACEAPEX_BWT_MEM_LIMIT`). Built with `AX_BWT`
+  (Makefile, CMake option `ACEAPEX_BWT`, release package); a library built without it (TurboBench, lzbench), the C99
+  decoder, the Python package and the GPU library refuse level 22 and version 5 with `ACEAPEX_ERR_DATA`. Claims
+  `head_bwt_*` (round trip, one mutant per refusal rule, memory, allocation failure, reference frames byte for byte with
+  and without SIMD, C99 / Python refusal, no libbsc code); the fuzz jobs and ClusterFuzzLite build it in.
+
+- **Performance (gate J5, 2.8.0 against 2.7.1, the per-row noise method, AMD EPYC 4344P):** six rows within their
+  thresholds; chr1 at level 12 (2.7.x level 2) decompresses faster, +10.1 % on 1 thread and +8.9 % on 16, outside the ±1 % /
+  ±2.6 % thresholds. Accepted by the maintainer's decision: the same user-space instructions (−0.002 %) and the same output
+  bytes; the gain is code and data placement around the DNA decoder, not new work. Pinning that placement is planned for 2.8.x.
+
 ## v2.7.1 — 2026-12-04 (security fix)
 
 - LZ-TINY-1: a small damaged archive could make the version-2 decoders (C++ library and CLI, C99, Python) allocate far

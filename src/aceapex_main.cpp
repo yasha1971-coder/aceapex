@@ -49,6 +49,11 @@
 #include "xxhash.h"
 #define OUR_CHECKSUM(buf,sz) XXH3_64bits(buf,sz)
 #include "ax_zframe.h"   // 2.6.5: only zstd v1 frames reach libzstd (no legacy v0.x decoder on archive bytes)
+// 2.8.0 (TurboBench #78): the public level numbers swap 1..10 and 11..20 - 1-8 the fast profile, 11-14 the default
+// profile - and 0 or below is 12 (= 2.7.x level 2, the bytes of a call that sets no level); 21 (CM) and above unchanged.
+// Every encoder keeps the 2.7.x numbers inside; aceapex_compress and the CLI convert once at their entry. The same map
+// as TurboBench's `(lev + 10) % 20` (powturbo, #78), so a plugin that drops that line writes the same bytes.
+static inline int ax_level_internal(int level) { if (level <= 0) return 2; if (level <= 10) return level + 10; if (level <= 20) return level - 10; return level; }
 #include "lit_fse.cpp"
 #include "ax_rans.h"
 #include "ax_lit_open.h"
@@ -2070,9 +2075,9 @@ static std::vector<uint8_t> ax_cli_slurp(const char* p, bool& ok) { std::vector<
 static int ax_cli_lm_compress(const char* in, const char* out, int threads, int level) {
     bool ok; std::vector<uint8_t> s = ax_cli_slurp(in, ok); if (!ok) { fprintf(stderr, "Cannot read: %s\n", in); return 1; }
     std::vector<uint8_t> z(aceapex_compress_bound(s.size()) + 4096); const double t0 = now_sec();
-    const int64_t n = aceapex_compress(s.data(), s.size(), z.data(), z.size(), level, threads);
+    const int64_t n = aceapex_compress(s.data(), s.size(), z.data(), z.size(), ax_level_internal(level), threads);   // internal number -> public (the map is its own inverse)
     if (n <= 0) { fprintf(stderr, "compress failed (%lld)\n", (long long)n); return 1; }
-    FILE* f = fopen(out, "wb"); if (!f || fwrite(z.data(), 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "Cannot write: %s\n", out); return 1; } fclose(f);
+    FILE* f = fopen(out, "wb"); if (!f || fwrite(z.data(), 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "Cannot write: %s\n", out); if (f) fclose(f); return 1; } if (fclose(f)) { fprintf(stderr, "Cannot write: %s\n", out); return 1; }
     fprintf(stderr, "  AX_LINEMODEL: %zu -> %lld bytes (ratio %.4f) in %.2f s\n", s.size(), (long long)n, (double)s.size() / n, now_sec() - t0); return 0; }
 static int ax_cli_lm_decompress(const char* in, const char* out, int threads) {
     bool ok; std::vector<uint8_t> z = ax_cli_slurp(in, ok); if (!ok || z.size() < 16) { fprintf(stderr, "Cannot read: %s\n", in); return 1; }
@@ -2080,7 +2085,7 @@ static int ax_cli_lm_decompress(const char* in, const char* out, int threads) {
     const int64_t n = aceapex_decompress_mt(z.data(), z.size(), o.data(), o.size(), threads);
     if (n != (int64_t)orig) { fprintf(stderr, "decode failed (%lld)\n", (long long)n); return 1; }
     uint64_t want; memcpy(&want, z.data() + 16, 8); const bool h = XXH3_64bits(o.data(), orig) == want;
-    FILE* f = strcmp(out, "-") ? fopen(out, "wb") : stdout; if (!f || fwrite(o.data(), 1, orig, f) != orig) { fprintf(stderr, "Cannot write: %s\n", out); return 1; } if (f != stdout) fclose(f);
+    FILE* f = strcmp(out, "-") ? fopen(out, "wb") : stdout; if (!f || fwrite(o.data(), 1, orig, f) != orig) { fprintf(stderr, "Cannot write: %s\n", out); if (f && f != stdout) fclose(f); return 1; } if (f != stdout ? fclose(f) != 0 : fflush(f) != 0) { fprintf(stderr, "Cannot write: %s\n", out); return 1; }
     fprintf(stderr, "  AX_LINEMODEL: %llu bytes in %.2f s, hash %s\n", (unsigned long long)orig, now_sec() - t0, h ? "OK" : "MISMATCH"); return h ? 0 : 1; }
 #endif
 // `--in -` or `--in /dev/stdin` from a pipe: the whole of stdin goes to an anonymous in-memory file (memfd; a
@@ -2129,6 +2134,7 @@ static int ax_cli_close_out(FILE* f, const char* out_path) {
     if (bad || c) { fprintf(stderr, "Cannot write: %s\n", out_path); return 1; } return 0; }
 #include "ax_fast_glue.h"   // FAST profile (header version 3): levels 11..18, ax_fast_* (2.4.0)
 #include "ax_cm.h"          // CM profile (header version 4): level 21, ax_cm_* (2.7.0, docs/CM-1.md)
+#include "ax_bwt.h"         // BWT profile (header version 5): level 22, ax_bwt_* (2.8.0, docs/FORMAT_BWT.md; codec only with AX_BWT)
 // the fast profile in the CLI: src -> archive file; level 11..18
 static int ax_cli_fast_compress(const char* in_path, const char* out_path, const uint8_t* src, size_t src_size, int threads, int level) {
     const double t0 = now_sec();
@@ -2178,6 +2184,23 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
     t_fread=now_sec()-t_fread;
 
     fprintf(stderr,"[*] Compress: %s (%.2f MB) threads=%d\n",in_path,src_size/1e6,threads);
+    if (ax_bwt_level(level)) {                        // BWT profile (header version 5, 2.8.0): blocks of 8 MiB on the pool
+        const double t0 = now_sec(); std::vector<uint8_t> arc(ax_bwt_bound(src_size));
+        const int64_t total = ax_bwt_compress(src, src_size, arc.data(), arc.size(), threads); const double t_enc = now_sec() - t0;
+        int rc = 1;
+        if (total < 0) fprintf(stderr, "BWT encode failed (%lld)%s\n", (long long)total, total == -2 ? " - this build has no BWT codec (AX_BWT) or the input is refused" : "");
+        else { FILE* fout = ax_cli_open_out(out_path);
+            if (!fout) fprintf(stderr, "Cannot write: %s\n", out_path);
+            else { fwrite(arc.data(), 1, (size_t)total, fout); rc = ax_cli_close_out(fout, out_path);
+                fprintf(stderr, "  Profile:    BWT, blocks of %u\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs, %d threads)\n",
+                        axb::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
+#ifdef _WIN32
+        free((void*)src);
+#else
+        if (src_is_mmap) munmap((void*)src, src_size); else free((void*)src);
+#endif
+        return rc;
+    }
     if (ax_cm_level(level)) {                         // CM profile (header version 4, 2.7.0): blocks of 8 MiB on the pool
         const double t0 = now_sec(); std::vector<uint8_t> arc(ax_cm_bound(src_size));
         const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads); const double t_enc = now_sec() - t0;
@@ -2389,12 +2412,35 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         uint8_t* dst = ax_big_malloc((size_t)a.orig); if (!dst) { free(arc); return 1; }
         const int T = ax_decode_budget(threads, a.orig);
         const double t0 = now_sec(); const bool ok_dec = ax_fast_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
-        const uint64_t dv = OUR_CHECKSUM(dst, (size_t)a.orig), hv3 = axf_rd64(hdr.xxhash); const bool ok = ok_dec && dv == hv3;
-        if (ok) { FILE* fout = fopen(out_path, "wb"); if (fout) { fwrite(dst, 1, (size_t)a.orig, fout); fclose(fout); } }   // 2.7.1: only a decoded, checked original
+        const uint64_t dv = OUR_CHECKSUM(dst, (size_t)a.orig), hv3 = axf_rd64(hdr.xxhash); bool ok = ok_dec && dv == hv3;
+        // 2.7.1: only a decoded, checked original. 2.8.x (CLI-WRITE-1): a failed open, short write or failed close is an error
+        // (exit 1, the temporary file removed by ax_cli_decompress_file) - until 2.8.0 it was ignored: exit 0 and, on a full
+        // disk, a truncated FILE renamed into place
+        if (ok) { FILE* fout = fopen(out_path, "wb"); bool wok = fout && fwrite(dst, 1, (size_t)a.orig, fout) == (size_t)a.orig;
+                  if (fout && fclose(fout) != 0) wok = false;
+                  if (!wok) { fprintf(stderr,"Cannot write: %s\n",out_path); ok = false; } }
         fprintf(stderr,"  Profile: fast (min match %u), %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs, algorithmic)\n  Decode wall: %.2f MB/s  (%.3fs, wall clock)\n",
                 a.mm, a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time, a.orig / (now_sec() - t_wall) / 1e6, now_sec() - t_wall);
-        if (!ok_dec) fprintf(stderr,"  Status: ❌ DECODE ERROR (corrupt block)\n"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
+        if (!ok_dec) fprintf(stderr,"  Status: ❌ DECODE ERROR (corrupt block)\n"); else if (dv != hv3) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
         free(dst); free(arc); return ok ? 0 : 1;
+    }
+    if (axb::is_v5((const uint8_t*)&hdr, sizeof hdr)) {   // BWT profile (2.8.0): the whole file in memory, blocks on the pool
+        fprintf(stderr,"[*] Decompress: %s -> %s (BWT profile)\n",in_path,out_path);
+        fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
+        if (fsz < 68) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        const size_t ssz = (size_t)fsz; std::vector<uint8_t> arc(ssz);
+        if (fread(arc.data(), 1, ssz, fin) != ssz) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        fclose(fin);
+        axb::Arc a; if (axb::open(arc.data(), ssz, a) != 0) { fprintf(stderr,"Corrupt archive (header, block table or memory over the limit), or this build has no BWT codec\n"); return 1; }
+        if (!ax_cli_out_ok(a.orig)) return 1;
+        uint8_t* dst = ax_big_malloc((size_t)a.orig); if (!dst) return 1;
+        const int T = ax_decode_budget(threads, a.orig);
+        const double t0 = now_sec(); const int dr = ax_bwt_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
+        const bool ok = dr == 0 && OUR_CHECKSUM(dst, (size_t)a.orig) == a.xxh;
+        if (ok) { FILE* fout = fopen(out_path, "wb"); if (!fout || fwrite(dst, 1, (size_t)a.orig, fout) != (size_t)a.orig) { fprintf(stderr,"Cannot write: %s\n",out_path); if (fout) fclose(fout); free(dst); return 1; } if (fclose(fout)) { free(dst); return 1; } }
+        fprintf(stderr,"  Profile: BWT, %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time);
+        if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
+        free(dst); return ok ? 0 : 1;
     }
     if (axc::is_v4((const uint8_t*)&hdr, sizeof hdr)) {   // CM profile (2.7.0): the whole file in memory, blocks on the pool
         fprintf(stderr,"[*] Decompress: %s -> %s (CM profile)\n",in_path,out_path);
@@ -2415,7 +2461,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         free(dst); return ok ? 0 : 1;
     }
     if (axf_le32(hdr.version) != 2) {
-        fprintf(stderr,"Unsupported format version %u (this build reads 2, 3 and 4)\n", axf_le32(hdr.version));
+        fprintf(stderr,"Unsupported format version %u (this build reads 2, 3, 4 and 5)\n", axf_le32(hdr.version));
         return 1;
     }
     fprintf(stderr,"[*] Decompress: %s -> %s\n",in_path,out_path);
@@ -2537,7 +2583,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     // file first (a 6.5 KB archive of failed blocks wrote 6.7 GB to the temporary file, then removed it)
     if (ok) { FILE* fout=fopen(out_path,"wb");
         if (!fout || fwrite(dst,1,hdr.orig_size,fout)!=hdr.orig_size) { fprintf(stderr,"Cannot write: %s\n",out_path); ok=false; }
-        if (fout) fclose(fout); }
+        if (fout && fclose(fout) != 0 && ok) { fprintf(stderr,"Cannot write: %s (close)\n",out_path); ok=false; } }   // 2.8.x (CLI-WRITE-1): a failed close (delayed write error) is an error
     double wall=now_sec()-t_wall;
     fprintf(stderr,"  Decode: %.2f MB/s  (%.3fs, algorithmic)\n",hdr.orig_size/dec_time/1e6,dec_time);
     fprintf(stderr,"  Decode wall: %.2f MB/s  (%.3fs, wall clock)\n",hdr.orig_size/wall/1e6,wall);
@@ -2559,6 +2605,15 @@ static int do_test(const char* in_path, int threads, int level=2) {
     fclose(fin);
     fprintf(stderr,"[*] Test: %s (%.2f MB) threads=%d\n",in_path,src_size/1e6,threads);
     double t_total_t=now_sec();
+    if (ax_bwt_level(level)) {                        // BWT profile: encode to memory, decode, compare
+        std::vector<uint8_t> arc(ax_bwt_bound(src_size ? src_size : 1)); const int64_t total = src_size ? ax_bwt_compress(src, src_size, arc.data(), arc.size(), threads) : -2;
+        const double t_enc = now_sec() - t_total_t; std::vector<uint8_t> dst(src_size ? src_size : 1);
+        const double t0 = now_sec(); const int64_t r = total > 0 ? ax_bwt_decompress(arc.data(), (size_t)total, dst.data(), dst.size(), threads) : -2; const double t_dec = now_sec() - t0;
+        const bool ok = r == (int64_t)src_size && std::equal(src, src + src_size, dst.data());   // (memcmp here: a gcc -Wstringop-overread false positive)
+        fprintf(stderr,"\n  ACEAPEX BWT PROFILE TEST\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.3fs, %d threads)\n  Status: %s\n",
+                src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
+        free(src); return ok ? 0 : 1;
+    }
     if (ax_cm_level(level)) {                         // CM profile: encode to memory, decode, compare
         std::vector<uint8_t> arc(ax_cm_bound(src_size)); const int64_t total = ax_cm_compress(src, src_size, arc.data(), arc.size(), threads);
         const double t_enc = now_sec() - t_total_t; std::vector<uint8_t> dst(src_size ? src_size : 1);
@@ -2673,8 +2728,8 @@ static int do_region_cli(const char* in_path,const char* out_path,uint64_t off,u
     if((uint64_t)r!=len){fprintf(stderr,"region beyond end: %lld of %llu bytes\n",(long long)r,(unsigned long long)len);free(dst);return 1;}
     FILE* fo=fopen(out_path,"wb");
     if(!fo){fprintf(stderr,"Cannot create: %s\n",out_path);free(dst);return 1;}
-    size_t w=fwrite(dst,1,(size_t)len,fo); fclose(fo); free(dst);
-    if(w!=(size_t)len){fprintf(stderr,"short write: %s\n",out_path);return 1;}
+    size_t w=fwrite(dst,1,(size_t)len,fo); const int ce=fclose(fo); free(dst);
+    if(w!=(size_t)len||ce!=0){fprintf(stderr,"short write: %s\n",out_path);return 1;}   // 2.8.x (CLI-WRITE-1): a failed close too
     return 0;
 }
 #endif
@@ -2799,11 +2854,12 @@ int main(int argc, char** argv) {
             "Usage:\n  %s c --in <f> --out <f.aet> [--threads N]   (--in -: stdin, --out -: stdout)\n"
             "  %s d --in <f.aet> --out <f> [--max-out BYTES]   (--in -: stdin; --out - or -c: streaming decode to stdout)\n  %s t --in <f> [--threads N]\n"
             "  %s r --in <f.aet> --out <f> --region OFFSET LENGTH   (bytes of the original)\n"
-            "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n",
+            "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n"
+            "  c, t: --level N (1-8 fast, 11-14 default, 21 CM, 22 BWT; none = 12) or --profile fast|default|cm|bwt [--level k]\n",
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
-    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false;
+    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dflt=false, lvset=false;
     uint64_t reg_off=0,reg_len=0;
     for(int i=2;i<argc;i++) {
         if (!strcmp(argv[i],"--in")&&i+1<argc) in=argv[++i];
@@ -2811,18 +2867,20 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"-c")) out="-";
         else if (!strcmp(argv[i],"--threads")&&i+1<argc) thr=atoi(argv[++i]);
         else if (!strcmp(argv[i],"--max-out")&&i+1<argc) g_max_out=strtoull(argv[++i],nullptr,10);   // 2.7.1: d refuses a larger declared original
-        else if (!strcmp(argv[i],"--level")&&i+1<argc) level=atoi(argv[++i]);
-        else if (!strcmp(argv[i],"--fast")) level=1;
-        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (strcmp(p,"default")) { fprintf(stderr,"unknown profile %s (default, fast, cm)\n",p); return 1; } }
+        else if (!strcmp(argv[i],"--level")&&i+1<argc) { level=atoi(argv[++i]); lvset=true; }
+        else if (!strcmp(argv[i],"--fast")) { level=11; lvset=true; }   // the default profile's fast level (2.7.x level 1)
+        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"bwt")) bwt=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm, bwt)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
-    // --profile fast (or AX_PROFILE=fast in tuning builds) with --level 1..8 = the fast profile's levels (library levels
-    // 11..18, which --level also takes directly); the default profile keeps its levels 1..3, default 2
+    // 2.8.0 level numbers (TurboBench #78; ax_level_internal in ax_fast_glue.h): --level N is the library's level - 1..8 the
+    // fast profile, 11..14 the default profile, 21 CM, none = 12. With --profile, --level k is the profile's k-th level:
+    // fast 1..8 (= library 1..8), default 1..4 (= library 11..14), cm 1 (= 21), bwt 1 (= 22). AX_PROFILE=fast (tuning builds) = --profile fast.
     { const char* e = ax_getenv("AX_PROFILE"); if (e && !strcmp(e,"fast")) fast=true; }
-    if (fast && level >= 0 && level <= 8) level = 10 + (level ? level : 1);
-    // --profile cm with --level 1 (or none) = library level 21, the CM profile model v1 (2.7.0); --level 21 also works
-    if (cm) { if (level == 0 || level == 1) level = 21; else if (level != 21) { fprintf(stderr,"--profile cm has level 1 only\n"); return 1; } }
-    if (level == 0) level = 2;
+    if (fast) { if (!lvset || level == 0) level = 1; if (level < 1 || level > 8) { fprintf(stderr,"--profile fast has levels 1..8\n"); return 1; } }
+    else if (dflt) { if (!lvset || level == 0) level = 12; else if (level >= 1 && level <= 4) level += 10; else if (level < 11 || level > 14) { fprintf(stderr,"--profile default has levels 1..4\n"); return 1; } }
+    else if (cm) { if (level == 0 || level == 1) level = 21; else if (level != 21) { fprintf(stderr,"--profile cm has level 1 only\n"); return 1; } }
+    else if (bwt) { if (level == 0 || level == 1) level = 22; else if (level != 22) { fprintf(stderr,"--profile bwt has level 1 only\n"); return 1; } }   // BWT (2.8.0) = library level 22
+    level = ax_level_internal(level);   // the encoders keep the 2.7.x numbers (0 -> 2.7.x level 2 = library 12)
     if (!in) { fprintf(stderr,"--in required\n"); return 1; }
 #ifndef _WIN32
     if ((!strcmp(cmd,"c") || !strcmp(cmd,"d")) && ax_cli_stdin(in)) return 1;

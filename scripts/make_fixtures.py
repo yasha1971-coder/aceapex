@@ -69,13 +69,13 @@ CASES = [
     # FAST profile (2.4.0, header version 3, docs/FORMAT_FAST.md): tokens without an entropy stage. A token in the
     # encoder column (no '=') is a CLI argument. Cases: the headline level, a long literal run (random: ll = 63 + extension),
     # long matches (zeros: mc = 63 + extension, one token per 1 MiB block), the optimal parse across a block boundary, tiny.
-    ('text_fast_200K',  200000,  23, '--level 14',                                      '-'),
-    ('rand_fast_70K',   70000,   24, '--level 11',                                      '-'),
-    ('zeros_fast_1500K', 1500000, 25, '--level 11',                                     '-'),
-    ('dna_fast_opt_2MiB', 2097152 + 1, 26, '--level 15',                                '-'),
-    ('rand_fast_7B',    7,       27, '--level 18',                                      '-'),
+    ('text_fast_200K',  200000,  23, '--level 4' ,                                      '-'),
+    ('rand_fast_70K',   70000,   24, '--level 1' ,                                      '-'),
+    ('zeros_fast_1500K', 1500000, 25, '--level 1' ,                                     '-'),
+    ('dna_fast_opt_2MiB', 2097152 + 1, 26, '--level 5' ,                                '-'),
+    ('rand_fast_7B',    7,       27, '--level 8' ,                                      '-'),
     # level 11 on text where the probe key and the step after a rejected key hit matter (SKIP10: ENC3 bytes differ)
-    ('text_fast_l11_16K', 16384, 28, '--level 11',                                     '-'),
+    ('text_fast_l11_16K', 16384, 28, '--level 1' ,                                     '-'),
 ]
 
 def main():

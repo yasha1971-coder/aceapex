@@ -120,6 +120,7 @@ head_armv7_cdecoder_conf	always
 head_armv7_cli_roundtrip	always
 head_cli_stdin	always
 head_cli_atomic	always
+head_cli_write_fail	always
 head_portability	always
 head_fast_cli_roundtrip	always
 head_fast_fixture_encode	always
@@ -129,6 +130,7 @@ head_fast_fuzz	always
 head_fast_v2_reader	always
 head_region_200	always
 head_cm_model_verbatim	always
+head_cm2_model_verbatim	always
 head_cm_roundtrip	always
 head_cm_reject	always
 head_cm_reject_control	always
@@ -140,3 +142,15 @@ head_cm_python_reject	always
 head_cm_model_owner_asan	always
 head_cm_model_slot	always
 head_cm_model_slot_dispatch	always
+head_bwt_roundtrip	always
+head_bwt_reject	always
+head_bwt_reject_control	always
+head_bwt_memlimit	always
+head_bwt_memlimit_control	always
+head_bwt_alloc_fail	always
+head_bwt_frames	always
+head_bwt_fixtures	always
+head_bwt_c99_reject	always
+head_bwt_python_reject	always
+head_bwt_no_libbsc	always
+head_bwt_no_libbsc_control	always

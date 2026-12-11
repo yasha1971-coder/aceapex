@@ -9,6 +9,8 @@
 // Prints one judge line per profile and a summary; exit 1 on any verified-silent result or a return value that is
 // neither an error nor the claimed size. Mode "control": a buffer one byte short passed with the full capacity - ASan
 // must report it. Usage: api_fuzz SECONDS [SEED] | api_fuzz control
+// 2.8.0: level 22, the BWT profile (header version 5), when the library has it (built with AX_BWT and src/bwt + libsais
+// linked; a library without it refuses level 22 and that profile is reported as not in this build).
 #include "aceapex.h"
 #include <cstdio>
 #include <cstdlib>
@@ -39,22 +41,24 @@ struct Sink { const std::vector<uint8_t>* want; size_t pos; bool diff; };
 static int wr(void* c, const void* b, size_t n) { Sink* s = (Sink*)c; if (s->pos + n > s->want->size() || memcmp(s->want->data() + s->pos, b, n)) s->diff = true; s->pos += n; return 0; }
 struct Stat { long total = 0, err = 0, ok = 0, silent = 0, vok = 0, verr = 0, vsilent = 0, bad = 0, xok = 0, xerr = 0, xsilent = 0; };
 int main(int argc, char** argv) {
-    static const int levels[] = {1, 2, 3, 11, 12, 13, 14, 15, 16, 17, 18, 21};   // 21: the CM profile (header version 4, 2.7.0)
+    static const int levels[] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 21, 22};   // 2.8.0 numbers: 11-13 default, 1-8 fast   // 21: the CM profile (header version 4, 2.7.0)   // 22: BWT (version 5, 2.8.0)
     static const size_t sizes[] = {1, 7, 80, 300, 4096, 70000, 300000, 1048577, 2300000};
     if (argc > 1 && !strcmp(argv[1], "control")) {
         std::vector<uint8_t> in = gen(0, 300000), z(aceapex_compress_bound(in.size()));
-        const int64_t zs = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 1, 1);
+        const int64_t zs = aceapex_compress(in.data(), in.size(), z.data(), z.size(), 11, 1);
         uint8_t* o = (uint8_t*)malloc(in.size() - 1);
         printf("control: decoding %zu bytes into a %zu-byte buffer passed as %zu\n", in.size(), in.size() - 1, in.size()); fflush(stdout);
         printf("rc %lld (an ASan report must come before this line)\n", (long long)aceapex_decompress_mt(z.data(), (size_t)zs, o, in.size(), 1));
         free(o); return 0;
     }
     const int secs = argc > 1 ? atoi(argv[1]) : 60; if (argc > 2) rs ^= strtoull(argv[2], 0, 10) * 0x9E3779B97F4A7C15ull;
-    Stat st[3]; const time_t t0 = time(nullptr); long seeds = 0;
+    Stat st[4]; const time_t t0 = time(nullptr); long seeds = 0;
+    bool bwt = false; { uint8_t a[16] = {1, 2, 3}, z[512]; bwt = aceapex_compress(a, sizeof a, z, sizeof z, 22, 1) > 0; }   // level 22 in this build?
+    const int nlev = bwt ? 13 : 12;
     while (time(nullptr) - t0 < secs) {
-        const int lv = levels[rnd() % 12], prof = lv >= 21 ? 2 : lv >= 11; size_t n = sizes[rnd() % 9];
-        if (lv >= 15 && n > (256u << 10)) n = 256u << 10;
-        if (lv == 21 && n > (64u << 10)) n = 64u << 10;    // the CM encoder codes 5-7 model passes: a seed within the time budget under ASan   // the optimal parse (15-18) is slow on some inputs under ASan: keep a seed within the time budget
+        const int lv = levels[rnd() % nlev], prof = lv == 22 ? 3 : lv >= 21 ? 2 : lv <= 8; size_t n = sizes[rnd() % 9];
+        if (lv >= 5 && lv <= 8 && n > (256u << 10)) n = 256u << 10;
+        if (lv >= 21 && n > (64u << 10)) n = 64u << 10;    // the CM encoder codes 5-7 model passes: a seed within the time budget under ASan   // the optimal parse (15-18) is slow on some inputs under ASan: keep a seed within the time budget
         const std::vector<uint8_t> in = gen((int)(rnd() % 6), n);
         std::vector<uint8_t> z(aceapex_compress_bound(n));
         const int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), lv, 1 + (int)(rnd() % 2));
@@ -93,8 +97,9 @@ int main(int argc, char** argv) {
             else s.vsilent++;
         }
     }
-    const char* nm[3] = {"default levels 1-3", "fast levels 11-18", "CM level 21"}; long fail = 0;
-    for (int p = 0; p < 3; p++) { const Stat& s = st[p]; fail += s.vsilent + s.bad + s.xsilent;
+    const char* nm[4] = {"default levels 1-3", "fast levels 11-18", "CM level 21", "BWT level 22"}; long fail = 0;
+    if (!bwt) printf("api_fuzz BWT level 22: not in this build (library without AX_BWT)\n");
+    for (int p = 0; p < (bwt ? 4 : 3); p++) { const Stat& s = st[p]; fail += s.vsilent + s.bad + s.xsilent;
         printf("api_fuzz %s: %ld mutants | decompress_mt: %ld errors, %ld ok, %ld SILENT (success + wrong bytes), %ld bad rc | stream+VERIFY: %ld errors, %ld ok, %ld verified-silent | ex+VERIFY_XXH3: %ld errors, %ld ok, %ld ex-verified-silent\n",
                nm[p], s.total, s.err, s.ok, s.silent, s.bad, s.verr, s.vok, s.vsilent, s.xerr, s.xok, s.xsilent); }
     printf("api_fuzz: %ld seed archives in %d s; gate (verified-silent 0, ex-verified-silent 0, bad rc 0): %s\n", seeds, secs, fail ? "FAIL" : "pass");
