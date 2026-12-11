@@ -41,7 +41,7 @@ struct Sink { const std::vector<uint8_t>* want; size_t pos; bool diff; };
 static int wr(void* c, const void* b, size_t n) { Sink* s = (Sink*)c; if (s->pos + n > s->want->size() || memcmp(s->want->data() + s->pos, b, n)) s->diff = true; s->pos += n; return 0; }
 struct Stat { long total = 0, err = 0, ok = 0, silent = 0, vok = 0, verr = 0, vsilent = 0, bad = 0, xok = 0, xerr = 0, xsilent = 0; };
 int main(int argc, char** argv) {
-    static const int levels[] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21, 23, 22};   // 10, 20: PARSE-1 fast levels (provisional numbers)   // 2.9.0: 21 = CM model 3, 23 = CM model 4; 22 (BWT) last: only with AX_BWT   // 2.8.0 numbers: 11-13 default, 1-9 fast (9: FASTP4, 2.8.x)   // 21: the CM profile (header version 4, 2.7.0)   // 22: BWT (version 5, 2.8.0)
+    static const int levels[] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21, 23, 22};   // 10, 20: PARSE-1 fast levels   // 2.9.0: 21 = CM model 3, 23 = CM model 4; 22 (BWT) last: only with AX_BWT   // 2.8.0 numbers: 11-13 default, 1-9 fast (9: FASTP4, 2.8.x)   // 21: the CM profile (header version 4, 2.7.0)   // 22: BWT (version 5, 2.8.0)
     static const size_t sizes[] = {1, 7, 80, 300, 4096, 70000, 300000, 1048577, 2300000};
     if (argc > 1 && !strcmp(argv[1], "control")) {
         std::vector<uint8_t> in = gen(0, 300000), z(aceapex_compress_bound(in.size()));

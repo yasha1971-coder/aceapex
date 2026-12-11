@@ -19,14 +19,15 @@ int64_t aceapex_compress(
                              1..9 = the FAST profile (2.4.0, docs/FORMAT_FAST.md): no entropy stage, header version 3,
                              min match 16/12/8/5: 1 sparse-probe parse, 2-4 greedy, 5-8 the optimal parse,
                              9 (2.8.x) level 8's parse re-solved with distance tiers, matches <= 32 bytes;
-                             10 and 20 (provisional numbers): levels 1 and 3 re-parsed by PARSE-1 (an optimal parse priced by
+                             10 and 20 (PARSE-1, 2.8.x): levels 1 and 3 re-parsed by PARSE-1 (an optimal parse priced by
                              the block's size plus a per-token decode cost) - same format and decoder, fewer tokens, ~1 MB/s encode;
                              11 = fast default profile, 12 = default (also level <= 0), 13 = l1 encoder on any input (DNA
                              uses l1 at every level, ADR-020), 14 = 12 with the 4-part literal layout: 11-12 cut non-DNA
                              literals in 1 MiB chunks that decode in parallel, 13-14 do not;
                              21 = the CM profile (2.7.0, docs/FORMAT_CM.md; 2.9.0: model 3), 23 = the CM profile with model 4
                              (2.9.0: xqbpb c7 + LS=1 - smaller tables, faster decode). A 2.7.x level N writes the bytes of 2.8.0
-                             level N+10 (N 1..10) or N-10 (N 11..20) */
+                             level N+10 (N 1..10) or N-10 (N 11..20) - except 2.7.x levels 10 and 20, which wrote the default
+                             profile (an unlisted level); 2.8.x levels 20 and 10 are the PARSE-1 fast levels */
     int         threads   /* 0=auto */
 );
 

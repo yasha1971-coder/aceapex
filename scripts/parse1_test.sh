@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # parse1_test.sh - fast levels from PARSE-1 (TRINITY 11.12.2026; src/ax_fast_enc.h enc_parse1): public levels 10 (level 1's
-# minimum match 16, lambda 14, matches of 65-128 bytes split as level 1 writes them) and 20 (level 3's minimum match 8, lambda 3)
-# - provisional numbers. Same format (header version 3, profile 1) and decoder as levels 1-9. Judged without a corpus.
+# minimum match 16, lambda 14, matches of 65-128 bytes split as level 1 writes them) and 20 (level 3's minimum match 8, lambda 5)
+# Same format (header version 3, profile 1) and decoder as levels 1-9. Judged without a corpus.
 # Output lines: claim_id <TAB> verdict <TAB> measured.   Usage: bash scripts/parse1_test.sh [aceapex binary]
 #  head_parse1_roundtrip  the 6 MB generated mix of fast_test.sh at levels 10 and 20: c / d at 1 and 2 threads bit-perfect and the
 #                         same archive, streaming decode (d --out -), a region across a block boundary, header 3 / profile 1 /
 #                         min match 16 and 8
 #  head_parse1_fixture    levels 10 and 20 of the mix == the pinned archives: the bytes of xqbpb parse1/axfopt.cpp 8de7711
-#                         (axfopt in 16 14 512 128 / in 8 3 512 0) on the same input, made once on ace-core 11.12.2026
+#                         (axfopt in 16 14 512 128 / in 8 5 512 0) on the same input, made once on ace-core 11.12.2026
 #                         (silesia, HOLD-2, DEV-2 and boundary inputs: gate PARSE-EMBED-G1). Negative control: level 9
 #                         against the level-10 pin must differ (it is reported, not hidden)
 set -uo pipefail
 B=${1:-./aceapex}; T=$(mktemp -d); trap 'rm -rf $T' EXIT
-PIN10=24e6d1148d2a32fe14fc9a4f1f5a6e832933887c5ff1b11f68b9bee0aea642dc; PIN20=761c59c34674016fdf6d60510c875a335e01de18248b578b4698d01da917b32e
+PIN10=24e6d1148d2a32fe14fc9a4f1f5a6e832933887c5ff1b11f68b9bee0aea642dc; PIN20=1c8fad49fa8649d6d59fdd617a5a42663a33f14c61f91235163fe1963de4d7d9
 sed -n '/^python3 - "\$T" <<.PY.$/,/^PY$/p' scripts/fast_test.sh | sed '1d;$d' > $T/gen.py
 python3 $T/gen.py "$T"; S=$T/in
 X() { env -i PATH="$PATH" "$@"; }
