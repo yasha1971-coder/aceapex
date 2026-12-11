@@ -28,7 +28,13 @@ using namespace AXCM_SNAPSHOT_NS;
 
 constexpr const char* AXCM_SNAPSHOT = AXCM_CONTRACT_SNAPSHOT;
 // model state of one block decoder: heap of new ModelX (mallinfo2, g++ 11.4 -O2, ace-core; the large tables 2 MiB-aligned), per model
-constexpr size_t AXCM_MODEL_BYTES = (size_t)(AXCM_CONTRACT_HEAP) + sizeof(ModelX);
+// The header's model_mem_kib is a constant of the model version, the same on every host: the heap plus sizeof(ModelX) on
+// x86-64 (5 696 B for models 3 and 4). sizeof(ModelX) is smaller with 32-bit pointers (armv7: 5 488 B), which with sizeof here
+// moved model 3's KiB by one and made armv7 write and refuse other header bytes (CI arm, 11.12). A host whose ModelX were
+// larger would hold more than the header declares: refused at compile time.
+constexpr size_t AXCM_MODELX_BYTES_X64 = 5696;
+static_assert(sizeof(ModelX) <= AXCM_MODELX_BYTES_X64, "ModelX larger than on x86-64: model_mem_kib would understate the model");
+constexpr size_t AXCM_MODEL_BYTES = (size_t)(AXCM_CONTRACT_HEAP) + AXCM_MODELX_BYTES_X64;
 constexpr unsigned AXCM_HB = HB;
 
 struct Flags { bool s7 = false, sh = false, sk = false, ec = false; };

@@ -37,7 +37,7 @@ All integers are little-endian on every host. Offsets are from the start of the 
 | 24 | 4 | num_blocks | ceil(orig_size / block_size) |
 | 28 | 8 | xxhash | XXH3-64 of the original input |
 | 36 | 4 | profile | 2 = CM |
-| 40 | 4 | model_mem_kib | KiB of model state one block decoder holds; a constant of the model version (v1: 37 323; v2: 41 587; v3: 153 970; v4: 47 462) |
+| 40 | 4 | model_mem_kib | KiB of model state one block decoder holds; a constant of the model version (v1: 37 323; v2: 41 587; v3: 153 976; v4: 47 468) |
 | 44 | 4 | block_mem_kib | KiB of block buffers the decoder needs for the largest block of this archive (§3), ≥ 1 |
 | 48 | 1 | model_version | 1 (2.7.x), 2 (2.8.0), 3 or 4 (after 2.8.0) |
 | 49 | 1 | model_hb | log2 of the model's hashed tables; v1, v2 and v4: 22; v3: 24 |
@@ -146,7 +146,8 @@ Checked before anything is allocated:
 The reference limit is 80 MiB per thread (`ACEAPEX_CM_MEM_LIMIT`). It was set by measurement: on 13 pieces of 4–8 MiB the
 declared amount is at most 58.9 MiB and the real peak at most 44.7 MiB, and the worst block the model-v1 encoder can write
 at 8 MiB fits. Model 2 (2.8.0): model state 42 584 920 B; on the same 13 pieces the largest block needs 17 122 374 B of
-buffers, declared ≤ 56.9 MiB in all. Models 3 and 4 (after 2.8.0): model state 157 664 864 B and 48 601 024 B; on 47 pieces
+buffers, declared ≤ 56.9 MiB in all. Models 3 and 4 (after 2.8.0): model state 157 670 560 B and 48 606 720 B (the measured heap plus ModelX as on x86-64 -
+the same constant on every host, a 32-bit host holds less); on 47 pieces
 the largest block needs at most 17.45 MiB of buffers. The reference limit is therefore 176 MiB per thread from that release
 (model 3: 150.4 MiB + buffers); models 1, 2 and 4 fit in 80 MiB. A reader with T threads holds T models.
 
