@@ -2145,7 +2145,7 @@ static int ax_cli_close_out(FILE* f, const char* out_path) {
 static int ax_cli_fast_compress(const char* in_path, const char* out_path, const uint8_t* src, size_t src_size, int threads, int level) {
     const double t0 = now_sec();
     std::vector<std::vector<uint8_t>> blocks; axf::Params P; uint32_t bs;
-    if (!ax_fast_encode(src, src_size, ax_fast_level(level), threads, blocks, P, bs)) { fprintf(stderr, "bad level %d\n", level); return 1; }
+    if (!ax_fast_encode(src, src_size, ax_fast_level(level), threads, blocks, P, bs)) { fprintf(stderr, "bad level %d (fast level 10 needs a build with libsais, AX_BWT)\n", ax_level_internal(level)); return 1; }
     const double t_enc = now_sec() - t0;
     std::vector<uint8_t> arc(axf::archive_size(blocks));
     const int64_t total = ax_fast_assemble(blocks, P, bs, src, src_size, arc.data(), arc.size());
