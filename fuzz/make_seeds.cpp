@@ -1,6 +1,6 @@
 // make_seeds.cpp - seed corpus for fuzz_api (see fuzz_api.cpp for the input layout): raw-path seeds are byte 0 = 0
 // followed by a valid archive (levels 1, 2, 3, 11, 14, 18, 21 of text, DNA lines, zeros, random; 300 B .. 70 KB; 21 = the
-// CM profile, header version 4, 2.7.0; 22 = BWT, version 5, 2.8.0, in builds with AX_BWT);
+// CM profile, header version 4, 2.7.0; 22 = BWT, version 5, 2.8.0, and 19 = DENSE, version 6, 2.9.x, in builds with AX_BWT);
 // VERIFY-path seeds are byte 0 = 0x80 | level index, 25 zero bytes (no edit, no cut), then the original.
 // Usage: make_seeds DIR
 #include "aceapex.h"
@@ -26,7 +26,7 @@ static void put(const std::string& path, const std::vector<uint8_t>& b) {
 int main(int argc, char** argv) {
     if (argc < 2) return 1;
 #ifdef AX_BWT
-    static const int lv[] = {11, 12, 13, 1, 4, 8, 21, 22}, li[] = {0, 1, 2, 3, 6, 10, 15, 14}; const int nl = 8;   // 22: BWT (2.8.0)
+    static const int lv[] = {11, 12, 13, 1, 4, 8, 21, 22, 19}, li[] = {0, 1, 2, 3, 6, 10, 15, 14, 0x40}; const int nl = 9;   // 22: BWT (2.8.0); 19: DENSE (2.9.x, selector bit 6)
 #else
     static const int lv[] = {11, 12, 13, 1, 4, 8, 21}, li[] = {0, 1, 2, 3, 6, 10, 15}; const int nl = 7;
 #endif

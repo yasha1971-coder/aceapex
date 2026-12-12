@@ -163,3 +163,12 @@ head_bwt_c99_reject	always
 head_bwt_python_reject	always
 head_bwt_no_libbsc	always
 head_bwt_no_libbsc_control	always
+head_dense_roundtrip	always
+head_dense_reject	always
+head_dense_reject_control	always
+head_dense_memlimit	always
+head_dense_memlimit_control	always
+head_dense_alloc_fail	always
+head_dense_fixtures	always
+head_dense_c99_reject	always
+head_dense_python_reject	always
