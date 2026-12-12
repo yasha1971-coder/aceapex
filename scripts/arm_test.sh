@@ -39,17 +39,18 @@ for tgt in aarch64-linux-gnu:qemu-aarch64-static:arm64 arm-linux-gnueabihf:qemu-
     same="no x86 fixture for libzstd $ZV"; for fx in $F/chr1_4MiB.zstd-*.aet; do cmp -s $T/s.aet $fx && same="bytes == $(basename $fx)"; done
     printf 'head_%s_cli_roundtrip\t%s\tdecode 1.4.8 fixture, encode (libzstd %s) + decode round-trip; %s\n' "$short" "$r" "$ZV" "$same"
   else printf 'head_%s_cli_roundtrip\tfail\tCLI could not decode the 1.4.8 fixture under %s\n' "$short" "$q"; fi
-  # CM profile (header version 4, gate G2; 2.7.0 model 1, 2.8.0 model 2): the encoder on this target writes the bytes of the
-  # x86 model-2 fixtures, and every fixture (model 1 too) decodes back (verify/fixtures/cm/manifest.tsv: name, input,
-  # input sha256, archive sha256, ACEAPEX_BS, model)
+  # CM profile (header version 4, gate G2; 2.7.0 model 1, 2.8.0 model 2, then model 3 at level 21 and model 4 at level 23):
+  # the encoder on this target writes the bytes of the x86 model-3 and model-4 fixtures, and every fixture (models 1 and 2
+  # too, decode only) decodes back (verify/fixtures/cm/manifest.tsv: name, input, input sha256, archive sha256, ACEAPEX_BS, model)
   python3 $F/cm/gen.py $T; okc=0; nc=0; badc=""
   while IFS=$'\t' read -r name inp osha asha bs model; do case "$name" in \#*|"") continue;; esac; nc=$((nc+1)); E=""; [ "$bs" != "-" ] && E="ACEAPEX_BS=$bs"
-    enc=1; if [ "$model" = 2 ]; then env -i PATH="$PATH" $E $q $T/ace_$short c --in $T/$inp --out $T/$name.aet --profile cm --threads 2 >/dev/null 2>&1
+    enc=1; LV=""; [ "$model" = 3 ] && LV="--profile cm"; [ "$model" = 4 ] && LV="--profile cm --level 2"
+    if [ -n "$LV" ]; then env -i PATH="$PATH" $E $q $T/ace_$short c --in $T/$inp --out $T/$name.aet $LV --threads 2 >/dev/null 2>&1
       [ "$(sha256sum < $T/$name.aet 2>/dev/null | cut -c1-64)" = "$asha" ] || enc=0; fi
     $q $T/ace_$short d --in $F/cm/$name.aet --out $T/$name.out --threads 2 >/dev/null 2>&1
     [ $enc = 1 ] && [ "$(sha256sum < $T/$name.out 2>/dev/null | cut -c1-64)" = "$osha" ] && okc=$((okc+1)) || badc="$badc $name"
   done < $F/cm/manifest.tsv
   [ $okc = $nc ] && [ $nc -gt 0 ] && r=pass || r=fail
-  printf 'head_%s_cm_bytes\t%s\t%d/%d CM fixtures decoded on %s, the model-2 ones also encoded (level 21) = the x86 fixture bytes%s\n' "$short" "$r" $okc $nc "$q" "${badc:+; failed:$badc}"
+  printf 'head_%s_cm_bytes\t%s\t%d/%d CM fixtures decoded on %s, the model-3 and model-4 ones also encoded (levels 21, 23) = the x86 fixture bytes%s\n' "$short" "$r" $okc $nc "$q" "${badc:+; failed:$badc}"
 done
 rm -rf $T

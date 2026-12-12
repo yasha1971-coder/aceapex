@@ -5,9 +5,11 @@
 #pragma once
 #include "ax_cm_model.h"
 #include "ax_cm_model_v2.h"   // model 2 = xqbpb core0 rev 53 (2.8.0)
+#include "ax_cm_model_v3.h"   // model 3 = xqbpb core0 rev 66 (2.9.0)
+#include "ax_cm_model_v4.h"   // model 4 = xqbpb c7 + LS=1 (2.9.0, level 23)
 
-// Library level 21 = the CM profile, model version 1 (aceapex.h); 0 = not the CM profile.
-static inline bool ax_cm_level(int level) { return level == 21; }
+// Library levels of the CM profile (aceapex.h): 21 = the default CM model (2.9.0: model 3), 23 = model 4 (c7 + LS=1, 2.9.0).
+static inline bool ax_cm_level(int level) { return level == 21 || level == 23; }
 
 namespace axc {
 constexpr uint32_t VERSION = 4, PROFILE = 2, BS_MAX = 1u << 23, BS_DEFAULT = 1u << 23;
@@ -25,13 +27,17 @@ struct Model {
 static const Model kModels[] = {
     { 1, (uint8_t)axcm::AXCM_HB, axcm::AXCM_MODEL_BYTES, axcm::AXCM_SNAPSHOT, axcm::axcm_m_bound, axcm::axcm_decode_block, axcm::axcm_encode_block },
     { 2, (uint8_t)axcm_v2::AXCM_HB, axcm_v2::AXCM_MODEL_BYTES, axcm_v2::AXCM_SNAPSHOT, axcm_v2::axcm_m_bound, axcm_v2::axcm_decode_block, axcm_v2::axcm_encode_block },   // 2.8.0: xqbpb core0 rev 53
+    { 3, (uint8_t)axcm_v3::AXCM_HB, axcm_v3::AXCM_MODEL_BYTES, axcm_v3::AXCM_SNAPSHOT, axcm_v3::axcm_m_bound, axcm_v3::axcm_decode_block, axcm_v3::axcm_encode_block },   // 2.9.0: xqbpb core0 rev 66
+    { 4, (uint8_t)axcm_v4::AXCM_HB, axcm_v4::AXCM_MODEL_BYTES, axcm_v4::AXCM_SNAPSHOT, axcm_v4::axcm_m_bound, axcm_v4::axcm_decode_block, axcm_v4::axcm_encode_block },   // 2.9.0: xqbpb c7 + LS=1 (level 23)
 #ifdef AX_CM_TEST_MODEL2
     AX_CM_TEST_MODEL2,   // test only (verify/repro/cm/model_slot_test.cpp): a stand-in model (version 3) that proves the dispatch
 #endif
 };
-constexpr uint8_t WRITE_VERSION = 2;   // the model the encoder writes (2.8.0: model 2; model 1 stays readable)
+constexpr uint8_t WRITE_VERSION = 3;   // the model the encoder writes (2.9.0: model 3; models 1 and 2 stay readable)
 inline const Model* model_of(unsigned v) { for (const Model& m : kModels) if (m.version == v) return &m; return nullptr; }
 inline const Model* write_model() { return model_of(WRITE_VERSION); }
+constexpr uint8_t L23_VERSION = 4;   // level 23 writes model 4 (2.9.0)
+inline const Model* write_model_for(int level) { return model_of(level == 23 ? L23_VERSION : WRITE_VERSION); }
 constexpr uint8_t MODEL_VERSION = WRITE_VERSION;   // (name kept for the tests of 2.7.0)
 // per decoding thread: model + block buffers as the header declares them (docs/CM-1.md 3). By measurement (G4, 01.12,
 // yasha-context ACEAPEX/cm1/PEAK.log, 13 pieces of 4-8 MiB): declared at most 58.93 MiB (real peak at most 44.74 MiB);
@@ -39,11 +45,11 @@ constexpr uint8_t MODEL_VERSION = WRITE_VERSION;   // (name kept for the tests o
 // case: ModelX + stage 2 with m and the case-coded text at their bounds = 77.5 MiB). An API parameter:
 // -DACEAPEX_CM_MEM_LIMIT=<bytes>.
 #ifndef ACEAPEX_CM_MEM_LIMIT
-#define ACEAPEX_CM_MEM_LIMIT (80ull << 20)
+#define ACEAPEX_CM_MEM_LIMIT (176ull << 20)   // 2.9.0 (word of Yakiv 10.12): model 3 = 150.4 MiB + block buffers (G1 47 pieces: at most 17.45 MiB) -> 176 MiB per thread; models 1, 2, 4 fit in 80
 #endif
 inline uint32_t model_kib(const Model* md = write_model()) { return (uint32_t)((md->model_bytes + 1023) / 1024); }
 // F_max(block_size): F with every stage on and m at the model's bound (docs/CM-1.md 3), in bytes
-inline uint64_t fmax_bytes(uint64_t bs, const Model* md = write_model()) { const uint64_t m = md->m_bound((size_t)bs); return 2 * m + 8 + 3 * bs + bs / 16; }
+inline uint64_t fmax_bytes(uint64_t bs, const Model* md = write_model()) { const uint64_t m = md->m_bound((size_t)bs); return 2 * m + 8 + 3 * bs + bs / 16 + (md->version >= 3 ? bs : 0); }   // model 3: + the grouped bytes of rev 59
 inline uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 inline uint64_t rd64(const uint8_t* p) { return (uint64_t)rd32(p) | (uint64_t)rd32(p + 4) << 32; }
 inline void wr32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
@@ -100,7 +106,7 @@ inline size_t enc_bound(size_t n) { return 5 + n + n / 4 + 64; }   // the plain 
 }   // namespace axc
 
 // ---- encode -------------------------------------------------------------------------------------------------
-struct AxCmEnc { const uint8_t* src; size_t n; uint32_t bs, nb; std::vector<std::vector<uint8_t>>* blocks; std::vector<size_t>* fneed; std::atomic<uint32_t> next; std::atomic<int> err; };
+struct AxCmEnc { const uint8_t* src; size_t n; uint32_t bs, nb; std::vector<std::vector<uint8_t>>* blocks; std::vector<size_t>* fneed; std::atomic<uint32_t> next; std::atomic<int> err; const axc::Model* md; };
 static void* ax_cm_enc_worker(void* arg) {
     AxCmEnc* j = (AxCmEnc*)arg;
     for (;;) {
@@ -108,7 +114,7 @@ static void* ax_cm_enc_worker(void* arg) {
         const size_t o = (size_t)b * j->bs, k = std::min<size_t>(j->bs, j->n - o);
         try {
             std::vector<uint8_t>& blk = (*j->blocks)[b];
-            size_t need = 0; if (!axc::write_model()->encode(j->src + o, k, blk, need)) { j->err = -2; break; }
+            size_t need = 0; if (!j->md->encode(j->src + o, k, blk, need)) { j->err = -2; break; }
             (*j->fneed)[b] = need;
         } catch (const std::bad_alloc&) { j->err = -3; break; }
     }
@@ -119,14 +125,15 @@ static inline size_t ax_cm_bound(size_t n) {
     return 68 + 8 * (nb + 1) + n + n / 4 + nb * (5 + 64) + 64;
 }
 // src (n >= 1) -> archive at dst: returns its size, ACEAPEX_ERR_BUFFER (-1), ACEAPEX_ERR_DATA (-2), ACEAPEX_ERR_MEMORY (-3)
-static int64_t ax_cm_compress(const uint8_t* src, size_t n, uint8_t* dst, size_t cap, int threads) {
+static int64_t ax_cm_compress(const uint8_t* src, size_t n, uint8_t* dst, size_t cap, int threads, int level = 21) {
+    const axc::Model* md = axc::write_model_for(level);
     uint32_t bs = axc::BS_DEFAULT;
     // tuning builds (the CLI, the repository's tools): ACEAPEX_BS sets the block size, 4096..8 MiB; lzbench ignores it (ax_env.h)
     { const char* e = ax_getenv("ACEAPEX_BS"); if (e) { const unsigned long v = strtoul(e, 0, 10); if (v >= 4096 && v <= axc::BS_MAX) bs = (uint32_t)v; } }
     const uint64_t nb64 = ((uint64_t)n + bs - 1) / bs; if (nb64 == 0 || nb64 > 0xffffffffu) return -2;
     const uint32_t nb = (uint32_t)nb64;
     std::vector<std::vector<uint8_t>> blocks(nb); std::vector<size_t> fneed(nb, 0);
-    AxCmEnc j; j.src = src; j.n = n; j.bs = bs; j.nb = nb; j.blocks = &blocks; j.fneed = &fneed; j.next = 0; j.err = 0;
+    AxCmEnc j; j.src = src; j.n = n; j.bs = bs; j.nb = nb; j.blocks = &blocks; j.fneed = &fneed; j.next = 0; j.err = 0; j.md = md;
     const int T = std::max(1, std::min<int>(threads > 0 ? threads : 8, (int)nb));
     ax_run_pool(T, ax_cm_enc_worker, &j);
     if (j.err.load()) return j.err.load();
@@ -135,11 +142,11 @@ static int64_t ax_cm_compress(const uint8_t* src, size_t n, uint8_t* dst, size_t
     const uint64_t head = 68 + 8 * ((uint64_t)nb + 1), total = head + payload;
     if (total > cap) return -1;
     const uint64_t block_kib = (fmax + 1023) / 1024;
-    if (block_kib > 0xffffffffu || ((uint64_t)axc::model_kib() + block_kib) * 1024 > (uint64_t)ACEAPEX_CM_MEM_LIMIT) return -2;   // a reader could not take it
+    if (block_kib > 0xffffffffu || ((uint64_t)axc::model_kib(md) + block_kib) * 1024 > (uint64_t)ACEAPEX_CM_MEM_LIMIT) return -2;   // a reader could not take it
     uint8_t* h = dst; memset(h, 0, 68); memcpy(h, "ACEPX2\0\0", 8);
     axc::wr32(h + 8, axc::VERSION); axc::wr64(h + 12, n); axc::wr32(h + 20, bs); axc::wr32(h + 24, nb); axc::wr64(h + 28, OUR_CHECKSUM(src, n));
-    axc::wr32(h + 36, axc::PROFILE); axc::wr32(h + 40, axc::model_kib()); axc::wr32(h + 44, (uint32_t)block_kib);
-    h[48] = axc::write_model()->version; h[49] = axc::write_model()->hb; axc::wr64(h + 52, payload);
+    axc::wr32(h + 36, axc::PROFILE); axc::wr32(h + 40, axc::model_kib(md)); axc::wr32(h + 44, (uint32_t)block_kib);
+    h[48] = md->version; h[49] = md->hb; axc::wr64(h + 52, payload);
     uint64_t off = 0; uint8_t* p = dst + head;
     for (uint32_t b = 0; b < nb; b++) { axc::wr64(dst + 68 + 8 * (size_t)b, off); memcpy(p + off, blocks[b].data(), blocks[b].size()); off += blocks[b].size(); }
     axc::wr64(dst + 68 + 8 * (size_t)nb, off);

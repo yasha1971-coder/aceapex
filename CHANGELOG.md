@@ -4,6 +4,80 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.9.0 — 2026-12-12
+
+Archive bytes change only where stated: level 21 (CM model 3), level 9 (now FASTP4; in 2.8.0 an unlisted level that wrote the
+default profile), level 10 (new). Every other level writes the bytes of 2.8.0; 2.9.0 reads every 2.8.0 archive.
+
+- **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest earlier match at every position, found from
+  the block's suffix array (libsais, the nearest earlier neighbours in suffix order on both sides; FASTOPT-1). The same bytes in
+  every build: a build without libsais (`AX_BWT` off, as lzbench builds the library) refuses level 10 like level 22, and a
+  libsais failure is an error (`ACEAPEX_ERR_MEMORY`), never another encoder, and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
+  level 1's minimum match 16, matches of 65-128 bytes split as level 1 writes them. Same format (header version 3) and
+  decoder: the 2.8.0 release binary reads it byte for byte. silesia.tar: 58.04 % (level 1: 61.57 %), decode x1.06 of level 1
+  (TurboBench, ace-core, 2 runs); encode about 1.4 MB/s. The bytes of xqbpb parse1/axfopt.cpp 8de7711 (TRINITY-PARSE-1,
+  same owner; `axfopt in 16 14 512 128`) on silesia, HOLD-2, DEV-2 and boundary inputs (gate PARSE-EMBED-G1); claims
+  `head_parse1_roundtrip`, `head_parse1_fixture` (pinned bytes of the judge's 6 MB mix); in api_fuzz and ClusterFuzzLite.
+  Levels 1-9 and 11-23 write the same bytes as before. The same parse at level 3's minimum match was measured and not taken.
+- **Unlisted levels:** until now every level the library does not list (10, 15-20, 24 and above) silently wrote the default
+  profile; level 10 now writes the fast profile (PARSE-1), the others still fall back to the default profile. A 2.7.x
+  level 20 (the default profile) therefore no longer writes the bytes of 2.8.x level 10.
+- **Level 22 (BWT) compresses faster, same bytes (SWIFT-22):** the two entropy coders of a block (V3 and QFCdf) share one
+  preprocess and one libsais BWT per filter instead of running them twice, and an E8E9 candidate that changed nothing is
+  skipped (its frame would equal Plain's and the tie rule keeps Plain). The selection rule is unchanged: archives are those of
+  2.8.0 byte for byte (gate SWIFT22-G). Port of xqbpb bwtenc1/swift22.patch (TRINITY-BWTENC-1, same owner): silesia
+  compression 4.16 -> 5.84 MB/s there.
+- **CM model 3 at level 21 (V3EMBED-1):** level 21 writes model 3 = xqbpb core0 rev 66 (tag model-v3-r66, MIT, same owner),
+  verbatim in `src/ax_cm_model_v3.h` with a contract section (`src/ax_cm_contract_r66.inc`: bounded copies of every inverse
+  transform and of rev 59's ELF section grouping; model flags passed per block, no global written, so blocks code on several
+  threads). Header version 4 unchanged (`model_version` 3, `model_mem_kib` 153 976, `model_hb` 24). Gate G1: 47 pieces,
+  x86-64 and aarch64, archives = the tag's reference archives byte for byte, cross decoding both ways. Models 1 and 2 stay
+  readable. silesia.tar → 42 082 379 B (TurboBench, 1 thread). Decoder memory limit 176 MiB per thread (`ACEAPEX_CM_MEM_LIMIT`,
+  was 80 MiB): model 3 holds 150.4 MiB of model state.
+- **Level 23 = CM model 4 (L23-1):** the same source with the order-4, match and APM inputs removed and 2^22-state tables
+  (xqbpb cmlite2 014f0db, DROP=0x250 HB=22 LS=1), verbatim in `src/ax_cm_model_v4.h`, the same contract section and block
+  format as model 3 (`model_version` 4, `model_mem_kib` 47 468). Gate G1: 33 pieces both ways. silesia.tar → 43 633 367 B
+  (TurboBench, 1 thread); about 64 MiB per decoding thread. CLI: `--profile cm --level 2`.
+- Claims `head_cm3_model_verbatim`, `head_cm4_model_verbatim`; fixtures `verify/fixtures/cm/cm3_*`, `cm4_*`; level 23 in
+  `api_fuzz` and ClusterFuzzLite (`fuzz_api`). The C99 decoder, the Python package and the GPU library refuse version 4 as before.
+
+- **Fast level 9 (FASTP4):** the level-8 parse re-solved for decode speed - matches cut to at most 32 bytes, a hash
+  chain per position for the best match of each distance tier (≤ 32 KiB, ≤ 256 KiB, farther), a DP over stored bytes,
+  branch units and a penalty per tier. Same format (header version 3, min match 5) and decoder: every reader decodes it.
+  Port of the HW prototype (hw-apex-bench fast2-step10 a55c472): the same archive bytes on silesia, enwik8 and the judge's
+  6 MB mix. Levels 1–8 write the same bytes as before. Public level 9 was not a fast level until now (it wrote the
+  default profile).
+- **Decoder A (C++ library, x86-64 with AVX2, min match 5 = levels 4, 8, 9):** groups of 4 tokens with one 16-byte literal
+  and one 32-byte match copy (blocks without matches above 32 bytes) or with second copies (other blocks), picked per
+  block; the bytes are those of `axf_dec_block`, which the C99 and Python readers, other CPUs and `ACEAPEX_FAST_DEC=scalar`
+  (CLI) use. Claims `head_fastp4_*` (round trip, pinned level-9 bytes, scalar = default decode, differential fuzzing of
+  both group paths against `axf_dec_block` under ASan/UBSan with a negative control).
+- **CLI file → file at several threads (CLI-MT-1):** `aceapex d --out FILE` maps the archive instead of reading it with one
+  `fread`. On Linux with 2 or more decode threads it decodes straight into a shared mapping of the output (temporary) file
+  instead of a buffer written by one `fwrite`. Space is reserved with `posix_fallocate`, except on tmpfs (ftruncate; a
+  SIGBUS there removes the temporary file and exits 1). The file is still renamed only after the XXH3 matched. One thread,
+  macOS and Windows keep the buffer path. pwrite of block ranges from the threads was measured first and does not scale
+  (the inode lock serialises buffered writes to one file).
+
+### Packaging and portability (planned as 2.8.1, shipped in 2.9.0)
+
+- **Shared library names and pkg-config (SOVER-1):** the CMake build sets the library's VERSION and SOVERSION as zstd and lz4
+  do - `libaceapex.so.2.8.1` with SONAME `libaceapex.so.2` (links `.so.2`, `.so`) - and installs `lib/pkgconfig/aceapex.pc`
+  (Requires.private libzstd; the C++ runtime and threads in Libs.private for `pkg-config --static`). One source of the
+  version: the `ACEAPEX_VERSION_*` macros of `src/aceapex.h`; configure stops when the string disagrees with
+  MAJOR.MINOR.PATCH. Exported symbols of the shared library: the same 227 as a 2.8.0 shared build (none removed).
+  Claim `head_install_sover` (shared and static install, a C99 consumer from pkg-config alone, find_package; control: a
+  mismatched version string stops configure; the 2.8.0 tree fails it).
+- **CM model 2 on 32-bit hosts (281-1):** the header's `model_mem_kib` of model 2 is now a constant of the model (the heap
+  plus `sizeof(ModelX)` as on x86-64, with a compile-time check that no host's ModelX is larger) instead of `sizeof` of the
+  host. 2.8.0 wrote the same 41 587 KiB on armv7 only by rounding; no archive changes (x86-64 value unchanged, armv7 under
+  qemu encodes and decodes the x86 fixtures byte for byte). Models 3 and 4 got the same fix before they shipped.
+- **README:** the first screen says what the codec does (the old first sentence - every back-reference resolved at encode
+  time - contradicted Core Idea), with an install command (release package) and a region read (`aceapex r`); the security
+  history of 2.6.x moved to SECURITY.md (supported release: 2.8.x); terms (chr1, T2T, ace-core, G) explained; the
+  C99 decoder described as reading versions 2 and 3 only; the zstd 1.4.8 reference dated; DietGPU marked as not part of
+  ACEAPEX. Review: GEMINI-REVIEW-1, each remark checked against the source.
+
 ## v2.8.0 — 2026-12-11
 
 - **Fix (CLI-WRITE-1, since 2.4.0):** `aceapex d --out FILE` on a fast-profile archive ignored a failed open, write or close
