@@ -6,6 +6,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (after 2.8.1)
 
+- **Levels 21 and 23: a stride-4 record candidate (A4, TRINITY-CMSIL-2 / A4-EMBED-1):** the encoder also tries one record region with
+  stride 4 over the whole block (32-bit words: the Alpha COFF code of silesia's mozilla) and keeps it if smaller (a switch into record
+  mode needs >= 1 %, as for the 8-32-byte records). Encoder only, in the contract section `src/ax_cm_contract_r66.inc`: the record mode
+  and any stride 1..64 were already read, so the 2.9.0 decoder reads the new archives; the model files stay verbatim. xqbpb cmsil2:
+  silesia level 21 42 082 379 -> 41 581 893 B (kanzi 9: 41 807 061), DEV-2 / HOLD-2 unchanged, decode +2.2 % (cloud VM).
 - **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest earlier match at every position, found from
   the block's suffix array (libsais, the nearest earlier neighbours in suffix order on both sides; FASTOPT-1). The same bytes in
   every build: a build without libsais (`AX_BWT` off, as lzbench builds the library) refuses level 10 like level 22, and a

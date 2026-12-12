@@ -418,6 +418,15 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need) {
             const bool keep = z != NOB && (best_t == 3 ? szr < sz[best_t] : szr * 100 <= sz[best_t] * 99);
             if (keep) { best_osz = z; rc = best_t != 3; } else regs.clear();
         }
+        if (best_src.size() >= 4096) {   // A4 (xqbpb CMSIL-2): one stride-4 record region over the whole block (32-bit words, e.g. Alpha code)
+            // against the regions above / none - an encoder trial only (the decoder reads any stride 1..64); kept if smaller than the current
+            // choice (switching a block into record mode needs >= 1 %, as above)
+            const std::vector<ModelX::Reg> r4{{0u, (U32)best_src.size(), 4u}};
+            const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const bool sw = regs.empty() && best_t != 3;
+            const size_t cur = regs.empty() ? sz[best_t] : best_osz + hr, lim = sw ? cur * 99 / 100 + 1 : cur;
+            const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, lim > hr ? lim - hr : 0, f0);
+            if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; }
+        }
     }
     const bool dictb = best_t == 2 || best_t == 4;
     const int xcm = best_t == 3 ? 1 : qc ? 2 : rc ? 3 : 0; const std::vector<ModelX::Reg>* rgp = (best_t == 3 || rc) ? &regs : nullptr;
