@@ -340,7 +340,7 @@ inline size_t need_plain(const std::vector<U8>& in, const std::vector<U8>& wrin,
 // rev 66's encode_one (every candidate, the smallest kept, no test switch, flags passed to the models instead of the globals):
 // the archive of in (its u64 n included) into outb; need = the block buffers its decode takes. false = no candidate.
 // std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
-inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need) {
+inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, bool a4 = true, bool* a4_taken = nullptr) {   // a4: the A4 trial allowed; *a4_taken: A4 chosen
     const long long n = (long long)in.size();
     bool crlf = false;
     if (CRLF && pure_crlf(in)) { std::vector<U8> s2; s2.reserve(in.size()); for (U8 c : in) if (c != '\r') s2.push_back(c); in.swap(s2); crlf = true; }
@@ -418,14 +418,14 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need) {
             const bool keep = z != NOB && (best_t == 3 ? szr < sz[best_t] : szr * 100 <= sz[best_t] * 99);
             if (keep) { best_osz = z; rc = best_t != 3; } else regs.clear();
         }
-        if (best_src.size() >= 4096) {   // A4 (xqbpb CMSIL-2): one stride-4 record region over the whole block (32-bit words, e.g. Alpha code)
+        if (a4 && best_src.size() >= 4096) {   // A4 (xqbpb CMSIL-2): one stride-4 record region over the whole block (32-bit words, e.g. Alpha code)
             // against the regions above / none - an encoder trial only (the decoder reads any stride 1..64); kept if smaller than the current
             // choice (switching a block into record mode needs >= 1 %, as above)
             const std::vector<ModelX::Reg> r4{{0u, (U32)best_src.size(), 4u}};
             const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const bool sw = regs.empty() && best_t != 3;
             const size_t cur = regs.empty() ? sz[best_t] : best_osz + hr, lim = sw ? cur * 99 / 100 + 1 : cur;
             const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, lim > hr ? lim - hr : 0, f0);
-            if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; }
+            if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; if (a4_taken) *a4_taken = true; }
         }
     }
     const bool dictb = best_t == 2 || best_t == 4;
@@ -483,13 +483,22 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need) {
 // encode n >= 1 bytes into blk: rev 66's c path - the block, then (rev 59) the ELF section grouping when the block holds >= 64
 // classified sections, kept if smaller. need = the block buffers its decode takes. Returns the block size, 0 = failed;
 // std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
+// A4 kept only where the final block is smaller: a block whose A4 trial won is encoded again without A4 and the smaller result is kept
+// (a tie keeps the bytes without A4) - the later choices of the block (slot 7, shape, skip, ELF, the two final passes) can undo its gain
+inline bool enc_best(const std::vector<U8>& in, std::vector<U8>& outb, size_t& need) {
+    bool taken = false;
+    if (!enc_one(in, outb, need, true, &taken)) return false;
+    if (taken) { std::vector<U8> b2; size_t need2 = 0;
+        if (enc_one(in, b2, need2, false) && b2.size() <= outb.size()) { outb.swap(b2); need = need2; } }
+    return true;
+}
 inline size_t axcm_encode_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need) {
     axcm_init();
     std::vector<U8> in(src, src + n);
-    if (!enc_one(in, blk, need)) return 0;
+    if (!enc_best(in, blk, need)) return 0;
     if (SG) { const std::vector<GSpan> sp = gs_find(in);
         if (sp.size() >= 64) { std::vector<U8> g, b; gs_group(in, sp, g); size_t need_g = 0;
-            if (enc_one(g, b, need_g)) { std::vector<U8> c; const unsigned long long nn = (unsigned long long)n; for (int i = 0; i < 8; ++i) c.push_back((U8)(nn >> (8 * i)));
+            if (enc_best(g, b, need_g)) { std::vector<U8> c; const unsigned long long nn = (unsigned long long)n; for (int i = 0; i < 8; ++i) c.push_back((U8)(nn >> (8 * i)));
                 c.push_back(M_GROUP); put_varint(c, sp.size());
                 size_t p = 0; for (const GSpan& x : sp) { put_varint(c, x.off - p); put_varint(c, x.len); c.push_back(x.cls); p = x.off + x.len; }
                 put_varint(c, b.size()); c.insert(c.end(), b.begin(), b.end());
