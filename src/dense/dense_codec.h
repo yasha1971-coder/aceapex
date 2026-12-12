@@ -241,8 +241,9 @@ inline void unfilter(uint8_t* b, uint64_t n, const uint8_t* fl) {
         if (f == 1) { for (uint32_t i = 0; i + 5 <= k;) { if ((q[i] & 0xFE) == 0xE8) { wr32(q + i + 1, rd32(q + i + 1) - (i + 5)); i += 5; } else ++i; } }
         else if (f >= 2) { const uint32_t s = f - 1u; for (uint32_t i = s; i < k; ++i) q[i] = (uint8_t)(q[i] + q[i - s]); } } }
 // frame [f, f + fsz) -> exactly n bytes at out (n: the size the container expects). scratch_max: largest decoder buffer set of one E block.
+// work: the caller's buffer for the E-block streams, kept over the frames one thread decodes (none: a buffer of this call).
 // 0 ok, -2 refused, -3 allocation failed
-inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, uint64_t scratch_max) try {
+inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, uint64_t scratch_max, std::vector<uint8_t>* work = nullptr) try {
     if (fsz < 9 || f[0] != FRAME_VERSION) return -2;
     uint64_t hn = 0; for (int i = 0; i < 7; ++i) hn |= (uint64_t)f[1 + i] << (8 * i);
     const uint8_t fls = f[8]; if (hn != n || n > FRAME_MAX || (fls & 0xBF) != (0xA0 | TABLE_ID)) return -2;
@@ -253,13 +254,13 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
     if (p >= e || *p < 20 || *p > FRAME_LOG) return -2;
     const uint64_t FR = 1ull << *p++;
     const PE* TP = ptab(); const uint64_t lim = n >= SUF ? n - SUF : 0; uint64_t op = 0; uint32_t rep = 0;
-    std::vector<uint8_t> scr; std::vector<uint16_t> tab(1u << HL);
+    std::vector<uint8_t> own; std::vector<uint8_t>& scr = work ? *work : own; std::vector<uint16_t> tab(1u << HL);
     do {   // at least one block (n = 0: exactly one empty block)
         if (e - p < 18) return -2;
         const uint32_t bo = get24(p), tc = get24(p + 3), lc = get24(p + 6), c0 = get24(p + 9), c1 = get24(p + 12), c2 = get24(p + 15); p += 18;
         if (op + bo > n || tc > bo || lc > bo || c0 > tc || c1 > tc || c2 > tc) return -2;
         const uint64_t need = scratch_need(tc, lc, c0, c1, c2); if (need > scratch_max) return -2;   // before the buffers
-        if (scr.size() < need) scr.resize((size_t)need);
+        if (scr.size() < need) { scr.clear(); scr.resize((size_t)std::min<uint64_t>(scratch_max, std::max<uint64_t>(need, 2 * (uint64_t)scr.capacity()))); }   // grown without copying
         // each offset buffer holds max(ck, tc) + 64 bytes: a bad block may step its cursor once per token, inside the buffer (the bytes
         // past ck are left from earlier blocks; such a block is refused by the cursor check after the loop)
         uint8_t* sc = scr.data(); uint8_t* sl = sc + tc + 64; uint8_t* q0 = sl + lc + 192; uint8_t* q1 = q0 + std::max(c0, tc) + 64; uint8_t* q2 = q1 + std::max(c1, tc) + 64;

@@ -79,9 +79,9 @@ inline int open(const uint8_t* p, size_t n, Arc& a) {
     return check_table(a, rd32(p + 44));
 }
 // one block -> exactly blen(a, b) bytes at dst. 0 ok, -2 refused, -3 allocation failed
-inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, uint8_t* dst) {
+inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, uint8_t* dst, std::vector<uint8_t>* work = nullptr) {
 #ifndef AX_BWT
-    (void)a; (void)b; (void)blk; (void)len; (void)dst; return -2;
+    (void)a; (void)b; (void)blk; (void)len; (void)dst; (void)work; return -2;
 #else
     const size_t n = blen(a, b);
     if (len < 1) return -2;
@@ -90,7 +90,7 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
         memcpy(dst, blk + 5, n); return 0;
     }
     if (blk[0] != 1) return -2;                                         // FORMAT_DENSE 2: kinds 0 and 1 only
-    return axdl::decode_frame(blk + 1, len - 1, dst, n, (uint64_t)a.mem_kib * 1024);   // every E block's buffers checked against mem_kib
+    return axdl::decode_frame(blk + 1, len - 1, dst, n, (uint64_t)a.mem_kib * 1024, work);   // every E block's buffers checked against mem_kib
 #endif
 }
 // one block of n >= 1 bytes -> blk (kind byte included): the frame, or the stored block when that is not larger. need: decoder scratch.
@@ -161,11 +161,12 @@ static int64_t ax_dense_compress(const uint8_t* src, size_t n, uint8_t* dst, siz
 struct AxDenseDec { const axd::Arc* a; uint8_t* dst; uint32_t b0, b1; const uint8_t* gbase; uint64_t gz0; std::atomic<uint32_t> next; std::atomic<int> err; };
 static void* ax_dense_dec_worker(void* arg) {
     AxDenseDec* j = (AxDenseDec*)arg; const axd::Arc& a = *j->a;
+    std::vector<uint8_t> work;   // the E-block buffers, reused over this thread's blocks
     for (;;) {
         const uint32_t b = j->next.fetch_add(1); if (b >= j->b1 || j->err.load()) break;
         const uint64_t o = axd::boff(a, b), e = axd::boff(a, b + 1);
         const uint8_t* blk = j->gbase ? j->gbase + (o - j->gz0) : a.pay + o;
-        const int r = axd::dec_block(a, b, blk, (size_t)(e - o), j->dst + (size_t)(b - j->b0) * a.bs);
+        const int r = axd::dec_block(a, b, blk, (size_t)(e - o), j->dst + (size_t)(b - j->b0) * a.bs, &work);
         if (r) { int z = 0; j->err.compare_exchange_strong(z, r); }
     }
     return nullptr;
