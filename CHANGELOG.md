@@ -6,6 +6,17 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (2.8.x, after 2.8.0)
 
+- **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest match at every position (hash chain, depth
+  512) and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
+  level 1's minimum match 16, matches of 65-128 bytes split as level 1 writes them. Same format (header version 3) and
+  decoder: the 2.8.0 release binary reads it byte for byte. silesia.tar: 58.04 % (level 1: 61.57 %), decode x1.06 of level 1
+  (TurboBench, ace-core, 2 runs); encode about 1.4 MB/s. The bytes of xqbpb parse1/axfopt.cpp 8de7711 (TRINITY-PARSE-1,
+  same owner; `axfopt in 16 14 512 128`) on silesia, HOLD-2, DEV-2 and boundary inputs (gate PARSE-EMBED-G1); claims
+  `head_parse1_roundtrip`, `head_parse1_fixture` (pinned bytes of the judge's 6 MB mix); in api_fuzz and ClusterFuzzLite.
+  Levels 1-9 and 11-23 write the same bytes as before. The same parse at level 3's minimum match was measured and not taken.
+- **Unlisted levels:** until now every level the library does not list (10, 15-20, 24 and above) silently wrote the default
+  profile; level 10 now writes the fast profile (PARSE-1), the others still fall back to the default profile. A 2.7.x
+  level 20 (the default profile) therefore no longer writes the bytes of 2.8.x level 10.
 - **Level 22 (BWT) compresses faster, same bytes (SWIFT-22):** the two entropy coders of a block (V3 and QFCdf) share one
   preprocess and one libsais BWT per filter instead of running them twice, and an E8E9 candidate that changed nothing is
   skipped (its frame would equal Plain's and the tie rule keeps Plain). The selection rule is unchanged: archives are those of
