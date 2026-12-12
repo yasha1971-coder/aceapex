@@ -1,0 +1,151 @@
+name: Performance guard
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  workflow_dispatch:
+    inputs:
+      controls_only:
+        description: Run the three small validation cases only
+        type: boolean
+        default: false
+      archive_changes:
+        description: Comma-separated archive-changing levels for this comparison
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perfguard-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      cases: ${{ steps.cases.outputs.cases }}
+    steps:
+      - id: cases
+        env:
+          CONTROLS_ONLY: ${{ inputs.controls_only }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          cases = [{"label": f"level-{level}", "level": level, "control": ""}
+                   for level in (1, 3, 9, 10, 13, 21, 22, 23)] if os.environ["CONTROLS_ONLY"] != "true" else []
+          cases.extend({"label": case, "level": 1, "control": case}
+                       for case in ("identical", "slow-d", "archive-change"))
+          print("cases=" + json.dumps({"include": cases}, separators=(",", ":")))
+          PY
+
+  measure:
+    name: Perfguard · ${{ matrix.label }}
+    needs: matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.cases) }}
+    env:
+      ZSTD_SHA: 52b43d1fd4397f56bf8256e139250e6f29972fd0
+      SIL_SHA: a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      LEVEL: ${{ matrix.level }}
+      CONTROL: ${{ matrix.control }}
+      DECLARED: ${{ inputs.archive_changes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: matrix.control == ''
+        with:
+          path: ~/corpus/silesia.tar
+          key: silesia-a667bac80089b3d0
+      - name: Verify Silesia
+        if: matrix.control == ''
+        run: |
+          mkdir -p "$HOME/corpus"
+          input="$HOME/corpus/silesia.tar"
+          if [[ ! -s "$input" ]]; then
+            curl --fail --location --silent --show-error --retry 3 --max-time 240 \
+              https://raw.githubusercontent.com/DataCompression/corpus-collection/0aa6db9f65ba775bbd04a980a371db48dcb291da/Silesia-Corpus/silesia.tar.gz \
+              | gzip -dc > "$input"
+          fi
+          printf '%s  %s\n' "$SIL_SHA" "$input" | sha256sum -c -
+      - name: Build identical toolchains for base and PR
+        run: |
+          work="$RUNNER_TEMP/perfguard"
+          mkdir -p "$work/zstd"
+          base=$(git merge-base HEAD "${PR_BASE:-refs/remotes/origin/dev}")
+          head=$(git rev-parse HEAD)
+          git worktree add --detach "$work/base" "$base"
+          git -C "$work/zstd" init -q
+          git -C "$work/zstd" fetch -q --depth 1 https://github.com/facebook/zstd.git "$ZSTD_SHA"
+          git -C "$work/zstd" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$work/zstd" rev-parse HEAD)" = "$ZSTD_SHA"
+          cmake -S "$work/zstd/build/cmake" -B "$work/zstd-build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$work/deps" -DCMAKE_INSTALL_LIBDIR=lib -DZSTD_BUILD_SHARED=OFF \
+            -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_TESTS=OFF
+          cmake --build "$work/zstd-build" --parallel 2
+          cmake --install "$work/zstd-build"
+          build_worker() {
+            local source=$1 tag=$2
+            cmake -S "$source" -B "$work/$tag-build" -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH="$work/deps" -DACEAPEX_BUILD_CLI=OFF -DBUILD_SHARED_LIBS=OFF \
+              -DACEAPEX_BWT=ON -DCMAKE_C_FLAGS=-march=haswell \
+              '-DCMAKE_CXX_FLAGS=-march=haswell -DXXH_INLINE_ALL'
+            cmake --build "$work/$tag-build" --target aceapex --parallel 2
+            c++ -O3 -march=haswell -std=c++17 -I "$source/src" scripts/perfguard_bench.cpp \
+              "$work/$tag-build/libaceapex.a" "$work/deps/lib/libzstd.a" -pthread -o "$work/$tag-worker"
+          }
+          build_worker "$work/base" base
+          if [[ -z "$CONTROL" ]]; then build_worker "$GITHUB_WORKSPACE" head; fi
+          printf 'PERFGUARD_BASE_SHA=%s\nPERFGUARD_HEAD_SHA=%s\n' "$base" "$head" >> "$GITHUB_ENV"
+          printf 'base %s\nhead %s\nzstd %s\n' "$base" "$head" "$ZSTD_SHA"
+          c++ --version
+      - name: Measure and check
+        run: |
+          work="$RUNNER_TEMP/perfguard"
+          control=()
+          if [[ -n "$CONTROL" ]]; then control=(--control "$CONTROL"); fi
+          python3 scripts/perfguard.py measure --base "$work/base-worker" --head "$work/head-worker" \
+            --work "$work/measure" --input "$HOME/corpus/silesia.tar" --event "$GITHUB_EVENT_PATH" \
+            --output perfguard-result.json --level "$LEVEL" --declared "$DECLARED" \
+            --base-sha "$PERFGUARD_BASE_SHA" --head-sha "$PERFGUARD_HEAD_SHA" "${control[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: perfguard-${{ matrix.label }}
+          path: perfguard-result.json
+          if-no-files-found: error
+          retention-days: 14
+
+  summary:
+    name: Compare archive bytes and throughput
+    if: always()
+    needs: measure
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: perfguard-*
+          path: perfguard-receipts
+      - name: Render comparison
+        env:
+          CONTROLS_ONLY: ${{ inputs.controls_only }}
+        run: |
+          extra=()
+          if [[ "$CONTROLS_ONLY" == true ]]; then extra=(--controls-only); fi
+          rc=0
+          python3 scripts/perfguard.py summarize perfguard-receipts "${extra[@]}" > perfguard-summary.md || rc=$?
+          cat perfguard-summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
