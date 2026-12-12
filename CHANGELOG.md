@@ -4,10 +4,12 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased (2.8.x, after 2.8.0)
+## Unreleased (after 2.8.1)
 
-- **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest match at every position (hash chain, depth
-  512) and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
+- **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest earlier match at every position, found from
+  the block's suffix array (libsais, the nearest earlier neighbours in suffix order on both sides; FASTOPT-1). The same bytes in
+  every build: a build without libsais (`AX_BWT` off, as lzbench builds the library) refuses level 10 like level 22, and a
+  libsais failure is an error (`ACEAPEX_ERR_MEMORY`), never another encoder, and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
   level 1's minimum match 16, matches of 65-128 bytes split as level 1 writes them. Same format (header version 3) and
   decoder: the 2.8.0 release binary reads it byte for byte. silesia.tar: 58.04 % (level 1: 61.57 %), decode x1.06 of level 1
   (TurboBench, ace-core, 2 runs); encode about 1.4 MB/s. The bytes of xqbpb parse1/axfopt.cpp 8de7711 (TRINITY-PARSE-1,
@@ -47,6 +49,31 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   block; the bytes are those of `axf_dec_block`, which the C99 and Python readers, other CPUs and `ACEAPEX_FAST_DEC=scalar`
   (CLI) use. Claims `head_fastp4_*` (round trip, pinned level-9 bytes, scalar = default decode, differential fuzzing of
   both group paths against `axf_dec_block` under ASan/UBSan with a negative control).
+- **CLI file → file at several threads (CLI-MT-1):** `aceapex d --out FILE` maps the archive instead of reading it with one
+  `fread`. On Linux with 2 or more decode threads it decodes straight into a shared mapping of the output (temporary) file
+  instead of a buffer written by one `fwrite`. Space is reserved with `posix_fallocate`, except on tmpfs (ftruncate; a
+  SIGBUS there removes the temporary file and exits 1). The file is still renamed only after the XXH3 matched. One thread,
+  macOS and Windows keep the buffer path. pwrite of block ranges from the threads was measured first and does not scale
+  (the inode lock serialises buffered writes to one file).
+
+## v2.8.1 — unreleased (packaging; archive bytes, CLI and API of 2.8.0 unchanged)
+
+- **Shared library names and pkg-config (SOVER-1):** the CMake build sets the library's VERSION and SOVERSION as zstd and lz4
+  do - `libaceapex.so.2.8.1` with SONAME `libaceapex.so.2` (links `.so.2`, `.so`) - and installs `lib/pkgconfig/aceapex.pc`
+  (Requires.private libzstd; the C++ runtime and threads in Libs.private for `pkg-config --static`). One source of the
+  version: the `ACEAPEX_VERSION_*` macros of `src/aceapex.h`; configure stops when the string disagrees with
+  MAJOR.MINOR.PATCH. Exported symbols of the shared library: the same 227 as a 2.8.0 shared build (none removed).
+  Claim `head_install_sover` (shared and static install, a C99 consumer from pkg-config alone, find_package; control: a
+  mismatched version string stops configure; the 2.8.0 tree fails it).
+- **CM model 2 on 32-bit hosts (281-1):** the header's `model_mem_kib` of model 2 is now a constant of the model (the heap
+  plus `sizeof(ModelX)` as on x86-64, with a compile-time check that no host's ModelX is larger) instead of `sizeof` of the
+  host. 2.8.0 wrote the same 41 587 KiB on armv7 only by rounding; no archive changes (x86-64 value unchanged, armv7 under
+  qemu encodes and decodes the x86 fixtures byte for byte). Models 3 and 4 got the same fix before they shipped.
+- **README:** the first screen says what the codec does (the old first sentence - every back-reference resolved at encode
+  time - contradicted Core Idea), with an install command (release package) and a region read (`aceapex r`); the security
+  history of 2.6.x moved to SECURITY.md (supported release: 2.8.x); terms (chr1, T2T, ace-core, G) explained; the
+  C99 decoder described as reading versions 2 and 3 only; the zstd 1.4.8 reference dated; DietGPU marked as not part of
+  ACEAPEX. Review: GEMINI-REVIEW-1, each remark checked against the source.
 
 ## v2.8.0 — 2026-12-11
 

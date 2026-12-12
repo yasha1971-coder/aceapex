@@ -6,8 +6,18 @@
 # (third_party/libsais, Apache-2.0 WITH LLVM-exception) compiled into the library and the CLI; OFF builds them without it
 # (level 22 and version 5 refused with ACEAPEX_ERR_DATA, as TurboBench and lzbench build aceapex_api.cpp alone).
 cmake_minimum_required(VERSION 3.14)
+# One source of the version (2.8.1, SOVER-1): the ACEAPEX_VERSION_* macros of src/aceapex.h, as zstd reads zstd.h. The string
+# must agree with MAJOR.MINOR.PATCH - configure stops otherwise.
+foreach(_p MAJOR MINOR PATCH)
+  file(STRINGS src/aceapex.h _ax_l REGEX "^#define ACEAPEX_VERSION_${_p} +[0-9]+")
+  string(REGEX REPLACE ".* ([0-9]+).*" "\\1" ACEAPEX_VERSION_${_p} "${_ax_l}")
+endforeach()
+set(ACEAPEX_VERSION "${ACEAPEX_VERSION_MAJOR}.${ACEAPEX_VERSION_MINOR}.${ACEAPEX_VERSION_PATCH}")
 file(STRINGS src/aceapex.h _ax_ver REGEX "^#define ACEAPEX_VERSION_STRING ")
-string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1" ACEAPEX_VERSION "${_ax_ver}")
+string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1" _ax_vs "${_ax_ver}")
+if(NOT _ax_vs STREQUAL ACEAPEX_VERSION)
+  message(FATAL_ERROR "src/aceapex.h: ACEAPEX_VERSION_STRING \"${_ax_vs}\" differs from MAJOR.MINOR.PATCH ${ACEAPEX_VERSION}")
+endif()
 project(aceapex VERSION ${ACEAPEX_VERSION} LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -64,6 +74,8 @@ endfunction()
 
 add_library(aceapex src/aceapex_api.cpp ${ACEAPEX_BWT_SOURCES})
 add_library(aceapex::aceapex ALIAS aceapex)
+# Shared library names (2.8.1, SOVER-1), as zstd and lz4: libaceapex.so.2.8.1, SONAME libaceapex.so.2 (the major version).
+set_target_properties(aceapex PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR})
 target_compile_features(aceapex PUBLIC cxx_std_17)
 target_include_directories(aceapex PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(aceapex PUBLIC Threads::Threads)
@@ -92,3 +104,21 @@ configure_package_config_file(cmake/aceapex-config.cmake.in ${CMAKE_CURRENT_BINA
 write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/aceapex-config-version.cmake COMPATIBILITY SameMinorVersion)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/aceapex-config.cmake ${CMAKE_CURRENT_BINARY_DIR}/aceapex-config-version.cmake
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/aceapex)
+# pkg-config (2.8.1, SOVER-1): lib/pkgconfig/aceapex.pc. Paths relative to ${prefix} when the install dirs are relative (a
+# relocated prefix keeps working); the static library needs zstd, threads and the C++ runtime (Requires.private / Libs.private).
+foreach(_d LIBDIR INCLUDEDIR)
+  if(IS_ABSOLUTE "${CMAKE_INSTALL_${_d}}")
+    set(ACEAPEX_PC_${_d} "${CMAKE_INSTALL_${_d}}")
+  else()
+    set(ACEAPEX_PC_${_d} "\${prefix}/${CMAKE_INSTALL_${_d}}")
+  endif()
+endforeach()
+set(ACEAPEX_PC_LIBS_PRIVATE "${CMAKE_THREAD_LIBS_INIT}")
+foreach(_l ${CMAKE_CXX_IMPLICIT_LINK_LIBRARIES})
+  if(_l MATCHES "^(stdc\\+\\+|c\\+\\+|m)$")
+    string(APPEND ACEAPEX_PC_LIBS_PRIVATE " -l${_l}")
+  endif()
+endforeach()
+string(STRIP "${ACEAPEX_PC_LIBS_PRIVATE}" ACEAPEX_PC_LIBS_PRIVATE)
+configure_file(cmake/aceapex.pc.in ${CMAKE_CURRENT_BINARY_DIR}/aceapex.pc @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/aceapex.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
