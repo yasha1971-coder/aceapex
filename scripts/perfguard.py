@@ -37,15 +37,19 @@ def archive_declarations(text):
     return set(levels)
 
 
-def speed_result(samples):
+def speed_result(samples, *, same_invocation=False):
     base_rates = [(a + b) / 2 for a, _, b in samples]
     aa = median(abs(a - b) / ((a + b) / 2) for a, _, b in samples)
     change = median(new / ref - 1 for (_, new, _), ref in zip(samples, base_rates, strict=True))
     limit = max(0.03, 2 * aa)
     slower = change < -limit and not math.isclose(change, -limit, rel_tol=1e-12, abs_tol=1e-12)
     state = "NOISY" if aa > 0.05 else "FAIL" if slower else "WATCH" if change < 0 else "PASS"
-    return {"base_mb_s": median(base_rates), "head_mb_s": median(new for _, new, _ in samples),
-            "change": change, "aa": aa, "limit": limit, "state": state}
+    result = {"base_mb_s": median(base_rates), "head_mb_s": median(new for _, new, _ in samples),
+              "change": change, "aa": aa, "limit": limit, "state": state}
+    if same_invocation:
+        result["raw_state"] = state
+        result["state"] = "IDENTICAL"
+    return result
 
 
 def compression_info(rounds):
@@ -125,6 +129,7 @@ def measure(args):
     head_level = 3 if case == "archive-change" else level
     head_binary = args.base if case else args.head
     delay = 40 if case == "slow-d" else 0
+    worker_digests = [sha256(path) for path in (args.base, head_binary)]
     rounds = []
     with driver(args.base, raw, base_path, level) as base, driver(head_binary, raw, head_path, head_level, delay) as head:
         for index in range(ROUNDS):
@@ -142,10 +147,13 @@ def measure(args):
     digests = [sha256(path) for path in (base_path, head_path)]
     changed = archive_sizes[0] != archive_sizes[1] or digests[0] != digests[1]
     archive_state = "DECLARED" if changed and level in declared else "FAIL" if changed else "PASS"
-    speed = {"C": compression_info(rounds), "D": speed_result([[r["D"] for r in triplet] for triplet in rounds])}
+    same_invocation = not changed and not delay and head_level == level and worker_digests[0] == worker_digests[1]
+    speed = {"C": compression_info(rounds),
+             "D": speed_result([[r["D"] for r in triplet] for triplet in rounds], same_invocation=same_invocation)}
     failed = archive_state == "FAIL" or speed["D"]["state"] == "FAIL"
     receipt = {"level": level, "control": case, "base": args.base_sha, "head": args.head_sha,
-               "archive_sizes": archive_sizes, "archive_sha256": digests, "archive_state": archive_state,
+               "worker_sha256": worker_digests, "archive_sizes": archive_sizes,
+               "archive_sha256": digests, "archive_state": archive_state,
                "speed": speed, "rounds": rounds, "would_fail": failed}
     args.output.write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(render([receipt]), end="")
@@ -166,9 +174,12 @@ def render(rows):
         size_a, size_h = row["archive_sizes"]
         cells = [str(row["level"]), f"{size_a:,} → {size_h:,}", row["archive_state"]]
         c, d = (row["speed"][phase] for phase in ("C", "D"))
+        d_state = d["state"]
+        if "raw_state" in d:
+            d_state += f" (observed {d['raw_state']})"
         cells.extend((f"{c['base_mb_s']:,.1f} → {c['head_mb_s']:,.1f} ({c['change']:+.2%})", c["state"],
                       f"{d['base_mb_s']:,.1f} → {d['head_mb_s']:,.1f} ({d['change']:+.2%})",
-                      f"{d['aa']:.2%} / {d['limit']:.2%}", d["state"]))
+                      f"{d['aa']:.2%} / {d['limit']:.2%}", d_state))
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
