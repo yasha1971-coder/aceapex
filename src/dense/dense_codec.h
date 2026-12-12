@@ -204,9 +204,9 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
     if (psz < 137) return false; int L[256]; for (int a = 0; a < 256; ++a) L[a] = (p[a >> 1] >> ((a & 1) * 4)) & 15;
     { uint64_t kr = 0; int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { if (L[a] > (int)HL) return false; kr += 1ull << (HL - L[a]); ++nz; }
       if (!(kr == (1ull << HL) || (nz == 1 && kr == (1ull << (HL - 1))))) return false; }
-    uint32_t C[256] = {0}; huff_codes(L, C); memset(tab, 0, sizeof(uint16_t) << HL);
+    uint32_t C[256] = {0}; huff_codes(L, C);   // a complete code writes every entry of tab; one symbol of length 1 writes the even ones
     int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { ++nz; for (uint32_t r = C[a]; r < (1u << HL); r += 1u << L[a]) tab[r] = (uint16_t)(a | L[a] << 8); }
-    if (nz == 1) for (uint32_t r = 0; r < (1u << HL); ++r) if (!(tab[r] >> 8)) tab[r] = tab[r ^ 1];
+    if (nz == 1) for (uint32_t r = 1; r < (1u << HL); r += 2) tab[r] = tab[r ^ 1];
     const uint32_t s0 = get24(p + 128), s1 = get24(p + 131), s2 = get24(p + 134);
     if ((uint64_t)137 + s0 + s1 + s2 + 8 > psz) return false;
     const uint8_t* b0 = p + 137; const uint8_t* b1 = b0 + s0; const uint8_t* b2 = b1 + s1; const uint8_t* b3 = b2 + s2; const uint8_t* e3 = p + psz;
@@ -214,15 +214,16 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
     uint8_t* oo[4] = {out, out + n0, out + n0 + n1, out + n0 + n1 + n2}; const uint32_t nn[4] = {n0, n1, n2, n3};
     const uint8_t* st[4] = {b0, b1, b2, b3}; const uint8_t* en[4] = {b1 - 8, b2 - 8, b3 - 8, e3 - 8};   // sub-stream ends without their 8 pad bytes
     const uint64_t m = (1u << HL) - 1; const uint32_t nm = std::min(std::min(n0, n1), std::min(n2, n3)) & ~3u; const uint8_t* const PL = ae - 8;
+    uint8_t* const o0 = oo[0]; uint8_t* const o1 = oo[1]; uint8_t* const o2 = oo[2]; uint8_t* const o3 = oo[3];   // locals: a byte store may alias oo[]
     const uint8_t *P0 = b0, *P1 = b1, *P2 = b2, *P3 = b3; uint64_t B0 = 0, B1 = 0, B2 = 0, B3 = 0; uint32_t K0 = 0, K1 = 0, K2 = 0, K3 = 0; uint32_t i = 0;
 #define AXDL_RF(P, B, K) B |= ld64(P) << K; P += (63 - K) >> 3; K |= 56;
 #define AXDL_HD(B, K, O) { const uint32_t e = tab[B & m]; O = (uint8_t)e; B >>= e >> 8; K -= e >> 8; }
     for (; i < nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 4) {   // 4 symbols per sub-stream per refill (4 x 11 <= 56 bits)
         AXDL_RF(P0, B0, K0) AXDL_RF(P1, B1, K1) AXDL_RF(P2, B2, K2) AXDL_RF(P3, B3, K3)
-        AXDL_HD(B0, K0, oo[0][i]) AXDL_HD(B1, K1, oo[1][i]) AXDL_HD(B2, K2, oo[2][i]) AXDL_HD(B3, K3, oo[3][i])
-        AXDL_HD(B0, K0, oo[0][i + 1]) AXDL_HD(B1, K1, oo[1][i + 1]) AXDL_HD(B2, K2, oo[2][i + 1]) AXDL_HD(B3, K3, oo[3][i + 1])
-        AXDL_HD(B0, K0, oo[0][i + 2]) AXDL_HD(B1, K1, oo[1][i + 2]) AXDL_HD(B2, K2, oo[2][i + 2]) AXDL_HD(B3, K3, oo[3][i + 2])
-        AXDL_HD(B0, K0, oo[0][i + 3]) AXDL_HD(B1, K1, oo[1][i + 3]) AXDL_HD(B2, K2, oo[2][i + 3]) AXDL_HD(B3, K3, oo[3][i + 3]) }
+        AXDL_HD(B0, K0, o0[i]) AXDL_HD(B1, K1, o1[i]) AXDL_HD(B2, K2, o2[i]) AXDL_HD(B3, K3, o3[i])
+        AXDL_HD(B0, K0, o0[i + 1]) AXDL_HD(B1, K1, o1[i + 1]) AXDL_HD(B2, K2, o2[i + 1]) AXDL_HD(B3, K3, o3[i + 1])
+        AXDL_HD(B0, K0, o0[i + 2]) AXDL_HD(B1, K1, o1[i + 2]) AXDL_HD(B2, K2, o2[i + 2]) AXDL_HD(B3, K3, o3[i + 2])
+        AXDL_HD(B0, K0, o0[i + 3]) AXDL_HD(B1, K1, o1[i + 3]) AXDL_HD(B2, K2, o2[i + 3]) AXDL_HD(B3, K3, o3[i + 3]) }
 #undef AXDL_RF
 #undef AXDL_HD
     const uint8_t* PP[4] = {P0, P1, P2, P3}; uint64_t BB[4] = {B0, B1, B2, B3}; uint32_t KK[4] = {K0, K1, K2, K3};
@@ -259,23 +260,24 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
         if (op + bo > n || tc > bo || lc > bo || c0 > tc || c1 > tc || c2 > tc) return -2;
         const uint64_t need = scratch_need(tc, lc, c0, c1, c2); if (need > scratch_max) return -2;   // before the buffers
         if (scr.size() < need) scr.resize((size_t)need);
+        // each offset buffer holds max(ck, tc) + 64 bytes: a bad block may step its cursor once per token, inside the buffer (the bytes
+        // past ck are left from earlier blocks; such a block is refused by the cursor check after the loop)
         uint8_t* sc = scr.data(); uint8_t* sl = sc + tc + 64; uint8_t* q0 = sl + lc + 192; uint8_t* q1 = q0 + std::max(c0, tc) + 64; uint8_t* q2 = q1 + std::max(c1, tc) + 64;
         uint8_t* const q0s = q0; uint8_t* const q1s = q1; uint8_t* const q2s = q2;
         if (!get_stream(p, e, sc, tc, tab.data()) || !get_stream(p, e, sl, lc, tab.data()) || !get_stream(p, e, q0, c0, tab.data()) || !get_stream(p, e, q1, c1, tab.data()) || !get_stream(p, e, q2, c2, tab.data())) return -2;
-        memset(q0 + c0, 0, std::max(c0, tc) + 64 - c0); memset(q1 + c1, 0, std::max(c1, tc) + 64 - c1); memset(q2 + c2, 0, std::max(c2, tc) + 64 - c2);   // a bad block may step a cursor once per token
         const uint8_t* li = sl; const uint8_t* const le = sl + lc; const uint64_t end = op + bo;
         if ((op & (FR - 1)) == 0) rep = 0;   // the repeat distance starts at 0 in every sub-frame
         const uint64_t bbase = op & ~(FR - 1);
         uint64_t o = op; uint32_t r = rep;
         for (uint32_t t = 0; t < tc; ++t) { const PE en = TP[sc[t]];
             if ((o + en.lit + en.len > lim) | (en.lit > (uint64_t)(le - li))) return -2;   // the token ends <= n - 32: its 32-byte writes stay below n
-            cp32(out + o, li); for (uint32_t k = 32; k < en.lit; k += 32) cp32(out + o + k, li + k);
+            cp32(out + o, li); if (__builtin_expect(en.lit > 32, 0)) for (uint32_t k = 32; k < en.lit; k += 32) cp32(out + o + k, li + k);
             li += en.lit; o += en.lit;
             const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & en.mask; q0 += en.i0; q1 += en.i1; q2 += en.i2;
             const uint32_t d = (r & en.rmask) | ((MIND + v) & ~en.rmask); r = d;
             if (en.len != 0 && (uint64_t)(d - 1) >= o - bbase) return -2;   // distance inside the sub-frame, before the copy reads
             uint8_t* dst = out + o; const uint8_t* srcp = dst - d;
-            cp32(dst, srcp); for (uint32_t k = 32; k < en.len; k += 32) cp32(dst + k, srcp + k);
+            cp32(dst, srcp); if (__builtin_expect(en.len > 32, 0)) for (uint32_t k = 32; k < en.len; k += 32) cp32(dst + k, srcp + k);
             o += en.len; }
         if (q0 != q0s + c0 || q1 != q1s + c1 || q2 != q2s + c2) return -2;
         const uint64_t tr = (uint64_t)(le - li); if (o + tr != end) return -2;
