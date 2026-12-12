@@ -69,6 +69,9 @@ bool decode(const Bytes& frame, std::uint32_t expected_n,
 // the native method gate can exercise every parser/inverse branch. A skipped
 // inapplicable/cap-rejected candidate returns false with empty error and a
 // populated one-candidate choice. This is not used for main DEV-2 archives.
+// TRINITY-BWTENC-1: ne entropy coders over one preprocess + one BWT per filter; frames[e] / choices[e] as encode(input, ent[e])
+bool encode_pair(const Bytes& input, const Entropy* ent, int ne, Bytes* frames, ArchiveChoice* choices, std::string& error);
+
 bool encode_forced_for_control(const Bytes& input, Entropy entropy, Filter filter,
                                Bytes& frame, ArchiveChoice& choice,
                                std::string& error);

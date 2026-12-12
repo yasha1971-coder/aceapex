@@ -1208,7 +1208,12 @@ using namespace axcm_snap_v2;
 constexpr const char* AXCM_SNAPSHOT = "xqbpb core0 rev 53 (model-v2-r53, ad36d05)";
 // model state of one block decoder: heap of new ModelX after init_tables (mallinfo2, g++ -O2) + sizeof(ModelX), measured 04.12
 constexpr size_t AXCM_V2_MODEL_HEAP = 42579392u;   // mallinfo2 around new ModelX, g++ 11.4 -O2, ace-core 04.12 (model 1, same method: 38 213 136)
-constexpr size_t AXCM_MODEL_BYTES = AXCM_V2_MODEL_HEAP + sizeof(ModelX);
+// 2.8.1 (ACEAPEX-281-1): the header's model_mem_kib is a constant of the model on every host - the heap plus sizeof(ModelX) on
+// x86-64 (5 528 B), as models 3 and 4 since #93. With sizeof here a 32-bit host computed 42 584 716 B (armv7, ModelX 5 324 B):
+// the same 41 587 KiB by rounding only. Every host whose ModelX is 4 673..5 528 B wrote 41 587 KiB in 2.8.0, so no archive changes.
+constexpr size_t AXCM_V2_MODELX_BYTES_X64 = 5528;
+static_assert(sizeof(ModelX) <= AXCM_V2_MODELX_BYTES_X64, "ModelX larger than on x86-64: model_mem_kib would understate the model");
+constexpr size_t AXCM_MODEL_BYTES = AXCM_V2_MODEL_HEAP + AXCM_V2_MODELX_BYTES_X64;
 constexpr unsigned AXCM_HB = HB;
 
 // Owner of a Model or a ModelX (Model has no virtual destructor: a ModelX is deleted as a ModelX); s7 as above

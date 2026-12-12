@@ -1,0 +1,12 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=@ACEAPEX_PC_LIBDIR@
+includedir=@ACEAPEX_PC_INCLUDEDIR@
+
+Name: aceapex
+Description: ACEAPEX - parallel block compressor with random access (ACEPX2 format)
+URL: https://github.com/yasha1971-coder/aceapex
+Version: @PROJECT_VERSION@
+Requires.private: libzstd
+Libs: -L${libdir} -laceapex
+Libs.private: @ACEAPEX_PC_LIBS_PRIVATE@
+Cflags: -I${includedir}

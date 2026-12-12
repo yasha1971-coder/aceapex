@@ -132,10 +132,12 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
 #else
     try {
         const crown2h23::Bytes in(src, src + n); crown2h23::Bytes best; uint64_t best_need = 0; std::string err;
+        // TRINITY-BWTENC-1: one preprocess + one BWT per filter for both coders (encode_pair); selection unchanged
+        const crown2h23::Entropy ents[2] = {crown2h23::Entropy::V3, crown2h23::Entropy::QFCdf}; crown2h23::Bytes frs[2]; crown2h23::ArchiveChoice chs[2];
+        if (!crown2h23::encode_pair(in, ents, 2, frs, chs, err)) return codec_err(err);
         for (int e = 0; e < 2; e++) {
-            crown2h23::Bytes fr; crown2h23::ArchiveChoice ch;
+            crown2h23::Bytes& fr = frs[e];
             // a failed encode is an error of the call, never a skipped candidate: the archive bytes must not depend on memory
-            if (!crown2h23::encode(in, e ? crown2h23::Entropy::QFCdf : crown2h23::Entropy::V3, fr, ch, err)) return codec_err(err);
             const uint64_t nd = frame_need(fr.data(), fr.size());
             if (nd == 0 || nd > mem_limit()) continue;
             if (best.empty() || fr.size() < best.size()) { best.swap(fr); best_need = nd; }

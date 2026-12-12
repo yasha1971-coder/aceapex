@@ -99,8 +99,9 @@ bound held.
 
 ## 4. Levels
 
-`aceapex_compress(level = 1..8)` and the CLI (`--level 1..8`, or `--profile fast --level 1..8`) select - numbering of 2.8.0;
-until 2.7.x the same levels were 11..18 (a 2.7.x level N is 2.8.0 level N − 10, the same bytes):
+`aceapex_compress(level = 1..9)` and the CLI (`--level 1..9`, or `--profile fast --level 1..9`) select - numbering of 2.8.0;
+until 2.7.x levels 1..8 were 11..18 (a 2.7.x level N is 2.8.0 level N − 10, the same bytes); level 9 is new in 2.8.x
+(until then 9 was not a fast level and wrote the default profile):
 
 | level (2.8.0) | 2.7.x | min_match | parse |
 |---|---|---|---|
@@ -112,10 +113,15 @@ until 2.7.x the same levels were 11..18 (a 2.7.x level N is 2.8.0 level N − 10
 | 6 | 16 | 12 | same |
 | 7 | 17 | 8 | same |
 | 8 | 18 | 5 | same |
+| 9 | — | 5 | level 8's parse re-solved (FASTP4, 2.8.x): every match cut to pieces of at most 32 bytes, plus a hash chain at each position (sources ≥ 64 back, the longest match per distance tier ≤ 32 KiB / ≤ 256 KiB / farther), then a DP over 4 × stored bytes + 4 × branch units (a token; a literal run of 17–32, 33–62, ≥ 63 bytes adds 1, 2, 3) + 4 × tier per match. No match above 32 bytes: every token of a level-9 block fits the decoder's widest fast path |
 
 A larger minimum match means fewer tokens per MiB, a faster decode and a lower ratio. The levels are an axis of
 the format, not of the encoder: the decoder reads `min_match` from the header and nothing else changes. The
-optimal parse is a slower encoder (about 1 MB/s per core) for a denser stream at the same decode speed.
+optimal parse is a slower encoder (about 1 MB/s per core) for a denser stream at the same decode speed. Level 9 trades
+ratio back for decode speed at the same min_match (silesia: 42.47 % against level 8's 39.21 %).
+
+The C++ library decodes min_match 5 on x86-64 CPUs with AVX2 with `src/ax_fast_wide.h` (decoder A: groups of 4 tokens
+with 16-/32-byte copies, picked per block); the bytes are those of `axf_dec_block`, which every other reader uses.
 
 ## 5. What the profile does not have
 
