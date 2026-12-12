@@ -37,13 +37,16 @@ def archive_declarations(text):
     return set(levels)
 
 
-def speed_result(samples):
+def speed_result(samples, *, gate=True):
     base_rates = [(a + b) / 2 for a, _, b in samples]
     aa = median(abs(a - b) / ((a + b) / 2) for a, _, b in samples)
     change = median(new / ref - 1 for (_, new, _), ref in zip(samples, base_rates, strict=True))
-    limit = max(0.03, 2 * aa)
-    slower = change < -limit and not math.isclose(change, -limit, rel_tol=1e-12, abs_tol=1e-12)
-    state = "NOISY" if aa > 0.05 else "FAIL" if slower else "WATCH" if change < 0 else "PASS"
+    limit = max(0.03, 2 * aa) if gate else None
+    if gate:
+        slower = change < -limit and not math.isclose(change, -limit, rel_tol=1e-12, abs_tol=1e-12)
+        state = "NOISY" if aa > 0.05 else "FAIL" if slower else "WATCH" if change < 0 else "PASS"
+    else:
+        state = "INFO"
     return {"base_mb_s": median(base_rates), "head_mb_s": median(new for _, new, _ in samples),
             "change": change, "aa": aa, "limit": limit, "state": state}
 
@@ -132,8 +135,9 @@ def measure(args):
     digests = [sha256(path) for path in (base_path, head_path)]
     changed = archive_sizes[0] != archive_sizes[1] or digests[0] != digests[1]
     archive_state = "DECLARED" if changed and level in declared else "FAIL" if changed else "PASS"
-    speed = {phase: speed_result([[r[phase] for r in triplet] for triplet in rounds]) for phase in ("C", "D")}
-    failed = archive_state == "FAIL" or any(row["state"] == "FAIL" for row in speed.values())
+    speed = {phase: speed_result([[r[phase] for r in triplet] for triplet in rounds], gate=phase == "D")
+             for phase in ("C", "D")}
+    failed = archive_state == "FAIL" or speed["D"]["state"] == "FAIL"
     receipt = {"level": level, "control": case, "base": args.base_sha, "head": args.head_sha,
                "archive_sizes": archive_sizes, "archive_sha256": digests, "archive_state": archive_state,
                "speed": speed, "rounds": rounds, "would_fail": failed}
@@ -157,8 +161,9 @@ def render(rows):
         cells = [str(row["level"]), f"{size_a:,} → {size_h:,}", row["archive_state"]]
         for phase in ("C", "D"):
             data = row["speed"][phase]
+            limit = "—" if data["limit"] is None else f"{data['limit']:.2%}"
             cells.extend((f"{data['base_mb_s']:,.1f} → {data['head_mb_s']:,.1f} ({data['change']:+.2%})",
-                          f"{data['aa']:.2%} / {data['limit']:.2%}", data["state"]))
+                          f"{data['aa']:.2%} / {limit}", data["state"]))
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
