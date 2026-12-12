@@ -130,11 +130,15 @@ head_fast_fuzz	always
 head_fast_v2_reader	always
 head_fastp4_roundtrip	always
 head_fastp4_fixture	always
+head_parse1_roundtrip	always
+head_parse1_fixture	always
 head_fastp4_scalar	always
 head_fastp4_wide_fuzz	always
 head_region_200	always
 head_cm_model_verbatim	always
 head_cm2_model_verbatim	always
+head_cm3_model_verbatim	always
+head_cm4_model_verbatim	always
 head_cm_roundtrip	always
 head_cm_reject	always
 head_cm_reject_control	always

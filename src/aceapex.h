@@ -7,9 +7,9 @@ extern "C" {
 #endif
 
 #define ACEAPEX_VERSION_MAJOR 2
-#define ACEAPEX_VERSION_MINOR 7
-#define ACEAPEX_VERSION_PATCH 1
-#define ACEAPEX_VERSION_STRING "2.7.1"
+#define ACEAPEX_VERSION_MINOR 8
+#define ACEAPEX_VERSION_PATCH 0
+#define ACEAPEX_VERSION_STRING "2.8.0"
 
 /* One-shot compression */
 int64_t aceapex_compress(
@@ -19,11 +19,15 @@ int64_t aceapex_compress(
                              1..9 = the FAST profile (2.4.0, docs/FORMAT_FAST.md): no entropy stage, header version 3,
                              min match 16/12/8/5: 1 sparse-probe parse, 2-4 greedy, 5-8 the optimal parse,
                              9 (2.8.x) level 8's parse re-solved with distance tiers, matches <= 32 bytes;
+                             10 (PARSE-1, 2.8.x): level 1 re-parsed by PARSE-1 (an optimal parse priced by the block's size
+                             plus a per-token decode cost) - same format and decoder, fewer tokens, ~1.4 MB/s encode;
                              11 = fast default profile, 12 = default (also level <= 0), 13 = l1 encoder on any input (DNA
                              uses l1 at every level, ADR-020), 14 = 12 with the 4-part literal layout: 11-12 cut non-DNA
                              literals in 1 MiB chunks that decode in parallel, 13-14 do not;
-                             21 = the CM profile (2.7.0, docs/FORMAT_CM.md). A 2.7.x level N writes the bytes of 2.8.0
-                             level N+10 (N 1..10) or N-10 (N 11..20) */
+                             21 = the CM profile (2.7.0, docs/FORMAT_CM.md; 2.9.0: model 3), 23 = the CM profile with model 4
+                             (2.9.0: xqbpb c7 + LS=1 - smaller tables, faster decode). A 2.7.x level N writes the bytes of 2.8.0
+                             level N+10 (N 1..10) or N-10 (N 11..20) - except 2.7.x level 20, which wrote the default profile
+                             (an unlisted level); 2.8.x level 10 is the PARSE-1 fast level */
     int         threads   /* 0=auto */
 );
 

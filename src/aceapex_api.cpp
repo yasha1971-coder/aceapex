@@ -41,8 +41,8 @@ static int64_t ax_compress_impl(
         const int64_t r = ax_bwt_compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
     }
-    if (ax_cm_level(level)) {                          // level 21: the CM profile (header version 4, 2.7.0)
-        const int64_t r = ax_cm_compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
+    if (ax_cm_level(level)) {                          // levels 21, 23: the CM profile (header version 4, 2.7.0; level 23 2.9.0)
+        const int64_t r = ax_cm_compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads, level);   // 21: model 3, 23: model 4 (2.9.0)
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
     }
     if (ax_fast_level(level)) {                        // levels 11..18: the fast profile (header version 3)
