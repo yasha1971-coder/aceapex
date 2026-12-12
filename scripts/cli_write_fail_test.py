@@ -2,7 +2,7 @@
 """cli_write_fail_test.py - claim head_cli_write_fail (CLI-WRITE-1, 2.8.x): a write error while `aceapex d` writes the original
 is an error. Until 2.8.0 the fast profile ignored a failed fopen / fwrite / fclose: exit 0, and on a full disk the truncated
 temporary file was renamed to FILE. For every profile of the build (fast levels 1 and 4, default 12, CM 21, BWT 22 when built
-in) on a seeded 600 KB input:
+in) on a seeded 3 MB input:
   (a) `d --out /dev/full` (ENOSPC on every write)            -> exit 1;
   (b) `d --out FILE` with RLIMIT_FSIZE = half the original (EFBIG, SIGXFSZ ignored) -> exit 1, FILE absent, no temporary
       file left;
@@ -13,7 +13,7 @@ import glob, os, random, resource, shutil, signal, subprocess, sys, tempfile
 cli = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./aceapex")
 d = tempfile.mkdtemp(prefix="ax_wfail_"); r = random.Random(20261209)
 words = [b"the ", b"archive ", b"of ", b"block ", b"genome\n", b"decoder ", b"ACGT", b"\x00\x01"]
-src = b"".join(words[r.randrange(8)] for _ in range(120000))[:600000]
+src = b"".join(words[r.randrange(8)] for _ in range(600000))[:3000000]   # 3 MB: 3 fast blocks, so d at the default threads takes the mapped output (CLI-MT-1)
 open(f"{d}/in", "wb").write(src)
 lim = len(src) // 2
 def limited():

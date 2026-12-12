@@ -85,6 +85,7 @@ head_lz_tiny_python	always
 head_region_fuzz	always
 head_enc_bs_bound	always
 head_cmake	always
+head_install_sover	always
 head_enc_mem	always
 head_stream_peak	always
 head_run_template_gate	always
@@ -128,9 +129,17 @@ head_fast_cdecoder	always
 head_fast_api	always
 head_fast_fuzz	always
 head_fast_v2_reader	always
+head_fastp4_roundtrip	always
+head_fastp4_fixture	always
+head_parse1_roundtrip	always
+head_parse1_fixture	always
+head_fastp4_scalar	always
+head_fastp4_wide_fuzz	always
 head_region_200	always
 head_cm_model_verbatim	always
 head_cm2_model_verbatim	always
+head_cm3_model_verbatim	always
+head_cm4_model_verbatim	always
 head_cm_roundtrip	always
 head_cm_reject	always
 head_cm_reject_control	always
