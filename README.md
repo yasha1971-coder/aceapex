@@ -4,7 +4,7 @@
 blocks — on the CPU or on the GPU — without touching the rest of the file.**
 
 ```bash
-V=2.8.0   # Linux x86-64 release package: a static binary
+V=2.9.0   # Linux x86-64 release package: a static binary
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
