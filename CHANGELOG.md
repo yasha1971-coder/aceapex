@@ -14,9 +14,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   in builds with `AX_BWT` (libsais); without it level 19 and version 6 are refused. CLI `--profile dense`. Claims `head_dense_*`
   (round trips, one mutant per refusal rule with a control, memory limit, allocation failure, fixtures on every host, C99 and
   Python refuse version 6); level 19 in api_fuzz, fuzz_api and a frame-decoder target fuzz_dense (ClusterFuzzLite).
-  Levels 1-14 and 21-23 write the same bytes as before.
-- **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest match at every position (hash chain, depth
-  512) and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
+  The other levels write the bytes they wrote without this change.
+- **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest earlier match at every position, found from
+  the block's suffix array (libsais, the nearest earlier neighbours in suffix order on both sides; FASTOPT-1). The same bytes in
+  every build: a build without libsais (`AX_BWT` off, as lzbench builds the library) refuses level 10 like level 22, and a
+  libsais failure is an error (`ACEAPEX_ERR_MEMORY`), never another encoder, and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
   level 1's minimum match 16, matches of 65-128 bytes split as level 1 writes them. Same format (header version 3) and
   decoder: the 2.8.0 release binary reads it byte for byte. silesia.tar: 58.04 % (level 1: 61.57 %), decode x1.06 of level 1
   (TurboBench, ace-core, 2 runs); encode about 1.4 MB/s. The bytes of xqbpb parse1/axfopt.cpp 8de7711 (TRINITY-PARSE-1,

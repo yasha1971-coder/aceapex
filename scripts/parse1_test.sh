@@ -4,12 +4,12 @@
 # 1-9. Judged without a corpus. Output lines: claim_id <TAB> verdict <TAB> measured.   Usage: bash scripts/parse1_test.sh [aceapex binary]
 #  head_parse1_roundtrip  the 6 MB generated mix of fast_test.sh at level 10: c / d at 1 and 2 threads bit-perfect and the same
 #                         archive, streaming decode (d --out -), a region across a block boundary, header 3 / profile 1 / min match 16
-#  head_parse1_fixture    level 10 of the mix == the pinned archive: the bytes of xqbpb parse1/axfopt.cpp 8de7711 (axfopt in 16 14
-#                         512 128) on the same input, made once on ace-core 11.12.2026 (silesia, HOLD-2, DEV-2 and boundary inputs:
+#  head_parse1_fixture    level 10 of the mix == the pinned archive: the bytes of xqbpb fastopt1/axfopt_sa.cpp 99b0321 (axfopt_sa in 16
+#                         14 512 128: PARSE-1 with the suffix-array match finder of FASTOPT-1) on the same input, made once on ace-core 12.12.2026 (silesia, HOLD-2, DEV-2 and boundary inputs:
 #                         gate PARSE-EMBED-G1). Negative control: level 9 against the level-10 pin must differ (it is reported)
 set -uo pipefail
 B=${1:-./aceapex}; T=$(mktemp -d); trap 'rm -rf $T' EXIT
-PIN10=24e6d1148d2a32fe14fc9a4f1f5a6e832933887c5ff1b11f68b9bee0aea642dc
+PIN10=f72f7a089d20e4d862dd680eb767e2a4fd6f9f2bef56e93e2c0d72559757b873
 sed -n '/^python3 - "\$T" <<.PY.$/,/^PY$/p' scripts/fast_test.sh | sed '1d;$d' > $T/gen.py
 python3 $T/gen.py "$T"; S=$T/in
 X() { env -i PATH="$PATH" "$@"; }
