@@ -6,6 +6,15 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (after 2.8.1)
 
+- **Level 19, the DENSE profile (TRINITY-DENSEL-EMBED-1):** ACEPX2 header version 6 (docs/FORMAT_DENSE.md), blocks of 16 MiB,
+  each one independent DENSE-L frame: filters per 1 MiB (x86 E8/E9, byte delta) chosen by integer entropies, a table-edge optimal
+  parse over hash-chain and libsais suffix-array candidates (table df1, 256 byte-aligned tokens), five Huffman streams per E block
+  of 256 KiB. The decoder checks every size before the write it guards and writes exactly the block's bytes. Frames = those of
+  xqbpb dense1 (TRINITY-DENSEL-2, dlprod1, same owner) byte for byte. Header-only (`src/ax_dense.h`, `src/dense/dense_codec.h`),
+  in builds with `AX_BWT` (libsais); without it level 19 and version 6 are refused. CLI `--profile dense`. Claims `head_dense_*`
+  (round trips, one mutant per refusal rule with a control, memory limit, allocation failure, fixtures on every host, C99 and
+  Python refuse version 6); level 19 in api_fuzz, fuzz_api and a frame-decoder target fuzz_dense (ClusterFuzzLite).
+  Levels 1-14 and 21-23 write the same bytes as before.
 - **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest match at every position (hash chain, depth
   512) and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
   level 1's minimum match 16, matches of 65-128 bytes split as level 1 writes them. Same format (header version 3) and
@@ -15,7 +24,8 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   `head_parse1_roundtrip`, `head_parse1_fixture` (pinned bytes of the judge's 6 MB mix); in api_fuzz and ClusterFuzzLite.
   Levels 1-9 and 11-23 write the same bytes as before. The same parse at level 3's minimum match was measured and not taken.
 - **Unlisted levels:** until now every level the library does not list (10, 15-20, 24 and above) silently wrote the default
-  profile; level 10 now writes the fast profile (PARSE-1), the others still fall back to the default profile. A 2.7.x
+  profile; level 10 now writes the fast profile (PARSE-1) and level 19 the DENSE profile, the others (15-18, 20, 24 and above)
+  still fall back to the default profile. A 2.7.x
   level 20 (the default profile) therefore no longer writes the bytes of 2.8.x level 10.
 - **Level 22 (BWT) compresses faster, same bytes (SWIFT-22):** the two entropy coders of a block (V3 and QFCdf) share one
   preprocess and one libsais BWT per filter instead of running them twice, and an E8E9 candidate that changed nothing is

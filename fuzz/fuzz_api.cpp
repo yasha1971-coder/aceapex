@@ -8,6 +8,7 @@
 //      (0 = none, else keep size * byte / 256), the rest the original (<= 256 KiB). The original is compressed, the
 //      edits applied, the archive decoded by decompress_mt (sanitizers only) and by the stream decoder with
 //      ACEAPEX_STREAM_VERIFY: a success must hand out exactly the original bytes, else abort() (the fuzzer reports it).
+//      Bit 6 of byte 0 (builds with AX_BWT, 2.9.x) picks level 19, the DENSE profile (header version 6), whatever byte 0 & 15 says.
 // -DFUZZ_API_CONTROL drops the VERIFY flag there: the same assert must then fire (negative control).
 #include "aceapex.h"
 #include <cstdint>
@@ -52,7 +53,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 #else
     static const int levels[16] = {11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 23, 10, 1, 21};   // 2.8.0 numbers   // 15: the CM profile (2.7.0)
 #endif
-    const int lv = levels[data[0] & 15];
+    int lv = levels[data[0] & 15];
+#ifdef AX_BWT
+    if (data[0] & 0x40) lv = 19;                         // bit 6: the DENSE profile (level 19, header version 6, 2.9.x), builds with AX_BWT
+#endif
     const uint8_t* in = data + 26; size_t n = size - 26; if (n > (256u << 10)) n = 256u << 10;
     std::vector<uint8_t> z(aceapex_compress_bound(n));
     const int64_t zs = aceapex_compress(in, n, z.data(), z.size(), lv, 1);
