@@ -13,7 +13,7 @@
 //     7        8      optimal parse                   41.8 %
 //     8        5      optimal parse                   39.2 %
 //     9        5      optimal + distance tiers        42.5 %  (FASTP4, 2.8.x: enc_p4 below; matches <= 32 B, decoder A)
-//    10       16      PARSE-1 optimal, lambda 14      58.0 %  (enc_parse1 below; level 1's format and decoder, fewer tokens)
+//    10       16      PARSE-1 optimal, lambda 14      57.7 %  (enc_parse1 below; level 1's format and decoder, fewer tokens)
 //   (fast level 10 is the library's public level 10, ax_fast_glue.h; a level-3 counterpart was measured and not taken, 11.12)
 //
 // Level 1 uses enc_sparse (below): probes every 3 bytes, table positions every 2nd (coprime strides), backward extension;
@@ -24,6 +24,9 @@
 // size for fewer tokens; it is a different point on the same axis, not a better encoder of the same stream.
 #pragma once
 #include "ax_fast.h"
+#if defined(AX_BWT)
+#include "libsais.h"   // FASTOPT: suffix array for enc_parse1 (level 10)
+#endif
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -449,10 +452,33 @@ static inline uint32_t match_len_full(const uint8_t* in, uint32_t a, uint32_t b,
     return l > lim ? lim : l;
 }
 static size_t enc_parse1(const uint8_t* in, uint32_t n, uint8_t* out, const Params& P, Enc& e) {
-    const uint32_t HB = 16, HN = 1u << HB, mm = P.mm, COPY = AXF_COPY, SPLIT = P.split; const double lambda = P.lambda;
-    e.head.assign(HN, 0xffffffffu); e.chain.assign(n + 1, 0xffffffffu); e.bl.assign(n + 1, 0); e.bd.assign(n + 1, 0);
+    const uint32_t mm = P.mm, COPY = AXF_COPY, SPLIT = P.split; const double lambda = P.lambda;
+    e.bl.assign(n + 1, 0); e.bd.assign(n + 1, 0);
+    const uint32_t lastp = n > 12 ? n - 12 : 0, LONG = 4096;
+#if defined(AX_BWT)
+    // FASTOPT (TRINITY-FASTOPT-1 / DENSEL-2, 12.12.2026): the longest earlier match of every position from a suffix array of the block
+    // (libsais, already linked for level 22) - the nearest earlier neighbours in suffix order on both sides (PSV / NSV), measured to
+    // the last byte; a distance below AXF_MIN_DIST is lifted to its first multiple >= AXF_MIN_DIST (a run of that period). Replaces the
+    // hash chain of depth 512 (98.6 % of the time): same DP, same format; archives differ (the exact longest match), mostly smaller.
+    if (lastp) {
+        std::vector<int32_t> sa(n), c1(n, -1), c2(n, -1), stk; stk.reserve(1024);
+        const bool sa_ok = libsais(in, sa.data(), (int32_t)n, 0, nullptr) == 0;   // a failure leaves every position without a match: a valid all-literal block
+        if (sa_ok) for (uint32_t k = 0; k < n; k++) { while (!stk.empty() && sa[stk.back()] > sa[k]) stk.pop_back(); if (!stk.empty()) c1[sa[k]] = sa[stk.back()]; stk.push_back((int32_t)k); }
+        stk.clear();
+        if (sa_ok) for (uint32_t k = n; k-- > 0; ) { while (!stk.empty() && sa[stk.back()] > sa[k]) stk.pop_back(); if (!stk.empty()) c2[sa[k]] = sa[stk.back()]; stk.push_back((int32_t)k); }
+        auto meas = [&](uint32_t pos, int32_t c, uint32_t& best, uint32_t& bdist) {
+            if (c < 0) return; uint32_t d = pos - (uint32_t)c; if (d < AXF_MIN_DIST) { d *= (AXF_MIN_DIST + d - 1) / d; if (d > pos) return; }
+            if (d > D_MAX + AXF_MIN_DIST) return; const uint32_t src = pos - d; if (rd32(in + src) != rd32(in + pos)) return;
+            const uint32_t l = match_len_full(in, pos, src, n - pos - 8); if (l > best || (l == best && d < bdist)) { best = l; bdist = d; } };
+        for (uint32_t pos = 0; pos < lastp; pos++) {
+            uint32_t best = 0, bdist = 0; meas(pos, c1[pos], best, bdist); meas(pos, c2[pos], best, bdist);
+            if (best >= mm) { e.bl[pos] = best; e.bd[pos] = bdist; }
+            if (best >= LONG) { const uint32_t skip = best - LONG; for (uint32_t k = 1; k <= skip && pos + k < lastp; k++) { e.bl[pos + k] = best - k; e.bd[pos + k] = bdist; } pos += skip; }
+        }
+    }
+#else
+    const uint32_t HB = 16, HN = 1u << HB, NICE = 256; e.head.assign(HN, 0xffffffffu); e.chain.assign(n + 1, 0xffffffffu);
     auto H = [&](uint32_t p) { return (rd32(in + p) * 0x9E3779B1u) >> (32 - HB); };
-    const uint32_t lastp = n > 12 ? n - 12 : 0, NICE = 256, LONG = 4096;
     for (uint32_t pos = 0; pos < lastp; pos++) {
         const uint32_t h = H(pos); uint32_t cand = e.head[h], best = 0, bdist = 0; int dep = P.depth; const uint32_t lim = n - pos - 8;
         while (cand != 0xffffffffu && dep-- > 0) {
@@ -467,6 +493,7 @@ static size_t enc_parse1(const uint8_t* in, uint32_t n, uint8_t* out, const Para
         if (best >= mm) { e.bl[pos] = best; e.bd[pos] = bdist; }
         if (best >= LONG) { const uint32_t skip = best - LONG; for (uint32_t k = 1; k <= skip && pos + k < lastp; k++) { e.bl[pos + k] = best - k; e.bd[pos + k] = bdist; } pos += skip; }
     }
+#endif
     std::vector<double>& pr = e.price; std::vector<uint32_t>& from = e.from; std::vector<uint32_t>& ml = e.mlen; std::vector<uint32_t>& md = e.mdist;
     std::vector<uint32_t>& run = e.stab;   // literal-run length ending at each position (0 after a match)
     pr.assign(n + 1, 1e300); from.assign(n + 1, 0); ml.assign(n + 1, 0); md.assign(n + 1, 0); run.assign(n + 1, 0); pr[0] = 0;

@@ -6,8 +6,9 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (2.8.x, after 2.8.0)
 
-- **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest match at every position (hash chain, depth
-  512) and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
+- **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest earlier match at every position, found from
+  the block's suffix array (libsais, the nearest earlier neighbours in suffix order on both sides; FASTOPT-1 - a build without
+  `AX_BWT` keeps a hash chain of depth 512 and writes other, valid bytes), and a forward DP priced by the block's real size (literal-run and match extensions included) plus lambda 14 per token,
   level 1's minimum match 16, matches of 65-128 bytes split as level 1 writes them. Same format (header version 3) and
   decoder: the 2.8.0 release binary reads it byte for byte. silesia.tar: 58.04 % (level 1: 61.57 %), decode x1.06 of level 1
   (TurboBench, ace-core, 2 runs); encode about 1.4 MB/s. The bytes of xqbpb parse1/axfopt.cpp 8de7711 (TRINITY-PARSE-1,
