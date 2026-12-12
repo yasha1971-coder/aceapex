@@ -1,0 +1,208 @@
+"""Pair perfguard driver runs and write GitHub Actions evidence."""
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import random
+import re
+from statistics import median
+import subprocess
+
+
+LEVELS = (1, 3, 9, 10, 13, 21, 22, 23)
+CONTROLS = ("identical", "slow-d", "archive-change")
+CORPUS_SHA256 = "a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2"
+CORPUS_BYTES = 211_947_520
+ROUNDS = 5
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def archive_declarations(text):
+    lines = re.findall(r"^PERFGUARD-ARCHIVE-CHANGES:[ \t]*([^\r\n]*)", text, re.MULTILINE)
+    if not lines:
+        return set()
+    if len(lines) != 1 or not re.fullmatch(r"\d+(?:[ \t]*,[ \t]*\d+)*[ \t]*", lines[0]):
+        raise ValueError("PERFGUARD-ARCHIVE-CHANGES must be one line with comma-separated levels")
+    levels = [int(value) for value in lines[0].split(",")]
+    if len(levels) != len(set(levels)) or not set(levels) <= set(LEVELS):
+        raise ValueError("PERFGUARD-ARCHIVE-CHANGES contains an unknown or duplicate level")
+    return set(levels)
+
+
+def speed_result(samples):
+    base_rates = [(a + b) / 2 for a, _, b in samples]
+    aa = median(abs(a - b) / ((a + b) / 2) for a, _, b in samples)
+    change = median(new / ref - 1 for (_, new, _), ref in zip(samples, base_rates, strict=True))
+    limit = max(0.03, 2 * aa)
+    slower = change < -limit and not math.isclose(change, -limit, rel_tol=1e-12, abs_tol=1e-12)
+    state = "NOISY" if aa > 0.05 else "FAIL" if slower else "WATCH" if change < 0 else "PASS"
+    return {"base_mb_s": median(base_rates), "head_mb_s": median(new for _, new, _ in samples),
+            "change": change, "aa": aa, "limit": limit, "state": state}
+
+
+@contextmanager
+def driver(executable, raw, archive, level, delay=0):
+    with subprocess.Popen([str(executable.resolve()), str(raw), str(archive), str(level), str(delay)],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        try:
+            if process.stdout.readline().strip() != "ready":
+                raise RuntimeError("benchmark worker did not start")
+            yield process
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            process.stdin.close()
+        if process.wait() != 0:
+            raise RuntimeError("benchmark worker returned an error")
+
+
+def measure_round(process, input_bytes):
+    process.stdin.write("round\n")
+    process.stdin.flush()
+    response = process.stdout.readline().split()
+    if len(response) != 3:
+        raise RuntimeError("benchmark worker returned no timing record")
+    stored, c_ns, d_ns = int(response[0]), float(response[1]), float(response[2])
+    if stored <= 0 or not all(math.isfinite(t) and t > 0 for t in (c_ns, d_ns)):
+        raise RuntimeError("invalid benchmark worker timing")
+    return {"stored": stored, "c_ns": c_ns, "d_ns": d_ns,
+            "C": input_bytes * 1000 / c_ns, "D": input_bytes * 1000 / d_ns}
+
+
+def check_profile(archive, level):
+    with archive.open("rb") as stream:
+        header = stream.read(50)
+    expected = 3 if level in (1, 3, 9, 10) else 4 if level in (21, 23) else 5 if level == 22 else 2
+    if header[:8] != b"ACEPX2\0\0" or int.from_bytes(header[8:12], "little") != expected:
+        raise RuntimeError(f"expected profile for level {level} is absent in one revision; rebase on dev")
+    if level == 23 and (len(header) < 50 or header[48] != 4):
+        raise RuntimeError("CM model for level 23 is absent in one revision; rebase on dev")
+
+
+def measure(args):
+    args.work.mkdir(parents=True, exist_ok=True)
+    level = args.level
+    case = args.control
+    if case:
+        raw = args.work / "control.bin"
+        generator = random.Random(209)
+        raw.write_bytes(generator.randbytes(2 << 20) + b"0123456789 example match length " * 65536)
+        declared = set()
+        level = 1
+    else:
+        raw = args.input
+        if raw.stat().st_size != CORPUS_BYTES or sha256(raw) != CORPUS_SHA256:
+            raise RuntimeError("silesia.tar does not match the pinned corpus")
+        event = json.loads(args.event.read_text(encoding="utf-8"))
+        if "pull_request" in event:
+            declared = archive_declarations(event["pull_request"].get("body") or "")
+        else:
+            declared = archive_declarations(f"PERFGUARD-ARCHIVE-CHANGES: {args.declared}" if args.declared else "")
+
+    # Pin both comparison workers to the first allowed logical CPU.
+    os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+    size = raw.stat().st_size
+    base_path, head_path = args.work / "base.ace", args.work / "head.ace"
+    head_level = 3 if case == "archive-change" else level
+    head_binary = args.base if case else args.head
+    delay = 40 if case == "slow-d" else 0
+    rounds = []
+    with driver(args.base, raw, base_path, level) as base, driver(head_binary, raw, head_path, head_level, delay) as head:
+        for index in range(ROUNDS):
+            values = [measure_round(p, size) for p in (base, head, base)]
+            if index % 2:
+                values[0], values[2] = values[2], values[0]
+            rounds.append(values)
+            print(f"Round {index + 1}: {values}", flush=True)
+    check_profile(base_path, level)
+    check_profile(head_path, head_level)
+    archive_sizes = [path.stat().st_size for path in (base_path, head_path)]
+    if any([a["stored"], h["stored"], b["stored"]] != [archive_sizes[0], archive_sizes[1], archive_sizes[0]]
+           for a, h, b in rounds):
+        raise RuntimeError("archive sizes differ from timed receipts")
+    digests = [sha256(path) for path in (base_path, head_path)]
+    changed = archive_sizes[0] != archive_sizes[1] or digests[0] != digests[1]
+    archive_state = "DECLARED" if changed and level in declared else "FAIL" if changed else "PASS"
+    speed = {phase: speed_result([[r[phase] for r in triplet] for triplet in rounds]) for phase in ("C", "D")}
+    failed = archive_state == "FAIL" or any(row["state"] == "FAIL" for row in speed.values())
+    receipt = {"level": level, "control": case, "base": args.base_sha, "head": args.head_sha,
+               "archive_sizes": archive_sizes, "archive_sha256": digests, "archive_state": archive_state,
+               "speed": speed, "rounds": rounds, "would_fail": failed}
+    args.output.write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    print(render([receipt]), end="")
+    if case == "identical":
+        return int(archive_state != "PASS" or failed)
+    if case == "slow-d":
+        return int(archive_state != "PASS" or speed["D"]["state"] != "FAIL")
+    if case == "archive-change":
+        return int(archive_state != "FAIL")
+    return int(failed)
+
+
+def render(rows):
+    lines = ["| Level | Archive B, base → PR | Archive | C MB/s, base → PR (paired Δ) | C A/A / limit | C | "
+             "D MB/s, base → PR (paired Δ) | D A/A / limit | D |",
+             "|---:|---:|---|---:|---:|---|---:|---:|---|"]
+    for row in sorted(rows, key=lambda row: row["level"]):
+        size_a, size_h = row["archive_sizes"]
+        cells = [str(row["level"]), f"{size_a:,} → {size_h:,}", row["archive_state"]]
+        for phase in ("C", "D"):
+            data = row["speed"][phase]
+            cells.extend((f"{data['base_mb_s']:,.1f} → {data['head_mb_s']:,.1f} ({data['change']:+.2%})",
+                          f"{data['aa']:.2%} / {data['limit']:.2%}", data["state"]))
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def summarize(args):
+    files = sorted(args.input.glob("perfguard-*/perfguard-result.json"))
+    rows = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+    production = [row for row in rows if row["control"] is None]
+    controls = {row["control"]: row for row in rows if row["control"]}
+    control_failures = 0
+    print("## Performance guard\n")
+    if production:
+        print(render(production))
+    for case in CONTROLS:
+        if case in controls:
+            row = controls[case]
+            expected = {"identical": not row["would_fail"] and row["archive_state"] == "PASS",
+                        "slow-d": row["speed"]["D"]["state"] == "FAIL" and row["archive_state"] == "PASS",
+                        "archive-change": row["archive_state"] == "FAIL"}[case]
+            control_failures += not expected
+            print(f"- Control `{case}`: {'PASS' if expected else 'FAIL'}")
+    expected_levels = () if args.controls_only else LEVELS
+    return int(tuple(sorted(r["level"] for r in production)) != expected_levels
+               or tuple(sorted(controls)) != tuple(sorted(CONTROLS))
+               or control_failures or any(row["would_fail"] for row in production))
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    modes = cli.add_subparsers(dest="mode", required=True)
+    run = modes.add_parser("measure")
+    for name in ("base", "head", "input", "work", "output", "event"):
+        run.add_argument(f"--{name}", type=Path, required=True)
+    run.add_argument("--level", type=int, choices=LEVELS, required=True)
+    run.add_argument("--control", choices=CONTROLS)
+    run.add_argument("--declared", default="")
+    run.add_argument("--base-sha", required=True)
+    run.add_argument("--head-sha", required=True)
+    report = modes.add_parser("summarize")
+    report.add_argument("input", type=Path)
+    report.add_argument("--controls-only", action="store_true")
+    args = cli.parse_args()
+    return measure(args) if args.mode == "measure" else summarize(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

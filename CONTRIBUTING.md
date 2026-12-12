@@ -27,6 +27,12 @@ an existing level are format-level too: issue first.
 - commit subject: `area: what changed (numbers)`, e.g. `CLI d: atomic --out FILE (200/200 corrupt archives leave no
   FILE)`; the body says how it was measured and where the log is (`results/`).
 
+Performance guard pairs the PR and its `dev` merge-base on one Ubuntu x86 runner per level. Its job summary shows
+archive sizes, paired C/D changes, A/A and the failure limit. Attached receipts include archive SHA-256. For intentional
+archive changes, add a line such as `PERFGUARD-ARCHIVE-CHANGES: 1, 3` to the PR description after recording approval.
+The declaration covers the listed archive bytes. Speed and round-trip checks still apply. When an A/A gap exceeds
+5%, the affected speed comparison is reported as noisy and the archive check still runs.
+
 ## License
 
 Contributions are accepted under the MIT license of this repository (`LICENSE`). Code taken from elsewhere keeps its
