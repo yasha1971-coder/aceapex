@@ -55,7 +55,7 @@ int main() {
         }
     }
     runs++; { unsigned char z[128]; const int64_t zs = aceapex_compress(z, 0, z, sizeof z, 1, 1); if (zs != 68) bad("empty input at level 1 -> " + std::to_string(zs)); }
-    runs++; { unsigned char in[16] = {0}, z[256]; const int64_t zs = aceapex_compress(in, 16, z, sizeof z, 10, 1); if (zs <= 0 || z[8] != 2) bad("level 10 is not the default profile"); }   // 10 (2.7.x: 20): the default encoder
+    runs++; { unsigned char in[16] = {0}, z[256]; const int64_t zs = aceapex_compress(in, 16, z, sizeof z, 15, 1); if (zs <= 0 || z[8] != 2) bad("level 15 is not the default profile"); }   // 15 (2.7.x: 5): an unlisted level falls back to the default encoder (10 and 20 are the PARSE-1 fast levels since PARSE-EMBED-1)
     printf("head_fast_api\t%s\t%d/%d checks: levels 1..9 x 4 inputs x 14 sizes through aceapex_compress / decompress_mt (1, 2, default threads), regions, 200 ranges, decode_streams refused, truncation refused%s%s\n",
            fails ? "fail" : "pass", runs - fails, runs, fails ? "; first: " : "", first.c_str());
     return fails ? 1 : 0;
