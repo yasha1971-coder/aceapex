@@ -17,6 +17,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 - **Unlisted levels:** until now every level the library does not list (10, 15-20, 24 and above) silently wrote the default
   profile; level 10 now writes the fast profile (PARSE-1), the others still fall back to the default profile. A 2.7.x
   level 20 (the default profile) therefore no longer writes the bytes of 2.8.x level 10.
+- **Level 22 (BWT) compresses faster, same bytes (SWIFT-22):** the two entropy coders of a block (V3 and QFCdf) share one
+  preprocess and one libsais BWT per filter instead of running them twice, and an E8E9 candidate that changed nothing is
+  skipped (its frame would equal Plain's and the tie rule keeps Plain). The selection rule is unchanged: archives are those of
+  2.8.0 byte for byte (gate SWIFT22-G). Port of xqbpb bwtenc1/swift22.patch (TRINITY-BWTENC-1, same owner): silesia
+  compression 4.16 -> 5.84 MB/s there.
 - **CM model 3 at level 21 (V3EMBED-1):** level 21 writes model 3 = xqbpb core0 rev 66 (tag model-v3-r66, MIT, same owner),
   verbatim in `src/ax_cm_model_v3.h` with a contract section (`src/ax_cm_contract_r66.inc`: bounded copies of every inverse
   transform and of rev 59's ELF section grouping; model flags passed per block, no global written, so blocks code on several

@@ -194,19 +194,18 @@ bool entropy_decode(const Bytes& payload,Entropy entropy,std::uint32_t n,
                                                            QfRankSuffix::UniformFrom6,output,error);
 }
 
-bool candidate(const Bytes& original,Entropy entropy,Filter filter,
-               std::uint32_t original_crc,Bytes& frame,CandidateStats& stats) {
+// TRINITY-BWTENC-1: candidate() split in two - prepare (preprocess + libsais forward, independent of the entropy coder) and finish
+// (entropy encode + frame) - so the two entropy coders of enc_block share one preprocess and one BWT per filter. Same bytes.
+bool prepare(const Bytes& original,Filter filter,crown2h23::Bytes& preprocessed,crown2::LibraryBwtImage& image,
+             std::uint32_t& m,CandidateStats& stats,bool skip_identity=false) {
     stats.filter=filter;
     stats.state=CandidateState::Inapplicable;
     stats.trans_n=0;
     stats.packet_bytes=0;
     std::string detail;
-    Bytes preprocessed;
     const bool transformed=transform(original,filter,preprocessed,detail);
     if (!transformed) {
         if (filter==Filter::Dictionary && detail.empty()) return false;
-        // The preprocessing API reports this precise mechanical size cap
-        // while building the candidate, before returning a too-large vector.
         if (filter==Filter::Dictionary && detail=="preprocess output exceeds format bound") {
             stats.state=CandidateState::OutputCap;
             return false;
@@ -217,13 +216,22 @@ bool candidate(const Bytes& original,Entropy entropy,Filter filter,
         stats.state=CandidateState::OutputCap;
         return false;
     }
-    const auto m=static_cast<std::uint32_t>(preprocessed.size());
+    // TRINITY-BWTENC-1: an E8E9 transform that changed nothing gives the Plain candidate's frame with a higher filter id, which
+    // the tie rule never picks over Plain - skip its BWT and entropy encodes (same archive bytes)
+    if (skip_identity && preprocessed==original) return false;
+    m=static_cast<std::uint32_t>(preprocessed.size());
     const auto r=sampling(m);
-    crown2::LibraryBwtImage image;
     const bool bwt_ok=crown2::library_bwt_encode(preprocessed,r,image,detail);
     if (!bwt_ok) throw Invalid("full archive libsais forward failed: "+detail);
     require(image.n==m && image.r==r && image.bwt.size()==m && image.indexes.size()<=MaxIndexes,
             "full archive libsais forward metadata differs");
+    return true;
+}
+
+bool finish(const Bytes& original,Entropy entropy,Filter filter,std::uint32_t original_crc,
+            const crown2::LibraryBwtImage& image,std::uint32_t m,Bytes& frame,CandidateStats& stats) {
+    std::string detail;
+    const auto r=image.r;
     Bytes payload;
     const bool entropy_ok=entropy_encode(image.bwt,entropy,payload,detail);
     if (!entropy_ok) throw Invalid("full archive entropy encode failed: "+detail);
@@ -257,6 +265,13 @@ bool candidate(const Bytes& original,Entropy entropy,Filter filter,
     stats.packet_bytes=static_cast<std::uint32_t>(frame_n);
     frame.swap(encoded);
     return true;
+}
+
+bool candidate(const Bytes& original,Entropy entropy,Filter filter,
+               std::uint32_t original_crc,Bytes& frame,CandidateStats& stats) {
+    Bytes preprocessed; crown2::LibraryBwtImage image; std::uint32_t m=0;
+    if (!prepare(original,filter,preprocessed,image,m,stats)) return false;
+    return finish(original,entropy,filter,original_crc,image,m,frame,stats);
 }
 
 void check_encode(const Bytes& input,Entropy entropy,const Bytes& frame) {
@@ -297,6 +312,36 @@ bool encode(const Bytes& input,Entropy entropy,Bytes& frame,
         require(have_best,"full archive encoder has no representable candidate");
         frame.swap(best);
         choice=std::move(selected);
+        return true;
+    } catch (const Invalid& invalid) {error=invalid.what();}
+      catch (const std::bad_alloc&) {error="full archive encode allocation failed";}
+      catch (const std::length_error&) {error="full archive encode allocation length invalid";}
+    return false;
+}
+
+// TRINITY-BWTENC-1: both entropy coders over one preprocess + one BWT per filter; each coder's selection exactly as encode()
+bool encode_pair(const Bytes& input,const Entropy* ent,int ne,Bytes* frames,ArchiveChoice* choices,std::string& error) {
+    error.clear();
+    try {
+        for (int e=0;e<ne;++e) check_encode(input,ent[e],frames[e]);
+        const auto original_crc=crc32c(input);
+        std::vector<ArchiveChoice> sel(ne); std::vector<Bytes> best(ne); std::vector<bool> have(ne,false);
+        for (int e=0;e<ne;++e) { sel[e].entropy=ent[e]; sel[e].orig_n=static_cast<std::uint32_t>(input.size()); }
+        for (const auto filter:Filters) {
+            CandidateStats base; Bytes preprocessed; crown2::LibraryBwtImage image; std::uint32_t m=0;
+            const bool applicable=prepare(input,filter,preprocessed,image,m,base,filter==Filter::E8E9);
+            for (int e=0;e<ne;++e) {
+                CandidateStats stats=base; Bytes encoded;
+                const bool ok=applicable && finish(input,ent[e],filter,original_crc,image,m,encoded,stats);
+                sel[e].candidates.push_back(stats);
+                if (!ok) continue;
+                if (!have[e] || encoded.size()<best[e].size() ||
+                    (encoded.size()==best[e].size() && static_cast<std::uint32_t>(filter)<static_cast<std::uint32_t>(sel[e].filter))) {
+                    have[e]=true; sel[e].filter=filter; sel[e].trans_n=stats.trans_n; sel[e].packet_bytes=stats.packet_bytes; best[e].swap(encoded);
+                }
+            }
+        }
+        for (int e=0;e<ne;++e) { require(have[e],"full archive encoder has no representable candidate"); frames[e].swap(best[e]); choices[e]=std::move(sel[e]); }
         return true;
     } catch (const Invalid& invalid) {error=invalid.what();}
       catch (const std::bad_alloc&) {error="full archive encode allocation failed";}
