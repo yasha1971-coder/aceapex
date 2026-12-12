@@ -25,6 +25,12 @@
 #endif
 #ifndef _WIN32
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <sys/vfs.h>   // fstatfs: tmpfs detection (CLI-MT-1)
+#endif
+#ifndef _WIN32
+#include <signal.h>
+#endif
 #include <sys/types.h>
 #endif
 #ifdef _WIN32
@@ -2331,6 +2337,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
 // orig_size, offset 12 in every profile) is above N bytes before anything is allocated or written. The size is the
 // archive's own claim: 64 bytes of block table can declare 64 MiB.
 static uint64_t g_max_out = 0;
+static bool g_out_regular = false;   // set by ax_cli_decompress_file: out_path is our temporary regular file
 static bool ax_cli_out_ok(uint64_t orig) {
     if (!g_max_out || orig <= g_max_out) return true;
     fprintf(stderr, "Declared size %llu B above --max-out %llu B: not decoded\n", (unsigned long long)orig, (unsigned long long)g_max_out);
@@ -2373,7 +2380,7 @@ static int ax_cli_decompress_file(const char* in_path, const char* out_path, int
 #endif
     char tmp[4096];
     if (snprintf(tmp, sizeof tmp, "%s.aceapex-tmp.%ld", out_path, pid) >= (int)sizeof tmp) { fprintf(stderr,"Output path too long: %s\n",out_path); return 1; }
-    const int rc = do_decompress(in_path, tmp, threads);
+    g_out_regular = true; const int rc = do_decompress(in_path, tmp, threads); g_out_regular = false;
     if (rc == 0) {
 #ifdef _WIN32
         remove(out_path);                                    // rename() does not replace an existing file there
@@ -2386,6 +2393,88 @@ static int ax_cli_decompress_file(const char* in_path, const char* out_path, int
     return 1;
 }
 #endif
+// ---- file -> file at several threads (CLI-MT-1, 2.8.x) ---------------------------------------------------------------
+// The archive is mapped read-only instead of read by one fread (a copy on one thread before the decode starts). With 2 or
+// more decode threads the original is decoded straight into a shared mapping of the output file (the temporary file of
+// ax_cli_decompress_file): the page-cache pages are filled by the decode threads in parallel, no buffer and no fwrite on one
+// thread after it. pwrite of block ranges from the threads was measured first and does not scale: tmpfs and ext4 serialise
+// buffered writes to one file on the inode lock (ace-core 09.12: 212 MB from 1/4/16 threads 56/57/63 ms on tmpfs, against
+// 116/39/26 ms through a shared mapping; yasha-context ACEAPEX/climt/). One thread keeps malloc + fwrite (a 4-KiB fault per
+// page of a fresh shared mapping costs more than the copy). The space is reserved with posix_fallocate before the mapping is
+// touched, so a full disk is an error code, not a SIGBUS; any failure (no space, a file-size limit, a filesystem without
+// fallocate, Windows, an output that is not a regular file) falls back to malloc + fwrite with its checks (CLI-WRITE-1).
+// The file is still renamed into place only after the XXH3 of the mapped bytes matched the header.
+struct AxInMap { const uint8_t* p = nullptr; size_t n = 0; void* map = nullptr; uint8_t* heap = nullptr; };
+// the whole input file: mapped when possible, else (unless map_only) read into a heap buffer; false when it cannot be read
+static bool ax_in_load(const char* path, AxInMap& m, bool map_only = false) {
+#ifndef _WIN32
+    { int fd = open(path, O_RDONLY | O_BINARY); struct stat st;
+      if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+          void* q = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+          if (q != MAP_FAILED) { close(fd); m.map = q; m.p = (const uint8_t*)q; m.n = (size_t)st.st_size; return true; } }
+      if (fd >= 0) close(fd); }
+#endif
+    if (map_only) return false;
+    FILE* f = fopen(path, "rb"); if (!f) return false;
+    fseek(f, 0, SEEK_END); const long fsz = ftell(f); fseek(f, 0, SEEK_SET);
+    if (fsz < 0) { fclose(f); return false; }
+    m.heap = (uint8_t*)malloc(fsz ? (size_t)fsz : 1); m.n = (size_t)fsz;
+    const bool ok = m.heap && fread(m.heap, 1, m.n, f) == m.n; fclose(f);
+    if (!ok) { free(m.heap); m.heap = nullptr; return false; }
+    m.p = m.heap; return true;
+}
+static void ax_in_free(AxInMap& m) {
+#ifndef _WIN32
+    if (m.map) munmap(m.map, m.n);
+#endif
+    free(m.heap); m = AxInMap();
+}
+// the output: a shared mapping of out_path (T >= 2, a regular temporary file, space reserved) or nullptr (use a buffer + fwrite).
+// Space: posix_fallocate, except on tmpfs, where it allocates and zeroes every page on one thread (212 MB: 42 ms on ace-core,
+// most of the gain; ext4 0.1 ms) - there ftruncate only. While the mapping is in use a SIGBUS (tmpfs full under the decode,
+// the archive file truncated under its mapping) ends the process with a message, the temporary file removed and exit 1
+// (async-signal-safe: write, unlink, _exit) - an error code, never a renamed partial file.
+struct AxOutMap { uint8_t* p = nullptr; size_t n = 0; int fd = -1; };
+#if defined(__linux__)   /* posix_fallocate, fstatfs; macOS and Windows keep the buffer + fwrite path */
+static char g_map_tmp[4096];
+static struct sigaction g_map_old_bus;
+static void ax_map_sigbus(int) {
+    static const char m[] = "aceapex: SIGBUS while writing the mapped output (no space on the target, or the archive changed): not written\n";
+    if (write(2, m, sizeof m - 1) < 0) {}
+    if (g_map_tmp[0]) unlink(g_map_tmp);
+    _exit(1);
+}
+#endif
+static uint8_t* ax_out_map(const char* path, size_t n, int T, AxOutMap& o) {
+#if defined(__linux__)   /* posix_fallocate, fstatfs; macOS and Windows keep the buffer + fwrite path */
+    if (T < 2 || n == 0 || !g_out_regular || ax_getenv("ACEAPEX_NO_OUT_MAP") || strlen(path) >= sizeof g_map_tmp) return nullptr;
+    const int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, 0644); if (fd < 0) return nullptr;
+    bool tmpfs = false;
+#if defined(__linux__)
+    { struct statfs sf; tmpfs = fstatfs(fd, &sf) == 0 && (unsigned long)sf.f_type == 0x01021994UL; }   // TMPFS_MAGIC
+#endif
+    if (tmpfs ? ftruncate(fd, (off_t)n) != 0 : posix_fallocate(fd, 0, (off_t)n) != 0) { if (ftruncate(fd, 0) != 0) {} close(fd); return nullptr; }
+    void* q = mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (q == MAP_FAILED) { if (ftruncate(fd, 0) != 0) {} close(fd); return nullptr; }
+    memcpy(g_map_tmp, path, strlen(path) + 1);
+    struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = ax_map_sigbus; sigemptyset(&sa.sa_mask); sigaction(SIGBUS, &sa, &g_map_old_bus);
+    o.p = (uint8_t*)q; o.n = n; o.fd = fd; return o.p;
+#else
+    (void)path; (void)n; (void)T; (void)o; return nullptr;
+#endif
+}
+// unmap and close; false when the close reports an error (the caller then fails the decode)
+static bool ax_out_unmap(AxOutMap& o) {
+#if defined(__linux__)   /* posix_fallocate, fstatfs; macOS and Windows keep the buffer + fwrite path */
+    bool ok = true;
+    if (o.p && munmap(o.p, o.n) != 0) ok = false;
+    if (o.fd >= 0 && close(o.fd) != 0) ok = false;
+    if (o.p) { sigaction(SIGBUS, &g_map_old_bus, nullptr); g_map_tmp[0] = 0; }
+    o = AxOutMap(); return ok;
+#else
+    (void)o; return true;
+#endif
+}
 static int do_decompress(const char* in_path, const char* out_path, int threads) {
     g_dec_err=0;
     double t_wall=now_sec();
@@ -2400,29 +2489,30 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     // Версия писалась с первого дня и не проверялась ни разу. Архив, созданный
     // более новым кодером, старый декодер читал как валидный и выдавал мусор:
     // при интерпретации новых битов orig_size получалось 3.4 эксабайта.
-    if (axf_is_v3((const uint8_t*)&hdr, sizeof hdr)) {   // FAST profile (2.4.0): the whole file in memory, blocks on the pool
+    if (axf_is_v3((const uint8_t*)&hdr, sizeof hdr)) {   // FAST profile (2.4.0): the archive mapped, blocks on the pool
         fprintf(stderr,"[*] Decompress: %s -> %s (fast profile)\n",in_path,out_path);
-        fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
-        if (fsz < 68) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
-        const size_t ssz = (size_t)fsz; uint8_t* arc = (uint8_t*)malloc(ssz);
-        if (!arc || fread(arc, 1, ssz, fin) != ssz) { fprintf(stderr,"Cannot read: %s\n",in_path); free(arc); fclose(fin); return 1; }
         fclose(fin);
-        axf_arc_t a; if (axf_open(arc, ssz, &a) != 0) { fprintf(stderr,"Corrupt archive (header or block table)\n"); free(arc); return 1; }
-        if (!ax_cli_out_ok(a.orig)) { free(arc); return 1; }
-        uint8_t* dst = ax_big_malloc((size_t)a.orig); if (!dst) { free(arc); return 1; }
+        AxInMap in; if (!ax_in_load(in_path, in) || in.n < 68) { fprintf(stderr,"Cannot read: %s\n",in_path); ax_in_free(in); return 1; }
+        axf_arc_t a; if (axf_open(in.p, in.n, &a) != 0) { fprintf(stderr,"Corrupt archive (header or block table)\n"); ax_in_free(in); return 1; }
+        if (!ax_cli_out_ok(a.orig)) { ax_in_free(in); return 1; }
         const int T = ax_decode_budget(threads, a.orig);
+        AxOutMap om; uint8_t* const mapped = ax_out_map(out_path, (size_t)a.orig, T, om);   // CLI-MT-1: decode into the file
+        uint8_t* dst = mapped ? mapped : ax_big_malloc((size_t)a.orig); if (!dst) { ax_in_free(in); return 1; }
         const double t0 = now_sec(); const bool ok_dec = ax_fast_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
         const uint64_t dv = OUR_CHECKSUM(dst, (size_t)a.orig), hv3 = axf_rd64(hdr.xxhash); bool ok = ok_dec && dv == hv3;
+        ax_in_free(in);
+        if (mapped) { if (!ax_out_unmap(om) && ok) { fprintf(stderr,"Cannot write: %s\n",out_path); ok = false; } }
         // 2.7.1: only a decoded, checked original. 2.8.x (CLI-WRITE-1): a failed open, short write or failed close is an error
         // (exit 1, the temporary file removed by ax_cli_decompress_file) - until 2.8.0 it was ignored: exit 0 and, on a full
         // disk, a truncated FILE renamed into place
-        if (ok) { FILE* fout = fopen(out_path, "wb"); bool wok = fout && fwrite(dst, 1, (size_t)a.orig, fout) == (size_t)a.orig;
+        else if (ok) { FILE* fout = fopen(out_path, "wb"); bool wok = fout && fwrite(dst, 1, (size_t)a.orig, fout) == (size_t)a.orig;
                   if (fout && fclose(fout) != 0) wok = false;
                   if (!wok) { fprintf(stderr,"Cannot write: %s\n",out_path); ok = false; } }
-        fprintf(stderr,"  Profile: fast (min match %u), %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs, algorithmic)\n  Decode wall: %.2f MB/s  (%.3fs, wall clock)\n",
-                a.mm, a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time, a.orig / (now_sec() - t_wall) / 1e6, now_sec() - t_wall);
+        fprintf(stderr,"  Profile: fast (min match %u), %u blocks of %u, %d threads%s\n  Decode: %.2f MB/s  (%.3fs, algorithmic)\n  Decode wall: %.2f MB/s  (%.3fs, wall clock)\n",
+                a.mm, a.nb, a.bs, T, mapped ? ", into the mapped file" : "", a.orig / dec_time / 1e6, dec_time, a.orig / (now_sec() - t_wall) / 1e6, now_sec() - t_wall);
         if (!ok_dec) fprintf(stderr,"  Status: ❌ DECODE ERROR (corrupt block)\n"); else if (dv != hv3) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
-        free(dst); free(arc); return ok ? 0 : 1;
+        if (!mapped) free(dst);
+        return ok ? 0 : 1;
     }
     if (axb::is_v5((const uint8_t*)&hdr, sizeof hdr)) {   // BWT profile (2.8.0): the whole file in memory, blocks on the pool
         fprintf(stderr,"[*] Decompress: %s -> %s (BWT profile)\n",in_path,out_path);
@@ -2480,14 +2570,24 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     std::vector<BlockOffsets> boffs(nb);
     if (fread(boffs.data(),sizeof(BlockOffsets),nb,fin)!=nb) { fprintf(stderr,"Cannot read: %s (block table)\n",in_path); fclose(fin); return 1; }
  
-    uint8_t* zlit=(uint8_t*)malloc(hdr.zlit_sz);
-    uint8_t* zoff=(uint8_t*)malloc(hdr.zoff_sz);
-    uint8_t* zlen=(uint8_t*)malloc(hdr.zlen_sz);
-    uint8_t* zcmd=(uint8_t*)malloc(hdr.zcmd_sz);
-    if(!zlit||!zoff||!zlen||!zcmd){free(zlit);free(zoff);free(zlen);free(zcmd);fclose(fin);return 1;}
+    // CLI-MT-1: the four streams point into the mapped archive (no fread copy) when the file maps; else read as before
+    uint8_t *zlit=nullptr, *zoff=nullptr, *zlen=nullptr, *zcmd=nullptr; AxInMap zin;
+    const uint64_t zat = (uint64_t)sizeof(hdr) + (uint64_t)nb * sizeof(BlockOffsets);
+    const bool zmap = ax_in_load(in_path, zin, true) && zat <= zin.n &&
+                      (uint64_t)hdr.zlit_sz + hdr.zoff_sz + hdr.zlen_sz + hdr.zcmd_sz <= zin.n - zat;
+    auto zfree = [&] { if (zmap) ax_in_free(zin); else { free(zlit); free(zoff); free(zlen); free(zcmd); } zlit = zoff = zlen = zcmd = nullptr; };
+    if (zmap) { uint8_t* b = (uint8_t*)zin.p + zat; zlit = b; zoff = zlit + hdr.zlit_sz; zlen = zoff + hdr.zoff_sz; zcmd = zlen + hdr.zlen_sz; }
+    else {
+    ax_in_free(zin);
+    zlit=(uint8_t*)malloc(hdr.zlit_sz);
+    zoff=(uint8_t*)malloc(hdr.zoff_sz);
+    zlen=(uint8_t*)malloc(hdr.zlen_sz);
+    zcmd=(uint8_t*)malloc(hdr.zcmd_sz);
+    if(!zlit||!zoff||!zlen||!zcmd){zfree();fclose(fin);return 1;}
     if (fread(zlit,1,hdr.zlit_sz,fin)!=hdr.zlit_sz || fread(zoff,1,hdr.zoff_sz,fin)!=hdr.zoff_sz ||
         fread(zlen,1,hdr.zlen_sz,fin)!=hdr.zlen_sz || fread(zcmd,1,hdr.zcmd_sz,fin)!=hdr.zcmd_sz) {
-        fprintf(stderr,"Cannot read: %s (streams)\n",in_path); free(zlit);free(zoff);free(zlen);free(zcmd); fclose(fin); return 1; }
+        fprintf(stderr,"Cannot read: %s (streams)\n",in_path); zfree(); fclose(fin); return 1; }
+    }
     fclose(fin);
  
     // Stream headers come from the file: a corrupted length would malloc() garbage.
@@ -2498,7 +2598,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     if (!ax_fse_check(zoff,hdr.zoff_sz,&off_sz) || !ax_fse_check(zlen,hdr.zlen_sz,&len_sz) ||
         !ax_fse_check(zcmd,hdr.zcmd_sz,&cmd_sz)) {
         fprintf(stderr,"Corrupt archive (token stream table)\n");
-        free(zlit);free(zoff);free(zlen);free(zcmd); return 1; }
+        zfree(); return 1; }
     // Bound decoded stream sizes. NOT by orig_size: on tiny inputs the command
     // stream legitimately exceeds the payload (format overhead > data). Bound by a
     // generous multiple of orig_size plus a floor, which still rejects the garbage
@@ -2507,16 +2607,16 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         uint64_t cap = hdr.orig_size * 4 + ((uint64_t)1 << 20);
         if (off_sz > cap || len_sz > cap || cmd_sz > cap) {
             fprintf(stderr,"Corrupt archive (stream size)\n");
-            free(zlit);free(zoff);free(zlen);free(zcmd); return 1; }
+            zfree(); return 1; }
         // the literal stream decodes to at most the original (as the API, 2.6.4; until 2.6.3 the CLI allocated what the
         // literal header declared)
         if (ax_lit_decoded_size(zlit,hdr.zlit_sz) > hdr.orig_size) {
             fprintf(stderr,"Corrupt archive (literal stream size)\n");
-            free(zlit);free(zoff);free(zlen);free(zcmd); return 1; }
+            zfree(); return 1; }
         // the block slices before the streams are allocated (2.6.4; checked again after decoding)
         if (!ax_boffs_ok(boffs.data(), nb, ax_lit_decoded_size(zlit,hdr.zlit_sz), off_sz, len_sz, cmd_sz, hdr.block_size)) {
             fprintf(stderr,"Corrupt archive (block offsets)\n");
-            free(zlit);free(zoff);free(zlen);free(zcmd); return 1; }
+            zfree(); return 1; }
     }
  
     double dec_time=now_sec();
@@ -2526,7 +2626,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     uint8_t* off=(uint8_t*)malloc(off_sz);
     uint8_t* len=(uint8_t*)malloc(len_sz);
     uint8_t* cmd=(uint8_t*)malloc(cmd_sz);
-    if(!off||!len||!cmd){free(off);free(len);free(cmd);free(zlit);free(zoff);free(zlen);free(zcmd);return 1;}
+    if(!off||!len||!cmd){free(off);free(len);free(cmd);zfree();return 1;}
     // One thread budget for the whole entropy phase: the literal stream gets lit_t
     // lanes, the three token streams share one pool of tok_t workers (ADR-014).
     int lit_t, tok_t; ax_entropy_split(ax_lit_decoded_size(zlit,hdr.zlit_sz), off_sz+len_sz+cmd_sz, threads>0?threads:8, lit_t, tok_t);
@@ -2538,18 +2638,20 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     if (threads == 1) { litfn(&larg); fse_multi_decomp(fst,3,1); }
     else { AxThreads lt(1); lt.spawn(0,litfn,&larg);
            fse_multi_decomp(fst,3,tok_t); lt.join(); }
-    if(!lit){free(off);free(len);free(cmd);free(zlit);free(zoff);free(zlen);free(zcmd);return 1;}
+    if(!lit){free(off);free(len);free(cmd);zfree();return 1;}
     // Четыре потока формата (lit, off, len, cmd) распаковываются одновременно
     // в pthread выше; раздельного времени у них нет, и печатать две одинаковые
     // строки — вводить в заблуждение. Одно число: время самого долгого.
     double t_fse=now_sec()-t_lit;
-    free(zlit); free(zoff); free(zlen); free(zcmd);
+    zfree();
     // Выходной буфер большой, и его первое касание внутри parallel_decode
     // даёт 156 000 page fault на 254 MB. Просим huge pages: 94 000 вместо
     // 156 000, и главное — разброс wall падает со 182 до 9 единиц.
     // THP на этой машине в режиме madvise, поэтому просить обязательно.
     uint8_t* dst=nullptr;
-    {
+    AxOutMap om; uint8_t* const mapped = ax_out_map(out_path, (size_t)hdr.orig_size, threads, om);   // CLI-MT-1: decode into the file
+    if (mapped) dst = mapped;
+    else {
         size_t align = 2u<<20, sz = (hdr.orig_size + align - 1) & ~(align - 1);
 #ifndef _WIN32
         if (posix_memalign((void**)&dst, align, sz) != 0) dst = nullptr;
@@ -2563,7 +2665,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     // Last barrier: every block's slice must lie inside its decoded stream.
     if (!ax_boffs_ok(boffs.data(), nb, lit_sz, off_sz, len_sz, cmd_sz, hdr.block_size)) {
         fprintf(stderr,"Corrupt archive (block offsets)\n");
-        free(lit);free(off);free(len);free(cmd);free(dst); return 1; }
+        free(lit);free(off);free(len);free(cmd); if (mapped) ax_out_unmap(om); else free(dst); return 1; }
     // ACEAPEX_DUMP=1: write streams.bin (header, block table, decoded lit/off/len/cmd) for
     // the GPU harnesses (e2e_full.cu and kin); same layout the depth tool has written since v2.
     if(ax_getenv("ACEAPEX_DUMP")){
@@ -2581,7 +2683,8 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     bool ok=(dv==hv3) && !g_dec_err;
     // 2.7.1 (LZ-TINY-1): written only when every block decoded and the hash matched - until 2.7.0 the output went to the
     // file first (a 6.5 KB archive of failed blocks wrote 6.7 GB to the temporary file, then removed it)
-    if (ok) { FILE* fout=fopen(out_path,"wb");
+    if (mapped) { if (!ax_out_unmap(om) && ok) { fprintf(stderr,"Cannot write: %s\n",out_path); ok=false; } }
+    else if (ok) { FILE* fout=fopen(out_path,"wb");
         if (!fout || fwrite(dst,1,hdr.orig_size,fout)!=hdr.orig_size) { fprintf(stderr,"Cannot write: %s\n",out_path); ok=false; }
         if (fout && fclose(fout) != 0 && ok) { fprintf(stderr,"Cannot write: %s (close)\n",out_path); ok=false; } }   // 2.8.x (CLI-WRITE-1): a failed close (delayed write error) is an error
     double wall=now_sec()-t_wall;
@@ -2590,7 +2693,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
     if(g_dec_err){ ok=false; fprintf(stderr,"  Status: ❌ DECODE ERROR (zstd frame)\n"); }
     else if(!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
  
-    free(lit); free(off); free(len); free(cmd); free(dst);
+    free(lit); free(off); free(len); free(cmd); if (!mapped) free(dst);
     return ok?0:1;
 }
  

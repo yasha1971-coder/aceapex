@@ -47,6 +47,12 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   block; the bytes are those of `axf_dec_block`, which the C99 and Python readers, other CPUs and `ACEAPEX_FAST_DEC=scalar`
   (CLI) use. Claims `head_fastp4_*` (round trip, pinned level-9 bytes, scalar = default decode, differential fuzzing of
   both group paths against `axf_dec_block` under ASan/UBSan with a negative control).
+- **CLI file → file at several threads (CLI-MT-1):** `aceapex d --out FILE` maps the archive instead of reading it with one
+  `fread`. On Linux with 2 or more decode threads it decodes straight into a shared mapping of the output (temporary) file
+  instead of a buffer written by one `fwrite`. Space is reserved with `posix_fallocate`, except on tmpfs (ftruncate; a
+  SIGBUS there removes the temporary file and exits 1). The file is still renamed only after the XXH3 matched. One thread,
+  macOS and Windows keep the buffer path. pwrite of block ranges from the threads was measured first and does not scale
+  (the inode lock serialises buffered writes to one file).
 
 ## v2.8.0 — 2026-12-11
 
