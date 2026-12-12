@@ -13,6 +13,8 @@
 //     7        8      optimal parse                   41.8 %
 //     8        5      optimal parse                   39.2 %
 //     9        5      optimal + distance tiers        42.5 %  (FASTP4, 2.8.x: enc_p4 below; matches <= 32 B, decoder A)
+//    10       16      PARSE-1 optimal, lambda 14      58.0 %  (enc_parse1 below; level 1's format and decoder, fewer tokens)
+//   (fast level 10 is the library's public level 10, ax_fast_glue.h; a level-3 counterpart was measured and not taken, 11.12)
 //
 // Level 1 uses enc_sparse (below): probes every 3 bytes, table positions every 2nd (coprime strides), backward extension;
 // results/hwenc2-2026-10-28-8201fb2.log: silesia 61.21 % at 482 MB/s against the greedy + lazy parse's 61.35 % at 25.8 MB/s,
@@ -34,12 +36,18 @@ enum : uint32_t { LL_EXT = 63, ML_EXT = 63, D_MAX = (1u << 20) - 1, WIN = AXF_BL
 static const double LAMBDA = 2.0;        // optimal parse: decode cost of a token, in bytes
 static const int    DEPTH_GREEDY = 64, DEPTH_OPT = 512;
 
-struct Params { uint32_t mm; int depth; bool lazy, optimal, p4; };
-// fast-profile level 1..9 -> parameters; 0 = unknown level. Level 9 (FASTP4) = the level-8 parse re-solved by enc_p4.
+struct Params { uint32_t mm = 0; int depth = 0; bool lazy = false, optimal = false, p4 = false, p1 = false; double lambda = 0; uint32_t split = 0; };
+// fast-profile level 1..11 -> parameters; 0 = unknown level. Level 9 (FASTP4) = the level-8 parse re-solved by enc_p4.
+// Level 10 (PARSE-1, TRINITY 11.12.2026): enc_parse1 with level 1's minimum match, lambda 14 and split as chosen on DEV-2 before
+// silesia (xqbpb parse1/CHOICE_L1.md). The same parse at level 3's minimum match was not taken (word of Yakiv 11.12: lambda 3
+// decoded slower than level 3; lambda 5 was chosen on silesia and on DEV-2 + HOLD-2 wrote more than level 3).
 static inline bool level_params(int level, Params& p) {
-    static const uint32_t MM[9] = {16, 12, 8, 5, 16, 12, 8, 5, 5};
-    if (level < 1 || level > 9) return false;
-    p.mm = MM[level - 1]; p.optimal = level >= 5; p.lazy = true; p.depth = p.optimal ? DEPTH_OPT : DEPTH_GREEDY; p.p4 = level == 9;
+    static const uint32_t MM[10] = {16, 12, 8, 5, 16, 12, 8, 5, 5, 16};
+    if (level < 1 || level > 10) return false;
+    // 9 keeps optimal = true: enc_p4 runs opt_parse at its depth (512); 5..8 only would drop 9 to depth 64 (G1(c) caught it, 11.12)
+    p.mm = MM[level - 1]; p.optimal = level >= 5 && level <= 9; p.lazy = true; p.p4 = level == 9; p.p1 = level == 10;
+    p.depth = (p.optimal || p.p1) ? DEPTH_OPT : DEPTH_GREEDY;
+    p.lambda = level == 10 ? 14.0 : LAMBDA; p.split = level == 10 ? 2 * AXF_COPY : 0;
     return true;
 }
 // bytes a block of n input bytes can take in the worst case. Every token carries a match of at least mm >= 4 bytes, so
@@ -428,8 +436,72 @@ static size_t enc_p4(const uint8_t* in, uint32_t n32, uint8_t* out, const Params
     return o.write(out, (uint32_t)(n - last));
 }
 
+// PARSE-1 (fast levels 10, 11; TRINITY-PARSE-1, xqbpb parse1/axfopt.cpp 8de7711 - the same owner; written here for this
+// header, same bytes): opt_parse's match finder with the match length read to its last byte, then a forward DP whose price
+// is the block's real size plus lambda per token - a literal costs 1 byte and 1 more where its run reaches 63 + 255 k (the
+// run's extension), a token 4 bytes + lambda, an escaped match its extension bytes. Matches of AXF_COPY+1 .. P.split bytes
+// are written as two tokens of <= AXF_COPY (same distance, the second without literals), as level 1's encoder writes them, so
+// the decoder keeps its branch-free path; they are priced as two tokens. Every token still carries >= mm bytes.
+static inline uint32_t match_len_full(const uint8_t* in, uint32_t a, uint32_t b, uint32_t lim) {
+    uint32_t l = 4;
+    while (l + 8 <= lim) { const uint64_t x = rd64(in + a + l) ^ rd64(in + b + l); if (x) return l + (ctz64(x) >> 3); l += 8; }
+    while (l < lim && in[a + l] == in[b + l]) l++;
+    return l > lim ? lim : l;
+}
+static size_t enc_parse1(const uint8_t* in, uint32_t n, uint8_t* out, const Params& P, Enc& e) {
+    const uint32_t HB = 16, HN = 1u << HB, mm = P.mm, COPY = AXF_COPY, SPLIT = P.split; const double lambda = P.lambda;
+    e.head.assign(HN, 0xffffffffu); e.chain.assign(n + 1, 0xffffffffu); e.bl.assign(n + 1, 0); e.bd.assign(n + 1, 0);
+    auto H = [&](uint32_t p) { return (rd32(in + p) * 0x9E3779B1u) >> (32 - HB); };
+    const uint32_t lastp = n > 12 ? n - 12 : 0, NICE = 256, LONG = 4096;
+    for (uint32_t pos = 0; pos < lastp; pos++) {
+        const uint32_t h = H(pos); uint32_t cand = e.head[h], best = 0, bdist = 0; int dep = P.depth; const uint32_t lim = n - pos - 8;
+        while (cand != 0xffffffffu && dep-- > 0) {
+            const uint32_t d = pos - cand; if (d > D_MAX + AXF_MIN_DIST) break;
+            if (d >= AXF_MIN_DIST && rd32(in + cand) == rd32(in + pos)) {
+                const uint32_t l = match_len_full(in, pos, cand, lim);
+                if (l > best) { best = l; bdist = d; if (l >= NICE) break; }
+            }
+            cand = e.chain[cand];
+        }
+        e.chain[pos] = e.head[h]; e.head[h] = pos;
+        if (best >= mm) { e.bl[pos] = best; e.bd[pos] = bdist; }
+        if (best >= LONG) { const uint32_t skip = best - LONG; for (uint32_t k = 1; k <= skip && pos + k < lastp; k++) { e.bl[pos + k] = best - k; e.bd[pos + k] = bdist; } pos += skip; }
+    }
+    std::vector<double>& pr = e.price; std::vector<uint32_t>& from = e.from; std::vector<uint32_t>& ml = e.mlen; std::vector<uint32_t>& md = e.mdist;
+    std::vector<uint32_t>& run = e.stab;   // literal-run length ending at each position (0 after a match)
+    pr.assign(n + 1, 1e300); from.assign(n + 1, 0); ml.assign(n + 1, 0); md.assign(n + 1, 0); run.assign(n + 1, 0); pr[0] = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const double pi = pr[i]; if (pi >= 1e299) continue;
+        { const uint32_t r = run[i] + 1; const double c = pi + 1.0 + ((r >= LL_EXT && (r - LL_EXT) % 255 == 0) ? 1.0 : 0.0);
+          if (c < pr[i + 1]) { pr[i + 1] = c; from[i + 1] = i; ml[i + 1] = 0; run[i + 1] = r; } }
+        const uint32_t L = e.bl[i]; if (!L) continue;
+        const double c = pi + 4.0 + lambda;
+        const uint32_t top = L < COPY ? L : COPY;
+        for (uint32_t l = mm; l <= top; l++) { const uint32_t j = i + l; if (c < pr[j]) { pr[j] = c; from[j] = i; ml[j] = l; md[j] = e.bd[i]; run[j] = 0; } }
+        if (L > COPY && L <= SPLIT) { const double cs = c + 4.0 + lambda;
+            for (uint32_t l = COPY + 1; l <= L; l++) { const uint32_t j = i + l; if (cs < pr[j]) { pr[j] = cs; from[j] = i; ml[j] = l; md[j] = e.bd[i]; run[j] = 0; } } }
+        if (L > COPY && L > SPLIT) { const uint32_t j = i + L; const double ce = c + (double)((L - COPY - 1) / 255 + 1);
+            if (ce < pr[j]) { pr[j] = ce; from[j] = i; ml[j] = L; md[j] = e.bd[i]; run[j] = 0; } }
+    }
+    std::vector<uint32_t>& ms = e.ms; std::vector<uint32_t>& mls = e.ml; std::vector<uint32_t>& mds = e.md;
+    ms.clear(); mls.clear(); mds.clear();
+    for (uint32_t j = n; j > 0; ) { const uint32_t i = from[j]; if (ml[j]) { ms.push_back(i); mls.push_back(ml[j]); mds.push_back(md[j]); } j = i; }
+    Out o; o.lit.reserve(n); o.tok.reserve(ms.size() + 1); uint32_t anchor = 0;
+    for (size_t k = ms.size(); k-- > 0; ) {
+        const uint32_t st = ms[k], l = mls[k], d = mds[k];
+        o.lit.insert(o.lit.end(), in + anchor, in + st);
+        if (l > COPY && l <= SPLIT) { const uint32_t piece = l - COPY < mm ? l - mm : COPY;
+            o.put(st - anchor, piece, d, mm); o.put(0, l - piece, d, mm); }
+        else o.put(st - anchor, l, d, mm);
+        anchor = st + l;
+    }
+    o.lit.insert(o.lit.end(), in + anchor, in + n);
+    return o.write(out, n - anchor);
+}
+
 // one block -> out (at least enc_bound(n, P.mm) bytes); returns the block's size, pad included
 static size_t enc_block(const uint8_t* in, uint32_t n, uint8_t* out, const Params& P, Enc& e) {
+    if (P.p1) return enc_parse1(in, n, out, P, e);
     if (P.p4) return enc_p4(in, n, out, P, e);
     if (!P.optimal && P.mm == 16) return enc_sparse(in, n, out, P, e);
     Out o; o.lit.reserve(n); o.tok.reserve(n / 8 + 1);
