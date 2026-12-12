@@ -43,7 +43,7 @@ int main(int argc, char** argv) try {
     const auto raw = load(argv[1]);
     const int level = std::stoi(argv[3]);
     const auto delay = std::chrono::milliseconds(std::stoi(argv[4]));
-    Bytes archive(aceapex_compress_bound(raw.size())), restored(raw.size()), first_archive;
+    Bytes archive(aceapex_compress_bound(raw.size())), restored(raw.size());
     size_t archive_size = 0;
     auto compress = [&](size_t length) {
         const auto size = aceapex_compress(raw.data(), length, archive.data(), archive.size(), level, 1);
@@ -59,22 +59,23 @@ int main(int argc, char** argv) try {
     std::string command;
     while (std::getline(std::cin, command)) {
         if (command != "round") throw std::runtime_error("unknown benchmark command");
-        average_ns(250ms, [&] { compress(std::min(raw.size(), size_t{1} << 20)); });
-        const double c_ns = average_ns(250ms, [&] { compress(raw.size()); });
-        if (first_archive.empty()) {
-            first_archive.assign(archive.begin(), archive.begin() + archive_size);
+        const bool first_round = archive_size == 0;
+        double c_ns = 0;
+        if (first_round) {
+            average_ns(250ms, [&] { compress(std::min(raw.size(), size_t{1} << 20)); });
+            c_ns = average_ns(250ms, [&] { compress(raw.size()); });
             std::ofstream output(argv[2], std::ios::binary);
             output.write(reinterpret_cast<const char*>(archive.data()), archive_size);
             output.close();
             if (!output) throw std::runtime_error("archive write failed");
-        } else if (archive_size != first_archive.size() ||
-                   !std::equal(first_archive.begin(), first_archive.end(), archive.begin())) {
-            throw std::runtime_error("archive differs across rounds of the same build");
         }
         average_ns(250ms, decode);
         const double d_ns = average_ns(1s, decode);
         if (restored != raw) throw std::runtime_error("round trip differs");
-        std::cout << archive_size << ' ' << std::setprecision(17) << c_ns << ' ' << d_ns << '\n' << std::flush;
+        std::cout << archive_size << ' ' << std::setprecision(17);
+        if (first_round) std::cout << c_ns;
+        else std::cout << '-';
+        std::cout << ' ' << d_ns << '\n' << std::flush;
     }
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

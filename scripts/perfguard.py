@@ -37,18 +37,24 @@ def archive_declarations(text):
     return set(levels)
 
 
-def speed_result(samples, *, gate=True):
+def speed_result(samples):
     base_rates = [(a + b) / 2 for a, _, b in samples]
     aa = median(abs(a - b) / ((a + b) / 2) for a, _, b in samples)
     change = median(new / ref - 1 for (_, new, _), ref in zip(samples, base_rates, strict=True))
-    limit = max(0.03, 2 * aa) if gate else None
-    if gate:
-        slower = change < -limit and not math.isclose(change, -limit, rel_tol=1e-12, abs_tol=1e-12)
-        state = "NOISY" if aa > 0.05 else "FAIL" if slower else "WATCH" if change < 0 else "PASS"
-    else:
-        state = "INFO"
+    limit = max(0.03, 2 * aa)
+    slower = change < -limit and not math.isclose(change, -limit, rel_tol=1e-12, abs_tol=1e-12)
+    state = "NOISY" if aa > 0.05 else "FAIL" if slower else "WATCH" if change < 0 else "PASS"
     return {"base_mb_s": median(base_rates), "head_mb_s": median(new for _, new, _ in samples),
             "change": change, "aa": aa, "limit": limit, "state": state}
+
+
+def compression_info(rounds):
+    base = [r["C"] for row in rounds for r in (row[0], row[2]) if r["C"] is not None]
+    head = [row[1]["C"] for row in rounds if row[1]["C"] is not None]
+    if len(base) != 1 or len(head) != 1:
+        raise RuntimeError("expected one full compression per build")
+    return {"base_mb_s": base[0], "head_mb_s": head[0], "change": head[0] / base[0] - 1,
+            "aa": None, "limit": None, "state": "INFO"}
 
 
 @contextmanager
@@ -74,11 +80,12 @@ def measure_round(process, input_bytes):
     response = process.stdout.readline().split()
     if len(response) != 3:
         raise RuntimeError("benchmark worker returned no timing record")
-    stored, c_ns, d_ns = int(response[0]), float(response[1]), float(response[2])
-    if stored <= 0 or not all(math.isfinite(t) and t > 0 for t in (c_ns, d_ns)):
+    stored, d_ns = int(response[0]), float(response[2])
+    c_ns = None if response[1] == "-" else float(response[1])
+    if stored <= 0 or not all(math.isfinite(t) and t > 0 for t in (c_ns, d_ns) if t is not None):
         raise RuntimeError("invalid benchmark worker timing")
     return {"stored": stored, "c_ns": c_ns, "d_ns": d_ns,
-            "C": input_bytes * 1000 / c_ns, "D": input_bytes * 1000 / d_ns}
+            "C": None if c_ns is None else input_bytes * 1000 / c_ns, "D": input_bytes * 1000 / d_ns}
 
 
 def check_profile(archive, level):
@@ -135,8 +142,7 @@ def measure(args):
     digests = [sha256(path) for path in (base_path, head_path)]
     changed = archive_sizes[0] != archive_sizes[1] or digests[0] != digests[1]
     archive_state = "DECLARED" if changed and level in declared else "FAIL" if changed else "PASS"
-    speed = {phase: speed_result([[r[phase] for r in triplet] for triplet in rounds], gate=phase == "D")
-             for phase in ("C", "D")}
+    speed = {"C": compression_info(rounds), "D": speed_result([[r["D"] for r in triplet] for triplet in rounds])}
     failed = archive_state == "FAIL" or speed["D"]["state"] == "FAIL"
     receipt = {"level": level, "control": case, "base": args.base_sha, "head": args.head_sha,
                "archive_sizes": archive_sizes, "archive_sha256": digests, "archive_state": archive_state,
@@ -153,17 +159,16 @@ def measure(args):
 
 
 def render(rows):
-    lines = ["| Level | Archive B, base → PR | Archive | C MB/s, base → PR (paired Δ) | C A/A / limit | C | "
+    lines = ["| Level | Archive B, base → PR | Archive | C MB/s, base → PR (single Δ) | C | "
              "D MB/s, base → PR (paired Δ) | D A/A / limit | D |",
-             "|---:|---:|---|---:|---:|---|---:|---:|---|"]
+             "|---:|---:|---|---:|---|---:|---:|---|"]
     for row in sorted(rows, key=lambda row: row["level"]):
         size_a, size_h = row["archive_sizes"]
         cells = [str(row["level"]), f"{size_a:,} → {size_h:,}", row["archive_state"]]
-        for phase in ("C", "D"):
-            data = row["speed"][phase]
-            limit = "—" if data["limit"] is None else f"{data['limit']:.2%}"
-            cells.extend((f"{data['base_mb_s']:,.1f} → {data['head_mb_s']:,.1f} ({data['change']:+.2%})",
-                          f"{data['aa']:.2%} / {limit}", data["state"]))
+        c, d = (row["speed"][phase] for phase in ("C", "D"))
+        cells.extend((f"{c['base_mb_s']:,.1f} → {c['head_mb_s']:,.1f} ({c['change']:+.2%})", c["state"],
+                      f"{d['base_mb_s']:,.1f} → {d['head_mb_s']:,.1f} ({d['change']:+.2%})",
+                      f"{d['aa']:.2%} / {d['limit']:.2%}", d["state"]))
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
