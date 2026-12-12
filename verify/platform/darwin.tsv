@@ -18,3 +18,6 @@ head_lz_tiny_alloc	GNU ld and glibc only: -Wl,--wrap=malloc,calloc,realloc (C99 
 head_bwt_memlimit	glibc only: verify/repro/bwt/bwt_test.cpp replaces malloc over __libc_* (<malloc.h>)
 head_bwt_memlimit_control	glibc only: as head_bwt_memlimit
 head_bwt_alloc_fail	glibc only: verify/repro/bwt/bwt_test.cpp (__libc_*)
+head_dense_memlimit	glibc only: verify/repro/dense/dense_test.cpp replaces malloc over __libc_* (<malloc.h>)
+head_dense_memlimit_control	glibc only: as head_dense_memlimit
+head_dense_alloc_fail	glibc only: verify/repro/dense/dense_test.cpp (__libc_*)

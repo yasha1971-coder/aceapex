@@ -24,6 +24,7 @@ bash scripts/fastp4_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # fast level 9 + de
 bash scripts/parse1_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # fast level 10 (PARSE-1)
 bash scripts/cm_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # CM profile, header version 4 (2.7.0, docs/CM-1.md G4)
 bash scripts/bwt_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # BWT profile, header version 5 (2.8.0, docs/FORMAT_BWT.md, BWT-1)
+bash scripts/dense_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # DENSE profile, header version 6 (2.9.x, docs/FORMAT_DENSE.md, TRINITY-DENSEL-EMBED-1)
 python3 - "$V" "$M" "$HA" "$HB" <<'PY'
 import json,sys
 d=json.load(open('results.json')); c=d.setdefault('claims',[])

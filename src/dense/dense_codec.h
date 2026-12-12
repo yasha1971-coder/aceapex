@@ -1,0 +1,288 @@
+// src/dense/dense_codec.h - the DENSE-L frame codec (docs/FORMAT_DENSE.md, frame version 1). Own code (TRINITY-DENSEL-2, -EMBED-1;
+// research tools xqbpb dense1/dh.cpp, dfilt.cpp, dhe.cpp - this is their library form, same bytes). No misa77 code.
+// A frame is the compressed form of at most 16 MiB, independent of every other frame:
+//   filters per 1 MiB chunk (none / x86 E8-E9 / byte delta 1..4, chosen by a probe on integer entropies - the same choice on every host),
+//   tokens from a table-edge optimal parse (table df1, 256 entries) over hash-chain and suffix-array (libsais, PSV / NSV) candidates,
+//   then per E block of about 256 KiB of output five Huffman-coded (or raw) streams.
+// The decoder checks every size before the write or read it guards and writes exactly n bytes (32-byte copies stay inside them).
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <queue>
+#include <utility>
+#include <vector>
+#include "libsais.h"
+
+namespace axdl {
+enum { KL = 0, KR = 1, KS = 2, KN = 3, KF = 4 };
+constexpr uint32_t MIND = 33, SUF = 32, MAXLEN = 1024, CHUNK = 1u << 20, EBLK = 256u << 10, FRAME_LOG = 24, FRAME_MAX = 1u << FRAME_LOG, HL = 11, HB = 22, CHAIN = 64;
+constexpr uint8_t FRAME_VERSION = 1, TABLE_ID = 1;
+struct Ent { uint8_t kind; uint16_t lit, len; };
+// table df1 (xqbpb dense1/table_dev2.txt, frozen on DEV-2): command byte c -> entry c
+static const Ent TAB[256] = {
+    {KL,1,0}, {KL,2,0}, {KL,4,0}, {KL,8,0}, {KL,16,0}, {KL,32,0}, {KL,64,0}, {KL,128,0}, {KR,0,64}, {KR,0,128}, {KR,0,256}, {KR,0,512}, {KR,0,1024},
+    {KN,0,4}, {KN,0,5}, {KN,0,6}, {KN,0,7}, {KN,0,8}, {KF,0,4}, {KF,0,5}, {KN,0,9}, {KF,0,7}, {KF,0,6}, {KS,0,4}, {KF,0,8}, {KF,0,9}, {KN,0,10},
+    {KN,1,4}, {KF,0,10}, {KF,1,4}, {KN,0,11}, {KF,0,11}, {KR,1,1}, {KS,0,5}, {KN,0,12}, {KF,0,12}, {KN,2,4}, {KF,1,5}, {KF,2,4}, {KN,1,5}, {KS,0,6},
+    {KF,0,13}, {KN,0,13}, {KR,1,3}, {KR,2,1}, {KS,0,7}, {KF,1,6}, {KF,3,4}, {KR,1,2}, {KF,0,14}, {KR,2,2}, {KN,0,14}, {KF,2,5}, {KN,1,6}, {KN,2,5},
+    {KN,3,4}, {KS,1,4}, {KN,1,7}, {KN,0,15}, {KR,3,1}, {KS,0,8}, {KF,0,15}, {KR,1,4}, {KN,0,16}, {KF,1,7}, {KN,0,17}, {KF,4,4}, {KF,3,5}, {KS,0,9},
+    {KN,2,6}, {KN,2,7}, {KF,0,16}, {KF,1,8}, {KR,2,3}, {KF,2,6}, {KN,0,18}, {KR,1,7}, {KN,1,8}, {KN,3,5}, {KF,1,9}, {KF,0,17}, {KS,1,5}, {KR,2,5},
+    {KS,0,10}, {KN,4,4}, {KF,5,4}, {KN,0,19}, {KR,1,5}, {KS,2,4}, {KF,0,18}, {KR,1,6}, {KR,2,6}, {KN,1,9}, {KS,0,11}, {KF,3,6}, {KS,1,6}, {KS,1,7},
+    {KF,0,19}, {KN,0,20}, {KF,6,4}, {KF,1,10}, {KS,2,6}, {KR,3,5}, {KS,0,12}, {KF,2,7}, {KR,2,4}, {KF,0,20}, {KN,0,21}, {KN,2,8}, {KN,3,6}, {KN,5,4},
+    {KR,1,9}, {KR,3,2}, {KF,7,4}, {KN,1,10}, {KF,4,5}, {KS,0,13}, {KF,1,11}, {KF,0,21}, {KS,0,14}, {KS,2,5}, {KN,0,22}, {KF,2,8}, {KF,8,4}, {KN,2,9},
+    {KS,0,15}, {KN,4,5}, {KN,1,11}, {KF,1,12}, {KF,0,22}, {KF,2,9}, {KR,2,8}, {KN,6,4}, {KN,0,23}, {KF,3,7}, {KR,4,1}, {KN,0,56}, {KF,31,4},
+    {KF,9,5}, {KS,3,4}, {KS,0,17}, {KN,1,12}, {KN,2,14}, {KN,1,16}, {KN,0,24}, {KS,1,8}, {KN,4,8}, {KF,0,23}, {KF,5,5}, {KF,1,13}, {KN,1,14},
+    {KN,2,10}, {KR,2,7}, {KS,2,12}, {KS,1,9}, {KN,7,4}, {KF,1,15}, {KR,3,3}, {KF,1,14}, {KN,0,25}, {KF,4,6}, {KN,3,7}, {KN,12,4}, {KS,0,61},
+    {KF,0,40}, {KN,1,13}, {KF,2,10}, {KN,1,15}, {KN,0,26}, {KF,3,8}, {KR,2,9}, {KF,12,4}, {KN,1,17}, {KR,3,4}, {KR,1,11}, {KN,2,11}, {KS,0,19},
+    {KS,2,7}, {KF,0,36}, {KN,8,4}, {KN,0,27}, {KS,3,5}, {KF,0,26}, {KN,0,28}, {KN,31,4}, {KS,6,4}, {KN,5,5}, {KN,0,64}, {KN,0,45}, {KF,0,34},
+    {KN,3,8}, {KN,3,10}, {KF,3,9}, {KN,9,5}, {KS,1,10}, {KS,2,8}, {KF,2,11}, {KF,5,7}, {KN,14,4}, {KN,4,6}, {KN,5,6}, {KN,2,13}, {KF,0,42}, {KN,9,4},
+    {KS,3,6}, {KN,2,12}, {KN,13,4}, {KS,0,21}, {KN,2,18}, {KN,0,37}, {KN,0,54}, {KF,1,22}, {KF,5,6}, {KN,0,31}, {KF,1,16}, {KS,5,4}, {KR,1,21},
+    {KR,1,22}, {KS,4,4}, {KF,4,8}, {KF,4,7}, {KF,0,58}, {KN,0,59}, {KN,10,4}, {KF,16,4}, {KF,2,14}, {KN,3,9}, {KR,1,24}, {KR,1,15}, {KS,0,42},
+    {KF,2,12}, {KN,3,11}, {KF,3,10}, {KN,0,33}, {KF,0,44}, {KF,20,4}, {KF,2,13}, {KN,7,5}, {KS,0,64}, {KN,6,5}, {KN,2,16}, {KN,11,4}, {KS,0,37},
+    {KR,1,19}, {KN,0,66}, {KF,0,59}, {KF,22,4}, {KN,15,4}, {KN,0,65}, {KN,4,23}, {KS,4,5}, {KF,0,70}, {KR,2,12}, {KS,0,29}, {KF,1,20}, {KN,4,7}
+};
+inline int offb(int k) { return k == KS ? 1 : k == KN ? 2 : k == KF ? 3 : 0; }
+inline uint32_t dmax(int k) { return k == KS ? MIND + 255 : k == KN ? MIND + 65535 : 0xFFFFFFFFu; }
+inline uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+inline void wr32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+inline uint32_t get24(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16; }
+inline void put24(std::vector<uint8_t>& a, uint32_t v) { a.push_back((uint8_t)v); a.push_back((uint8_t)(v >> 8)); a.push_back((uint8_t)(v >> 16)); }
+inline uint64_t ld64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }   // little-endian hosts only (the container checks)
+inline uint64_t ld64s(const uint8_t* p, const uint8_t* ae) { if (ae - p >= 8) return ld64(p); uint64_t v = 0; for (int k = 0; k < 8 && p + k < ae; ++k) v |= (uint64_t)p[k] << (8 * k); return v; }
+inline void cp32(uint8_t* d, const uint8_t* s) { memcpy(d, s, 32); }
+
+// ---- filters (encoder side; the inverse is in decode) ----
+inline uint64_t log2q(uint32_t f) {   // log2(f) in 32.32 fixed point, integer arithmetic only (f >= 1)
+    int k = 31; while (!(f >> k)) --k;
+    uint64_t y = ((uint64_t)f << 31) >> k, r = (uint64_t)k << 32;   // y = f / 2^k in [1, 2) as Q31
+    for (int i = 31; i >= 0; --i) { y = (y * y) >> 31; if (y >> 32) { y >>= 1; r |= 1ull << i; } }
+    return r; }
+inline uint64_t hbits(const uint8_t* b, uint32_t n, uint32_t s) {   // n * order-0 entropy of the chunk delta-coded with stride s (0 = raw), Q32 bits
+    uint32_t f[256] = {0}; for (uint32_t i = 0; i < n; ++i) f[(uint8_t)(s && i >= s ? b[i] - b[i - s] : b[i])]++;
+    uint64_t S = 0; for (int a = 0; a < 256; ++a) if (f[a]) S += (uint64_t)f[a] * log2q(f[a]);
+    return (uint64_t)n * log2q(n) - S; }
+inline uint8_t probe(const uint8_t* b, uint32_t n) {   // 1 = E8/E9 (>= 400 near calls / jumps per MiB), 2..5 = delta 1..4 (entropy >= 7 bits/byte, gain >= 0.5), 0 none
+    uint32_t calls = 0; for (uint32_t i = 0; i + 5 <= n; ++i) if ((b[i] & 0xFE) == 0xE8) { const int32_t r = (int32_t)rd32(b + i + 1); if (r > -(1 << 20) && r < (1 << 20)) ++calls; }
+    if ((uint64_t)calls * CHUNK >= 400ull * n) return 1;
+    const uint64_t hr = hbits(b, n, 0); if (hr < ((uint64_t)7 * n << 32)) return 0;
+    uint64_t best = hr; uint8_t f = 0; for (uint32_t s = 1; s <= 4; ++s) { const uint64_t hd = hbits(b, n, s); if (hd < best) { best = hd; f = (uint8_t)(1 + s); } }
+    return hr - best >= ((uint64_t)n << 31) ? f : 0; }
+inline void e8_fwd(uint8_t* b, uint32_t n) { for (uint32_t i = 0; i + 5 <= n;) { if ((b[i] & 0xFE) == 0xE8) { wr32(b + i + 1, rd32(b + i + 1) + (i + 5)); i += 5; } else ++i; } }
+inline void d_fwd(uint8_t* b, uint32_t n, uint32_t s) { for (uint32_t i = n; i-- > s;) b[i] = (uint8_t)(b[i] - b[i - s]); }
+
+// ---- match finder: hash chains (depth 64) and the two nearest earlier suffix-order neighbours of every position ----
+inline uint32_t mlen(const uint8_t* b, uint32_t i, uint32_t j, uint32_t lim) {
+    uint32_t l = 0; while (l + 8 <= lim) { const uint64_t u = ld64(b + i + l), v = ld64(b + j + l); if (u != v) return l + (uint32_t)(__builtin_ctzll(u ^ v) >> 3); l += 8; }
+    while (l < lim && b[i + l] == b[j + l]) ++l; return l; }
+struct Finder {
+    const uint8_t* b; uint32_t n; std::vector<int32_t> head, prv, sc1, sc2; uint32_t ins = 0;
+    Finder(const uint8_t* b_, uint32_t n_) : b(b_), n(n_), head(1u << HB, -1), prv(n_ ? n_ : 1, -1), sc1(n_, -1), sc2(n_, -1) {}
+    bool sa() {
+        if (n < 2) return true;
+        std::vector<int32_t> s(n); if (libsais(b, s.data(), (int32_t)n, 0, nullptr) != 0) return false;
+        std::vector<int32_t> st; st.reserve(4096);
+        for (uint32_t k = 0; k < n; ++k) { while (!st.empty() && s[st.back()] > s[k]) st.pop_back(); if (!st.empty()) sc1[s[k]] = s[st.back()]; st.push_back((int32_t)k); }
+        st.clear();
+        for (uint32_t k = n; k-- > 0;) { while (!st.empty() && s[st.back()] > s[k]) st.pop_back(); if (!st.empty()) sc2[s[k]] = s[st.back()]; st.push_back((int32_t)k); }
+        return true; }
+    uint32_t h(uint32_t i) const { uint32_t v; memcpy(&v, b + i, 4); return (v * 2654435761u) >> (32 - HB); }
+    // len[k][p - c0], dist[k][p - c0] for k = S, N, F and p in [c0, c1): the longest match per distance class, lengths not past c1
+    void run(uint32_t c0, uint32_t c1, std::vector<uint16_t>* len, std::vector<uint32_t>* dist) {
+        for (int k = 0; k < 3; ++k) { len[k].assign(c1 - c0, 0); dist[k].assign(c1 - c0, 0); }
+        for (uint32_t p = c0; p < c1; ++p) {
+            while (ins < p) { if (ins + 4 <= n) { const uint32_t hh = h(ins); prv[ins] = head[hh]; head[hh] = (int32_t)ins; } ++ins; }
+            if (p + 4 > c1) continue;
+            const uint32_t lim = std::min<uint32_t>(MAXLEN, c1 - p); uint32_t bl[3] = {0, 0, 0}, bd[3] = {0, 0, 0};
+            int32_t j = head[h(p)]; uint32_t steps = 0;
+            while (j >= 0 && steps++ < CHAIN) { const uint32_t d = p - (uint32_t)j;
+                if (d >= MIND) { const uint32_t l = mlen(b, p, (uint32_t)j, lim); if (l >= 1) for (int k = 0; k < 3; ++k) if (d <= dmax(KS + k) && l > bl[k]) { bl[k] = l; bd[k] = d; } if (l == lim && d <= dmax(KS)) break; }
+                j = prv[(uint32_t)j]; }
+            for (int q = 0; q < 2; ++q) {   // the exact longest earlier matches; a distance below 33 lifted to its first multiple >= 33
+                const int32_t c = q ? sc2[p] : sc1[p]; if (c < 0) continue; uint32_t d = p - (uint32_t)c;
+                if (d < MIND) { d *= (MIND + d - 1) / d; if (d > p) continue; }
+                const uint32_t src = p - d; if (memcmp(b + src, b + p, 4) != 0) continue; const uint32_t l = mlen(b, p, src, lim);
+                if (l >= 1) for (int k = 0; k < 3; ++k) if (d <= dmax(KS + k) && (l > bl[k] || (l == bl[k] && d < bd[k]))) { bl[k] = l; bd[k] = d; } }
+            for (int k = 1; k < 3; ++k) if (bl[k - 1] > bl[k]) { bl[k] = bl[k - 1]; bd[k] = bd[k - 1]; }
+            for (int k = 0; k < 3; ++k) { len[k][p - c0] = (uint16_t)bl[k]; dist[k][p - c0] = bd[k]; } } }
+};
+
+// ---- Huffman (lengths <= 11, canonical, bit-reversed, 4 sub-streams) ----
+struct BW { std::vector<uint8_t> b; uint64_t acc = 0; int n = 0;
+    void put(uint32_t v, int k) { acc |= (uint64_t)v << n; n += k; while (n >= 8) { b.push_back((uint8_t)acc); acc >>= 8; n -= 8; } }
+    void end() { if (n) b.push_back((uint8_t)acc); acc = 0; n = 0; for (int i = 0; i < 8; ++i) b.push_back(0); } };
+inline void huff_len(const uint64_t* f, int* L, int maxl) {
+    int nz = 0; for (int i = 0; i < 256; ++i) { L[i] = 0; nz += f[i] != 0; } if (!nz) return; if (nz == 1) { for (int i = 0; i < 256; ++i) if (f[i]) L[i] = 1; return; }
+    for (int sc = 0;; ++sc) { struct N { uint64_t w; int a, b; }; std::vector<N> nd;
+        std::priority_queue<std::pair<uint64_t, int>, std::vector<std::pair<uint64_t, int>>, std::greater<std::pair<uint64_t, int>>> q;
+        for (int i = 0; i < 256; ++i) if (f[i]) { nd.push_back({(f[i] >> sc) + 1, -1 - i, -1}); q.push({nd.back().w, (int)nd.size() - 1}); }
+        while (q.size() > 1) { auto x = q.top(); q.pop(); auto y = q.top(); q.pop(); nd.push_back({x.first + y.first, x.second, y.second}); q.push({x.first + y.first, (int)nd.size() - 1}); }
+        int mx = 0; std::vector<std::pair<int, int>> st{{(int)nd.size() - 1, 0}};
+        while (!st.empty()) { const auto kd = st.back(); st.pop_back(); const int k = kd.first, d = kd.second;
+            if (nd[k].b == -1) { L[-1 - nd[k].a] = d; mx = std::max(mx, d); continue; } st.push_back({nd[k].a, d + 1}); st.push_back({nd[k].b, d + 1}); }
+        if (mx <= maxl) return; } }
+inline uint32_t rev(uint32_t v) { uint32_t r = 0; for (uint32_t k = 0; k < HL; ++k) r |= ((v >> k) & 1) << (HL - 1 - k); return r; }
+inline void huff_codes(const int* L, uint32_t* C) {   // canonical codes, bit-reversed (the decoder peeks the low bits); lengths 1..HL
+    int cnt[16] = {0}; for (int a = 0; a < 256; ++a) cnt[L[a]]++; cnt[0] = 0; uint32_t nx[16] = {0}, c = 0;
+    for (int l = 1; l <= (int)HL; ++l) { nx[l] = c; c = (c + cnt[l]) << 1; }
+    for (int a = 0; a < 256; ++a) if (L[a]) { const uint32_t code = nx[L[a]]++; C[a] = rev(code << (HL - L[a])); } }
+inline std::vector<uint8_t> huff_enc(const uint8_t* s, uint32_t n) {   // 128 B of 4-bit lengths, 3 x u24 sizes of sub-streams 0..2, the 4 sub-streams
+    uint64_t f[256] = {0}; for (uint32_t i = 0; i < n; ++i) f[s[i]]++; int L[256]; huff_len(f, L, HL); uint32_t C[256] = {0}; huff_codes(L, C);
+    std::vector<uint8_t> o(128, 0); for (int a = 0; a < 256; ++a) o[a >> 1] |= (uint8_t)(L[a] << ((a & 1) * 4));
+    const uint32_t q = (n + 3) / 4; BW w[4];
+    for (int j = 0; j < 4; ++j) { const uint32_t lo = std::min(n, j * q), hi = std::min(n, lo + q); for (uint32_t i = lo; i < hi; ++i) w[j].put(C[s[i]], L[s[i]]); w[j].end(); }
+    for (int j = 0; j < 3; ++j) put24(o, (uint32_t)w[j].b.size());
+    for (int j = 0; j < 4; ++j) o.insert(o.end(), w[j].b.begin(), w[j].b.end());
+    return o; }
+inline void put_stream(std::vector<uint8_t>& o, const std::vector<uint8_t>& s) {   // Huffman when it is not 64+ bytes above raw
+    uint8_t m = 0; std::vector<uint8_t> h; if (!s.empty()) { h = huff_enc(s.data(), (uint32_t)s.size()); m = h.size() >= s.size() + 64 ? 0 : 1; }
+    const std::vector<uint8_t>& best = m ? h : s; o.push_back(m); put24(o, (uint32_t)best.size()); o.insert(o.end(), best.begin(), best.end()); }
+inline uint64_t scratch_need(uint32_t tc, uint32_t lc, uint32_t c0, uint32_t c1, uint32_t c2) {   // decoder buffers of one E block
+    return (uint64_t)tc + 64 + lc + 192 + std::max(c0, tc) + 64 + std::max(c1, tc) + 64 + std::max(c2, tc) + 64; }
+
+// ---- encoder: one frame of n <= 16 MiB bytes -> out (version byte included). false: libsais failed. need: the largest E block's scratch
+inline bool encode_frame(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out, uint64_t& need) {
+    std::vector<uint8_t> b(src, src + n), fl;
+    for (uint32_t o = 0; o < n || (n == 0 && o == 0); o += CHUNK) {
+        const uint32_t k = std::min(n - o, CHUNK); const uint8_t f = n ? probe(b.data() + o, k) : 0; fl.push_back(f);
+        if (f == 1) e8_fwd(b.data() + o, k); else if (f >= 2) d_fwd(b.data() + o, k, f - 1u); if (n == 0) break; }
+    b.resize((size_t)n + 16, 0);
+    out.clear(); out.push_back(FRAME_VERSION); for (int i = 0; i < 7; ++i) out.push_back((uint8_t)((uint64_t)n >> (8 * i)));
+    out.push_back(0x80 | 0x40 | 0x20 | TABLE_ID); uint8_t h4[4]; wr32(h4, (uint32_t)fl.size()); out.insert(out.end(), h4, h4 + 4); out.insert(out.end(), fl.begin(), fl.end()); out.push_back((uint8_t)FRAME_LOG);
+    // table entries grouped by (kind, lit) ascending, lengths ascending (the parse's relaxation order)
+    struct G { int kind; uint32_t lit; std::vector<std::pair<uint32_t, uint8_t>> v; }; std::vector<G> gs;
+    { std::vector<std::pair<std::pair<int, uint32_t>, std::pair<uint32_t, uint8_t>>> all; for (int e = 0; e < 256; ++e) all.push_back({{TAB[e].kind, TAB[e].lit}, {TAB[e].len, (uint8_t)e}});
+      std::sort(all.begin(), all.end()); for (auto& x : all) { if (gs.empty() || gs.back().kind != x.first.first || gs.back().lit != x.first.second) gs.push_back({x.first.first, x.first.second, {}}); gs.back().v.push_back(x.second); } }
+    Finder fd(b.data(), n); if (!fd.sa()) return false;
+    std::vector<uint16_t> fln[3]; std::vector<uint32_t> fdst[3]; std::vector<int64_t> cost; std::vector<uint32_t> from, rep_at, dist_at; std::vector<uint8_t> ent; uint32_t rep = 0;
+    const int64_t U = 64, TP = 1; need = 0;
+    std::vector<uint8_t> sc, sl, s0, s1, s2;
+    for (uint32_t c0 = 0; c0 < n || (n == 0 && c0 == 0); c0 += CHUNK) {
+        const uint32_t c1 = std::min(n, c0 + CHUNK), m = c1 - c0; const uint32_t lim = n > SUF ? std::min<uint32_t>(m, n - SUF > c0 ? n - SUF - c0 : 0) : 0;   // tokens end <= n - 32
+        fd.run(c0, c1, fln, fdst);
+        cost.assign(m + 1, INT64_MAX); from.assign(m + 1, 0); rep_at.assign(m + 1, 0); dist_at.assign(m + 1, 0); ent.assign(m + 1, 0); cost[0] = 0; rep_at[0] = rep;
+        for (uint32_t k = 0; k < lim; ++k) {
+            if (cost[k] == INT64_MAX) continue; const int64_t ck = cost[k]; const uint32_t r = rep_at[k];
+            for (const G& g : gs) {
+                const uint32_t p = k + g.lit; if (p > lim) continue; const int64_t base = ck + U * (1 + g.lit) + TP;
+                if (g.kind == KL) { if (base < cost[p]) { cost[p] = base; from[p] = k; ent[p] = g.v[0].second; rep_at[p] = r; dist_at[p] = 0; } continue; }
+                uint32_t M, d;
+                if (g.kind == KR) { if (!r || r > c0 + p) continue; d = r; M = mlen(b.data(), c0 + p, c0 + p - r, std::min<uint32_t>(MAXLEN, lim - p)); }
+                else { const int q = g.kind - KS; M = std::min<uint32_t>(fln[q][p], lim - p); d = fdst[q][p]; }
+                const int64_t cb = base + U * offb(g.kind);
+                for (auto& lv : g.v) { if (lv.first > M) break; const uint32_t j = p + lv.first; if (cb < cost[j]) { cost[j] = cb; from[j] = k; ent[j] = lv.second; rep_at[j] = d; dist_at[j] = d; } } } }
+        uint32_t best = 0; int64_t bc = INT64_MAX; for (uint32_t k = 0; k <= lim; ++k) if (cost[k] != INT64_MAX && cost[k] + U * (int64_t)(m - k) < bc) { bc = cost[k] + U * (int64_t)(m - k); best = k; }
+        std::vector<std::pair<uint8_t, uint32_t>> path; for (uint32_t k = best; k > 0; k = from[k]) path.push_back({ent[k], dist_at[k]}); std::reverse(path.begin(), path.end());
+        // E blocks: cut after the token that brings the block to >= 256 KiB of output (not after the chunk's last token); the chunk's
+        // trailing literals go to its last E block
+        uint32_t pos = 0; uint64_t blk_out = 0;
+        auto flush = [&](bool last) {
+            if (last) { const uint32_t tr = m - pos; sl.insert(sl.end(), b.data() + c0 + pos, b.data() + c0 + m); pos = m; blk_out += tr; }
+            put24(out, (uint32_t)blk_out); put24(out, (uint32_t)sc.size()); put24(out, (uint32_t)sl.size()); put24(out, (uint32_t)s0.size()); put24(out, (uint32_t)s1.size()); put24(out, (uint32_t)s2.size());
+            need = std::max(need, scratch_need((uint32_t)sc.size(), (uint32_t)sl.size(), (uint32_t)s0.size(), (uint32_t)s1.size(), (uint32_t)s2.size()));
+            put_stream(out, sc); put_stream(out, sl); put_stream(out, s0); put_stream(out, s1); put_stream(out, s2);
+            blk_out = 0; sc.clear(); sl.clear(); s0.clear(); s1.clear(); s2.clear(); };
+        for (size_t t = 0; t < path.size(); ++t) {
+            const Ent& e = TAB[path[t].first]; sc.push_back(path[t].first);
+            sl.insert(sl.end(), b.data() + c0 + pos, b.data() + c0 + pos + e.lit); pos += e.lit;
+            if (e.len) { if (e.kind != KR) { const uint32_t v = path[t].second - MIND; const int ob = offb(e.kind); s0.push_back((uint8_t)v); if (ob >= 2) s1.push_back((uint8_t)(v >> 8)); if (ob >= 3) s2.push_back((uint8_t)(v >> 16)); rep = path[t].second; } pos += e.len; }
+            blk_out += e.lit + e.len;
+            if (blk_out >= EBLK && t + 1 < path.size()) flush(false); }
+        if (best) rep = rep_at[best];
+        flush(true);
+        if (n == 0) break; }
+    return true; }
+
+// ---- decoder ----
+struct PE { uint16_t lit, len; uint8_t i0, i1, i2; uint32_t mask, rmask; };   // per command: literal / copy lengths, offset-stream steps, offset mask, ~0 = keeps the repeat distance
+inline const PE* ptab() {
+    static const std::vector<PE> t = [] { std::vector<PE> v(256); for (int c = 0; c < 256; ++c) { const int ob = offb(TAB[c].kind);
+        v[c] = {TAB[c].lit, TAB[c].len, (uint8_t)(ob >= 1), (uint8_t)(ob >= 2), (uint8_t)(ob >= 3), ob == 0 ? 0u : ob == 1 ? 0xFFu : ob == 2 ? 0xFFFFu : 0xFFFFFFu, ob == 0 ? ~0u : 0u}; } return v; }();
+    return t.data(); }
+// one Huffman stream of n symbols; ae = end of the frame (the bit reader never reads past it)
+inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, const uint8_t* ae, uint16_t* tab) {
+    if (psz < 137) return false; int L[256]; for (int a = 0; a < 256; ++a) L[a] = (p[a >> 1] >> ((a & 1) * 4)) & 15;
+    { uint64_t kr = 0; int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { if (L[a] > (int)HL) return false; kr += 1ull << (HL - L[a]); ++nz; }
+      if (!(kr == (1ull << HL) || (nz == 1 && kr == (1ull << (HL - 1))))) return false; }
+    uint32_t C[256] = {0}; huff_codes(L, C); memset(tab, 0, sizeof(uint16_t) << HL);
+    int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { ++nz; for (uint32_t r = C[a]; r < (1u << HL); r += 1u << L[a]) tab[r] = (uint16_t)(a | L[a] << 8); }
+    if (nz == 1) for (uint32_t r = 0; r < (1u << HL); ++r) if (!(tab[r] >> 8)) tab[r] = tab[r ^ 1];
+    const uint32_t s0 = get24(p + 128), s1 = get24(p + 131), s2 = get24(p + 134);
+    if ((uint64_t)137 + s0 + s1 + s2 + 8 > psz) return false;
+    const uint8_t* b0 = p + 137; const uint8_t* b1 = b0 + s0; const uint8_t* b2 = b1 + s1; const uint8_t* b3 = b2 + s2; const uint8_t* e3 = p + psz;
+    const uint32_t q = (n + 3) / 4, n0 = std::min(n, q), n1 = std::min(n - n0, q), n2 = std::min(n - n0 - n1, q), n3 = n - n0 - n1 - n2;
+    uint8_t* oo[4] = {out, out + n0, out + n0 + n1, out + n0 + n1 + n2}; const uint32_t nn[4] = {n0, n1, n2, n3};
+    const uint8_t* st[4] = {b0, b1, b2, b3}; const uint8_t* en[4] = {b1 - 8, b2 - 8, b3 - 8, e3 - 8};   // sub-stream ends without their 8 pad bytes
+    const uint64_t m = (1u << HL) - 1; const uint32_t nm = std::min(std::min(n0, n1), std::min(n2, n3)) & ~3u; const uint8_t* const PL = ae - 8;
+    const uint8_t *P0 = b0, *P1 = b1, *P2 = b2, *P3 = b3; uint64_t B0 = 0, B1 = 0, B2 = 0, B3 = 0; uint32_t K0 = 0, K1 = 0, K2 = 0, K3 = 0; uint32_t i = 0;
+#define AXDL_RF(P, B, K) B |= ld64(P) << K; P += (63 - K) >> 3; K |= 56;
+#define AXDL_HD(B, K, O) { const uint32_t e = tab[B & m]; O = (uint8_t)e; B >>= e >> 8; K -= e >> 8; }
+    for (; i < nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 4) {   // 4 symbols per sub-stream per refill (4 x 11 <= 56 bits)
+        AXDL_RF(P0, B0, K0) AXDL_RF(P1, B1, K1) AXDL_RF(P2, B2, K2) AXDL_RF(P3, B3, K3)
+        AXDL_HD(B0, K0, oo[0][i]) AXDL_HD(B1, K1, oo[1][i]) AXDL_HD(B2, K2, oo[2][i]) AXDL_HD(B3, K3, oo[3][i])
+        AXDL_HD(B0, K0, oo[0][i + 1]) AXDL_HD(B1, K1, oo[1][i + 1]) AXDL_HD(B2, K2, oo[2][i + 1]) AXDL_HD(B3, K3, oo[3][i + 1])
+        AXDL_HD(B0, K0, oo[0][i + 2]) AXDL_HD(B1, K1, oo[1][i + 2]) AXDL_HD(B2, K2, oo[2][i + 2]) AXDL_HD(B3, K3, oo[3][i + 2])
+        AXDL_HD(B0, K0, oo[0][i + 3]) AXDL_HD(B1, K1, oo[1][i + 3]) AXDL_HD(B2, K2, oo[2][i + 3]) AXDL_HD(B3, K3, oo[3][i + 3]) }
+#undef AXDL_RF
+#undef AXDL_HD
+    const uint8_t* PP[4] = {P0, P1, P2, P3}; uint64_t BB[4] = {B0, B1, B2, B3}; uint32_t KK[4] = {K0, K1, K2, K3};
+    for (int j = 0; j < 4; ++j) { const uint8_t* P = PP[j]; uint64_t B = BB[j]; uint32_t K = KK[j];   // the rest one symbol at a time, bounded reads
+        for (uint32_t t = i; t < nn[j]; ++t) { B |= ld64s(P, ae) << K; P += (63 - K) >> 3; K |= 56; const uint32_t e = tab[B & m]; oo[j][t] = (uint8_t)e; B >>= e >> 8; K -= e >> 8; }
+        if ((uint64_t)(P - st[j]) * 8 - K > (uint64_t)(en[j] - st[j]) * 8) return false; }   // bits consumed past the sub-stream
+    return true; }
+inline bool get_stream(const uint8_t*& p, const uint8_t* e, uint8_t* out, uint32_t n, uint16_t* tab) {
+    if (e - p < 4) return false; const uint8_t md = p[0]; const uint32_t sz = get24(p + 1); p += 4; if (sz > (uint64_t)(e - p)) return false;
+    bool ok;
+    if (md == 0) { ok = sz == n; if (ok) memcpy(out, p, n); } else if (md == 1) ok = huff_dec(p, sz, out, n, e, tab); else ok = false;   // modes 0 and 1 only (version 1)
+    p += sz; return ok; }
+inline void unfilter(uint8_t* b, uint64_t n, const uint8_t* fl) {
+    for (uint64_t o = 0, c = 0; o < n; o += CHUNK, ++c) { const uint32_t k = (uint32_t)std::min<uint64_t>(n - o, CHUNK); uint8_t* q = b + o; const uint8_t f = fl[c];
+        if (f == 1) { for (uint32_t i = 0; i + 5 <= k;) { if ((q[i] & 0xFE) == 0xE8) { wr32(q + i + 1, rd32(q + i + 1) - (i + 5)); i += 5; } else ++i; } }
+        else if (f >= 2) { const uint32_t s = f - 1u; for (uint32_t i = s; i < k; ++i) q[i] = (uint8_t)(q[i] + q[i - s]); } } }
+// frame [f, f + fsz) -> exactly n bytes at out (n: the size the container expects). scratch_max: largest decoder buffer set of one E block.
+// 0 ok, -2 refused, -3 allocation failed
+inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, uint64_t scratch_max) try {
+    if (fsz < 9 || f[0] != FRAME_VERSION) return -2;
+    uint64_t hn = 0; for (int i = 0; i < 7; ++i) hn |= (uint64_t)f[1 + i] << (8 * i);
+    const uint8_t fls = f[8]; if (hn != n || n > FRAME_MAX || (fls & 0xBF) != (0xA0 | TABLE_ID)) return -2;
+    const uint8_t* p = f + 9; const uint8_t* e = f + fsz; const uint8_t* fl = nullptr;
+    if (fls & 0x40) { if (e - p < 4) return -2; const uint32_t nf = rd32(p); p += 4;
+        if ((uint64_t)nf != std::max<uint64_t>(1, (n + CHUNK - 1) / CHUNK) || nf > (uint64_t)(e - p)) return -2;
+        for (uint32_t c = 0; c < nf; ++c) if (p[c] > 5) return -2; fl = p; p += nf; }
+    if (p >= e || *p < 20 || *p > FRAME_LOG) return -2;
+    const uint64_t FR = 1ull << *p++;
+    const PE* TP = ptab(); const uint64_t lim = n >= SUF ? n - SUF : 0; uint64_t op = 0; uint32_t rep = 0;
+    std::vector<uint8_t> scr; std::vector<uint16_t> tab(1u << HL);
+    do {   // at least one block (n = 0: exactly one empty block)
+        if (e - p < 18) return -2;
+        const uint32_t bo = get24(p), tc = get24(p + 3), lc = get24(p + 6), c0 = get24(p + 9), c1 = get24(p + 12), c2 = get24(p + 15); p += 18;
+        if (op + bo > n || tc > bo || lc > bo || c0 > tc || c1 > tc || c2 > tc) return -2;
+        const uint64_t need = scratch_need(tc, lc, c0, c1, c2); if (need > scratch_max) return -2;   // before the buffers
+        if (scr.size() < need) scr.resize((size_t)need);
+        uint8_t* sc = scr.data(); uint8_t* sl = sc + tc + 64; uint8_t* q0 = sl + lc + 192; uint8_t* q1 = q0 + std::max(c0, tc) + 64; uint8_t* q2 = q1 + std::max(c1, tc) + 64;
+        uint8_t* const q0s = q0; uint8_t* const q1s = q1; uint8_t* const q2s = q2;
+        if (!get_stream(p, e, sc, tc, tab.data()) || !get_stream(p, e, sl, lc, tab.data()) || !get_stream(p, e, q0, c0, tab.data()) || !get_stream(p, e, q1, c1, tab.data()) || !get_stream(p, e, q2, c2, tab.data())) return -2;
+        memset(q0 + c0, 0, std::max(c0, tc) + 64 - c0); memset(q1 + c1, 0, std::max(c1, tc) + 64 - c1); memset(q2 + c2, 0, std::max(c2, tc) + 64 - c2);   // a bad block may step a cursor once per token
+        const uint8_t* li = sl; const uint8_t* const le = sl + lc; const uint64_t end = op + bo;
+        if ((op & (FR - 1)) == 0) rep = 0;   // the repeat distance starts at 0 in every sub-frame
+        const uint64_t bbase = op & ~(FR - 1);
+        uint64_t o = op; uint32_t r = rep;
+        for (uint32_t t = 0; t < tc; ++t) { const PE en = TP[sc[t]];
+            if ((o + en.lit + en.len > lim) | (en.lit > (uint64_t)(le - li))) return -2;   // the token ends <= n - 32: its 32-byte writes stay below n
+            cp32(out + o, li); for (uint32_t k = 32; k < en.lit; k += 32) cp32(out + o + k, li + k);
+            li += en.lit; o += en.lit;
+            const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & en.mask; q0 += en.i0; q1 += en.i1; q2 += en.i2;
+            const uint32_t d = (r & en.rmask) | ((MIND + v) & ~en.rmask); r = d;
+            if (en.len != 0 && (uint64_t)(d - 1) >= o - bbase) return -2;   // distance inside the sub-frame, before the copy reads
+            uint8_t* dst = out + o; const uint8_t* srcp = dst - d;
+            cp32(dst, srcp); for (uint32_t k = 32; k < en.len; k += 32) cp32(dst + k, srcp + k);
+            o += en.len; }
+        if (q0 != q0s + c0 || q1 != q1s + c1 || q2 != q2s + c2) return -2;
+        const uint64_t tr = (uint64_t)(le - li); if (o + tr != end) return -2;
+        memcpy(out + o, li, (size_t)tr); op = end; rep = r;
+    } while (op < n);
+    if (p != e) return -2;
+    if (fl) unfilter(out, n, fl);
+    return 0;
+} catch (const std::bad_alloc&) { return -3; }
+}   // namespace axdl
