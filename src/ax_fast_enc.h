@@ -47,6 +47,10 @@ struct Params { uint32_t mm = 0; int depth = 0; bool lazy = false, optimal = fal
 static inline bool level_params(int level, Params& p) {
     static const uint32_t MM[10] = {16, 12, 8, 5, 16, 12, 8, 5, 5, 16};
     if (level < 1 || level > 10) return false;
+#if !defined(AX_BWT)
+    if (level == 10) return false;   // level 10 finds its matches with libsais: a build without it refuses the level (as level 22), never a
+                                     // different encoder - the archive bytes of a level are the same in every build (word of Yakiv 12.12)
+#endif
     // 9 keeps optimal = true: enc_p4 runs opt_parse at its depth (512); 5..8 only would drop 9 to depth 64 (G1(c) caught it, 11.12)
     p.mm = MM[level - 1]; p.optimal = level >= 5 && level <= 9; p.lazy = true; p.p4 = level == 9; p.p1 = level == 10;
     p.depth = (p.optimal || p.p1) ? DEPTH_OPT : DEPTH_GREEDY;
@@ -445,6 +449,7 @@ static size_t enc_p4(const uint8_t* in, uint32_t n32, uint8_t* out, const Params
 // run's extension), a token 4 bytes + lambda, an escaped match its extension bytes. Matches of AXF_COPY+1 .. P.split bytes
 // are written as two tokens of <= AXF_COPY (same distance, the second without literals), as level 1's encoder writes them, so
 // the decoder keeps its branch-free path; they are priced as two tokens. Every token still carries >= mm bytes.
+#if defined(AX_BWT)   // level 10 (enc_parse1) needs libsais: without AX_BWT it is refused in level_params, never encoded another way
 static inline uint32_t match_len_full(const uint8_t* in, uint32_t a, uint32_t b, uint32_t lim) {
     uint32_t l = 4;
     while (l + 8 <= lim) { const uint64_t x = rd64(in + a + l) ^ rd64(in + b + l); if (x) return l + (ctz64(x) >> 3); l += 8; }
@@ -455,17 +460,18 @@ static size_t enc_parse1(const uint8_t* in, uint32_t n, uint8_t* out, const Para
     const uint32_t mm = P.mm, COPY = AXF_COPY, SPLIT = P.split; const double lambda = P.lambda;
     e.bl.assign(n + 1, 0); e.bd.assign(n + 1, 0);
     const uint32_t lastp = n > 12 ? n - 12 : 0, LONG = 4096;
-#if defined(AX_BWT)
     // FASTOPT (TRINITY-FASTOPT-1 / DENSEL-2, 12.12.2026): the longest earlier match of every position from a suffix array of the block
     // (libsais, already linked for level 22) - the nearest earlier neighbours in suffix order on both sides (PSV / NSV), measured to
     // the last byte; a distance below AXF_MIN_DIST is lifted to its first multiple >= AXF_MIN_DIST (a run of that period). Replaces the
     // hash chain of depth 512 (98.6 % of the time): same DP, same format; archives differ (the exact longest match), mostly smaller.
     if (lastp) {
         std::vector<int32_t> sa(n), c1(n, -1), c2(n, -1), stk; stk.reserve(1024);
-        const bool sa_ok = libsais(in, sa.data(), (int32_t)n, 0, nullptr) == 0;   // a failure leaves every position without a match: a valid all-literal block
-        if (sa_ok) for (uint32_t k = 0; k < n; k++) { while (!stk.empty() && sa[stk.back()] > sa[k]) stk.pop_back(); if (!stk.empty()) c1[sa[k]] = sa[stk.back()]; stk.push_back((int32_t)k); }
+        // libsais fails only when it cannot allocate: that is an error of the call (ACEAPEX_ERR_MEMORY through the pool's bad_alloc
+        // path), never an all-literal block - the archive bytes must not depend on memory (word of Yakiv 12.12)
+        if (libsais(in, sa.data(), (int32_t)n, 0, nullptr) != 0) throw std::bad_alloc();
+        for (uint32_t k = 0; k < n; k++) { while (!stk.empty() && sa[stk.back()] > sa[k]) stk.pop_back(); if (!stk.empty()) c1[sa[k]] = sa[stk.back()]; stk.push_back((int32_t)k); }
         stk.clear();
-        if (sa_ok) for (uint32_t k = n; k-- > 0; ) { while (!stk.empty() && sa[stk.back()] > sa[k]) stk.pop_back(); if (!stk.empty()) c2[sa[k]] = sa[stk.back()]; stk.push_back((int32_t)k); }
+        for (uint32_t k = n; k-- > 0; ) { while (!stk.empty() && sa[stk.back()] > sa[k]) stk.pop_back(); if (!stk.empty()) c2[sa[k]] = sa[stk.back()]; stk.push_back((int32_t)k); }
         auto meas = [&](uint32_t pos, int32_t c, uint32_t& best, uint32_t& bdist) {
             if (c < 0) return; uint32_t d = pos - (uint32_t)c; if (d < AXF_MIN_DIST) { d *= (AXF_MIN_DIST + d - 1) / d; if (d > pos) return; }
             if (d > D_MAX + AXF_MIN_DIST) return; const uint32_t src = pos - d; if (rd32(in + src) != rd32(in + pos)) return;
@@ -476,24 +482,6 @@ static size_t enc_parse1(const uint8_t* in, uint32_t n, uint8_t* out, const Para
             if (best >= LONG) { const uint32_t skip = best - LONG; for (uint32_t k = 1; k <= skip && pos + k < lastp; k++) { e.bl[pos + k] = best - k; e.bd[pos + k] = bdist; } pos += skip; }
         }
     }
-#else
-    const uint32_t HB = 16, HN = 1u << HB, NICE = 256; e.head.assign(HN, 0xffffffffu); e.chain.assign(n + 1, 0xffffffffu);
-    auto H = [&](uint32_t p) { return (rd32(in + p) * 0x9E3779B1u) >> (32 - HB); };
-    for (uint32_t pos = 0; pos < lastp; pos++) {
-        const uint32_t h = H(pos); uint32_t cand = e.head[h], best = 0, bdist = 0; int dep = P.depth; const uint32_t lim = n - pos - 8;
-        while (cand != 0xffffffffu && dep-- > 0) {
-            const uint32_t d = pos - cand; if (d > D_MAX + AXF_MIN_DIST) break;
-            if (d >= AXF_MIN_DIST && rd32(in + cand) == rd32(in + pos)) {
-                const uint32_t l = match_len_full(in, pos, cand, lim);
-                if (l > best) { best = l; bdist = d; if (l >= NICE) break; }
-            }
-            cand = e.chain[cand];
-        }
-        e.chain[pos] = e.head[h]; e.head[h] = pos;
-        if (best >= mm) { e.bl[pos] = best; e.bd[pos] = bdist; }
-        if (best >= LONG) { const uint32_t skip = best - LONG; for (uint32_t k = 1; k <= skip && pos + k < lastp; k++) { e.bl[pos + k] = best - k; e.bd[pos + k] = bdist; } pos += skip; }
-    }
-#endif
     std::vector<double>& pr = e.price; std::vector<uint32_t>& from = e.from; std::vector<uint32_t>& ml = e.mlen; std::vector<uint32_t>& md = e.mdist;
     std::vector<uint32_t>& run = e.stab;   // literal-run length ending at each position (0 after a match)
     pr.assign(n + 1, 1e300); from.assign(n + 1, 0); ml.assign(n + 1, 0); md.assign(n + 1, 0); run.assign(n + 1, 0); pr[0] = 0;
@@ -526,9 +514,13 @@ static size_t enc_parse1(const uint8_t* in, uint32_t n, uint8_t* out, const Para
     return o.write(out, n - anchor);
 }
 
+#endif // AX_BWT (enc_parse1)
+
 // one block -> out (at least enc_bound(n, P.mm) bytes); returns the block's size, pad included
 static size_t enc_block(const uint8_t* in, uint32_t n, uint8_t* out, const Params& P, Enc& e) {
+#if defined(AX_BWT)
     if (P.p1) return enc_parse1(in, n, out, P, e);
+#endif
     if (P.p4) return enc_p4(in, n, out, P, e);
     if (!P.optimal && P.mm == 16) return enc_sparse(in, n, out, P, e);
     Out o; o.lit.reserve(n); o.tok.reserve(n / 8 + 1);
