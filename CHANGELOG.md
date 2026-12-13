@@ -4,6 +4,12 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.9.1)
+
+- **CLI builds on glibc 2.17:** reading an archive or input from a pipe (`--in -`) creates its in-memory buffer with the raw
+  `memfd_create` system call (Linux 3.17+) instead of glibc's wrapper (glibc 2.27+); a kernel without it gets an unlinked
+  temporary file. The conda-forge default sysroot (glibc 2.17) can build the CLI. No change to archives or the library.
+
 ## v2.9.0 — 2026-12-12
 
 Archive bytes change only where stated: level 21 (CM model 3), level 9 (now FASTP4; in 2.8.0 an unlisted level that wrote the
