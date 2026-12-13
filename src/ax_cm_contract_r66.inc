@@ -378,21 +378,22 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
     std::vector<U8> best_src, best_o; std::vector<long long> best_acc; size_t best_osz = 0; int best_t = -1; size_t sz[5] = {0, 0, 0, 0, 0}; int esc_kind = 0, best_esc = 0; bool e8_changed = false;
     bool txt = true; if (B3) { size_t k = 0; for (U8 c : in) k += (c >= 32 && c < 127) || c == 9 || c == 10 || c == 13; txt = k * 4 >= in.size() * 3; }   // rev 66 (B3)
     const Flags f0;
+    std::vector<size_t> gcurve;   // the curve of the grid's current best
     auto grid = [&](const std::vector<U8>& base, size_t& bsz, std::vector<U8>& bsrc, int& bkf, bool* flag, bool first) {   // the dictionary grid (GDV: l2div 4)
         for (int kf : {0, 32, 96}) { if (!DRF && kf) break; for (int dv : {8, 4, 2}) { if (GDV && dv != 4) continue; std::vector<U8> s2; if (!dict_encode(base, s2, dv, kf)) continue;
             const size_t z = trial(s2, 0, nullptr, (first && bsrc.empty()) ? NOB : bsz, f0);
-            if (first ? (bsrc.empty() || z < bsz) : z < bsz) { bsz = z; bsrc.swap(s2); bkf = kf; if (flag) *flag = true; } } } };
+            if (first ? (bsrc.empty() || z < bsz) : z < bsz) { bsz = z; bsrc.swap(s2); bkf = kf; if (flag) *flag = true; gcurve = t_curve; } } } };
     for (int t = 0; t < (CASEX ? 5 : 4); ++t) {
         if ((t == 2 || t == 4) && B3 && !txt) continue;                                          // rev 66 (B3)
         if (t == 2 && FAM1 && CASEX) { std::vector<U8> cc; if (cap_encode(in, cc)) continue; }   // rev 65 (B2)
-        std::vector<U8> src; size_t knownz = NOB, escz = NOB;
+        std::vector<U8> src; size_t knownz = NOB, escz = NOB; std::vector<size_t> kcurve, ecurve;   // the curves of knownz / escz
         if (t == 0) src = in;
         else if (t == 1 || t == 3) { src = in; e8e9(src.data(), src.size(), true); if (RIP) rip_filter(src.data(), src.size(), true); if (t == 1) e8_changed = src != in; else if (!e8_changed) continue; }
         else if (t == 2 || t == 4) { bool ok = false, use_esc = false; esc_kind = 0; std::vector<U8> cin; if (t == 4 && !cap_encode(in, cin)) continue; const std::vector<U8>& din = t == 4 ? cin : in;
             if (DL2 && DX_HYB) {
                 size_t bsz = 0; std::vector<U8> bsrc; int bkf = 0;
                 grid(din, bsz, bsrc, bkf, nullptr, true);
-                if (DRF && !bsrc.empty() && bkf > 0) { std::vector<U8> s3; if (esc_encode(din, s3) && (escz = trial(s3, 0, nullptr, bsz, f0)) < bsz) { bsrc.clear(); use_esc = true; } }   // rev 48
+                if (DRF && !bsrc.empty() && bkf > 0) { std::vector<U8> s3; if (esc_encode(din, s3) && (escz = trial(s3, 0, nullptr, bsz, f0)) < bsz) { bsrc.clear(); use_esc = true; ecurve = t_curve; } }   // rev 48
                 if (WRP && wok && !bsrc.empty()) { std::vector<U8> cw; const std::vector<U8>* dw = &wrin; if (t == 4) dw = cap_encode(wrin, cw) ? &cw : nullptr;
                     if (dw) grid(*dw, bsz, bsrc, bkf, &wflag[t], false); }                               // rev 49
                 if (XCL && !bsrc.empty()) { std::vector<U8> xin; const size_t nm = xcl_encode(wflag[t] ? wrin : in, xin);
@@ -400,15 +401,15 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
                 if (IND && !bsrc.empty()) { std::vector<U8> b1; if (xflag[t]) xcl_encode(wflag[t] ? wrin : in, b1); else b1 = wflag[t] ? wrin : in;
                     std::vector<U8> iin; const size_t nc = ind_encode(b1, iin);
                     if (nc >= 1000) { std::vector<U8> ci; const std::vector<U8>* di = &iin; if (t == 4) di = cap_encode(iin, ci) ? &ci : nullptr; if (di) grid(*di, bsz, bsrc, bkf, &iflag[t], false); } }   // rev 53
-                if (!bsrc.empty()) { src.swap(bsrc); ok = true; knownz = bsz; }
+                if (!bsrc.empty()) { src.swap(bsrc); ok = true; knownz = bsz; kcurve = gcurve; }
             }
-            if (ok) ; else if (DX_HYB && !use_esc && dict_encode(din, src)) ok = true; else if (esc_encode(din, src)) { ok = true; esc_kind = 1; if (use_esc) knownz = escz; } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, src)) ok = true;
+            if (ok) ; else if (DX_HYB && !use_esc && dict_encode(din, src)) ok = true; else if (esc_encode(din, src)) { ok = true; esc_kind = 1; if (use_esc) { knownz = escz; kcurve = ecurve; } } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, src)) ok = true;
             if (!ok) continue; }
         const size_t hdr = 9 + (t == 2 || t == 4 ? 8 : 0); size_t L = NOB;   // rev 65 (S3)
         if (best_t >= 0 && !(t == 1 && e8_changed)) L = sz[best_t] > hdr ? sz[best_t] - hdr : 0;
         if (t == 3 && sz[1] > 0) { const size_t l3 = sz[1] * 99 / 100 + 1; L = std::min(L, l3 > hdr ? l3 - hdr : 0); }
         const size_t z = knownz != NOB ? knownz : trial(src, t == 3, nullptr, L, f0); if (z == NOB) { sz[t] = 0; continue; } sz[t] = z + hdr;
-        std::vector<size_t> zc; if (knownz == NOB) zc = t_curve;   // its curve (none for a dictionary grid result)
+        std::vector<size_t> zc = knownz == NOB ? t_curve : kcurve;   // its curve
         if (t == 3 && !(sz[1] > 0 && sz[3] * 100 <= sz[1] * 99)) continue;
         if (best_t < 0 || sz[t] < sz[best_t]) { best_t = t; best_src.swap(src); best_osz = z; best_esc = (t == 2 || t == 4) ? esc_kind : 0; best_curve.swap(zc); }
     }
