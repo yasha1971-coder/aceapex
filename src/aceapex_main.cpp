@@ -1580,6 +1580,27 @@ static uint8_t* dna_compress(const uint8_t* s, size_t n, size_t& out_sz){
     return buf;
 }
 
+// DNA-ALIGN (2.9.1): the two hot loops of the DNA decode live in their own small functions, not inlined and aligned to 64 B,
+// so their machine code depends only on their own bodies. In one translation unit the register allocation and the inlining
+// inside dna_decompress followed unrelated code: 2.8.0 -> 2.9.0 left the same instruction count and cost +12 % cycles on
+// chr1 level 12 (J5 of 2.9.0, GATES_290), after +17 % from another unrelated change on 03.10 (fixed then by aligned(64)).
+// 2 bits per base -> 'A'/'C'/'G'/'T', four bases per table store
+__attribute__((noinline, aligned(64))) static void dna_unpack4(const uint8_t* seq, size_t n, uint8_t* dst, const uint32_t* T4){
+    const size_t full=n>>2;
+    for(size_t k=0;k<full;k++) memcpy(dst+4*k,&T4[seq[k]],4);
+    static const uint8_t B2[4]={'A','C','G','T'};
+    for(size_t i=full<<2;i<n;i++) dst[i]=B2[(seq[i>>2] >> (6-2*(i&3))) & 3];
+}
+// case mask: a set bit lowers the base (| 0x20); a zero mask byte skips 8 positions
+__attribute__((noinline, aligned(64))) static void dna_case(const uint8_t* cse, size_t n, uint8_t* dst){
+    const size_t nb8=(n+7)>>3;
+    for(size_t k=0;k<nb8;k++){
+        const uint8_t m=cse[k];
+        if(!m) continue;
+        const size_t base=k<<3, lim=(base+8<=n)?8:(n-base);
+        for(size_t j=0;j<lim;j++) if(m & (0x80>>j)) dst[base+j]|=0x20;
+    }
+}
 // Aligned to 64 B: its unpack loops are sensitive to where the function lands; an unrelated 300-byte change elsewhere in
 // this file moved it and cost +17 % on the default chr1 decode, 1 thread (perf gate, 03.10); aligned, 0.137 s either way.
 __attribute__((aligned(64))) static void dna_decompress(const uint8_t* src, size_t src_sz, uint8_t* dst, size_t n){
@@ -1620,21 +1641,9 @@ __attribute__((aligned(64))) static void dna_decompress(const uint8_t* src, size
         }
         T4_ready=true;
     }
-    size_t full=n>>2;
-    for(size_t k=0;k<full;k++) memcpy(dst+4*k,&T4[seq[k]],4);
-    for(size_t i=full<<2;i<n;i++){
-        static const uint8_t B2[4]={'A','C','G','T'};
-        dst[i]=B2[(seq[i>>2] >> (6-2*(i&3))) & 3];
-    }
-    // Регистр: байты, где бит маски выставлен, получают 0x20. Байт маски покрывает
-    // восемь позиций, поэтому нулевой байт пропускается целиком.
-    size_t nb8=(n+7)>>3;
-    for(size_t k=0;k<nb8;k++){
-        uint8_t m=cse[k];
-        if(!m) continue;
-        size_t base=k<<3, lim=(base+8<=n)?8:(n-base);
-        for(size_t j=0;j<lim;j++) if(m & (0x80>>j)) dst[base+j]|=0x20;
-    }
+    dna_unpack4(seq, n, dst, T4);
+    // Регистр: байты, где бит маски выставлен, получают 0x20 (dna_case).
+    dna_case(cse, n, dst);
     size_t pos=0;
     for(size_t k=0;k<nexc;k++){ pos+=gap[k]; if(pos<n) dst[pos]=val[k]; }
     free(seq);free(cse);free(gap);free(val);
