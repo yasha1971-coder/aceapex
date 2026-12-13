@@ -411,6 +411,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
       if (z != NOB && szq * 100 <= sz[best_t] * 99) { qc = true; best_t = 0; best_esc = 0; best_src = in; best_osz = z; } }
     std::vector<ModelX::Reg> regs; bool rc = false;   // rev 28: record regions
     std::vector<ModelX::Reg> regs0; bool rc0 = false, a4won = false; size_t osz0 = best_osz;   // the choice before A4
+    double lg_eq[5] = {0, 0, 0, 0, 0}; size_t lg_cur = 0, lg_lim = 0, lg_z = 0, lg_hr = 0;   // A4COST-X log
     if (REC && !qc) {
         find_regions(best_src, regs);
         if (!regs.empty()) {
@@ -420,13 +421,16 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             if (keep) { best_osz = z; rc = best_t != 3; } else regs.clear();
         }
         regs0 = regs; rc0 = rc; osz0 = best_osz;
+        if (getenv("ACE_A4LOG") && best_src.size() >= 4096) { const size_t nn = best_src.size(); const U32 S5[5] = {1, 2, 4, 8, 16};
+            for (int k = 0; k < 5; ++k) { size_t e = 0; for (size_t i = S5[k]; i < nn; ++i) e += best_src[i] == best_src[i - S5[k]]; lg_eq[k] = (double)e / nn; } }
         if (a4 && best_src.size() >= 4096) {   // A4 (xqbpb CMSIL-2): one stride-4 record region over the whole block (32-bit words, e.g. Alpha code)
             // against the regions above / none - an encoder trial only (the decoder reads any stride 1..64); kept if smaller than the current
             // choice (switching a block into record mode needs >= 1 %, as above)
             const std::vector<ModelX::Reg> r4{{0u, (U32)best_src.size(), 4u}};
             const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const bool sw = regs.empty() && best_t != 3;
             const size_t cur = regs.empty() ? sz[best_t] : best_osz + hr, lim = sw ? cur * 99 / 100 + 1 : cur;
-            const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, lim > hr ? lim - hr : 0, f0);
+            const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, getenv("ACE_A4LOG") ? NOB : (lim > hr ? lim - hr : 0), f0);
+            lg_cur = cur; lg_lim = lim; lg_z = z; lg_hr = hr;
             if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; a4won = true; }
         }
     }
@@ -485,11 +489,20 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
         need = need_plain(in, wrin, (size_t)m, dictb, crlf, wf, xf, inf, best_t == 4, regs.size());
         return need != SIZE_MAX;
     };
-    if (!a4won) return finish(regs, rc, best_osz, outb, need);
+    auto lg = [&](size_t fa, size_t fn) { if (!getenv("ACE_A4LOG")) return;
+#ifdef LS
+        const int lv = 23;
+#else
+        const int lv = 21;
+#endif
+        fprintf(stderr, "A4LOG L%d n %zu t %d qc %d regs0 %zu eq1 %.4f eq2 %.4f eq4 %.4f eq8 %.4f eq16 %.4f cur %zu lim %zu z %zu hr %zu won %d finA4 %zu finNo %zu\n",
+                lv, in.size(), best_t, (int)qc, regs0.size(), lg_eq[0], lg_eq[1], lg_eq[2], lg_eq[3], lg_eq[4], lg_cur, lg_lim, lg_z, lg_hr, (int)a4won, fa, fn); };
+    if (!a4won) { const bool r = finish(regs, rc, best_osz, outb, need); lg(0, outb.size()); return r; }
     if (a4_taken) *a4_taken = true;
     if (!finish(regs, rc, best_osz, outb, need)) return false;
-    std::vector<U8> b2; size_t need2 = 0;
+    std::vector<U8> b2; size_t need2 = 0; const size_t fa = outb.size();
     if (finish(regs0, rc0, osz0, b2, need2) && b2.size() <= outb.size()) { outb.swap(b2); need = need2; }
+    lg(fa, b2.size());
     return true;
 }
 
