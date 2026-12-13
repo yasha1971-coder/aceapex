@@ -962,3 +962,6 @@ int aceapex_decode_streams(const void* src, size_t src_size, aceapex_streams_t* 
     const int r = ax_api<int>([&] { return ax_decode_streams_impl(src, src_size, out); });
     if (r < 0 && out && (out->lit || out->boffs_vec)) aceapex_streams_free(out);   // a failed call hands nothing out
     return r; }
+#if defined(AX_BWT_EMBED)
+#include "ax_bwt_embed.inc"   // src/bwt and libsais in this unit when it is built alone (src/ax_bwt_cfg.h; TurboBench)
+#endif

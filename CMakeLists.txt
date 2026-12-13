@@ -39,6 +39,8 @@ function(aceapex_bwt tgt)
   if(ACEAPEX_BWT)
     target_compile_definitions(${tgt} PRIVATE AX_BWT)
     target_include_directories(${tgt} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libsais/include)
+  else()
+    target_compile_definitions(${tgt} PRIVATE AX_NO_BWT)   # OFF stays without the codec (src/ax_bwt_cfg.h would embed it)
   endif()
 endfunction()
 
