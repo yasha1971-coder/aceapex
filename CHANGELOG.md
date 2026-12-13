@@ -19,6 +19,12 @@ default profile), level 10 (new). Every other level writes the bytes of 2.8.0; 2
   A4 trial won by > 1.4 %; the A4 trial stops after 1 / 2 MiB when its output is above 0.995 / 0.990 x the current choice's (thresholds
   from the per-block curves of every block of silesia, DEV-2 and HOLD-2 at levels 21 and 23, xqbpb a4cost1). Level 21 compression,
   1 thread, three silesia pieces: x0.73 -> x0.955 of the build without A4; archives byte-equal on silesia, DEV-2 and HOLD-2.
+- **Level 23: record regions with any stride and flags on every block (TRINITY-NEXT-2):** the level-23 encoder (model 4) also tries
+  record regions found over strides 2..64 per 4 KiB window (find_regions' rule; it checks 8 / 16 / 24 / 32) and the two best whole-block
+  strides besides 4 (checked by both finishes, as A4), each kept if smaller with its region list counted; the flags sh / sk / ec are tried
+  on every block (were: plain or dictionary blocks / x86 or ELF / ELF). Encoder only, in `src/ax_cm_contract_r66.inc`: the decoder
+  already read these flags on any block and any stride 1..64, so the 2.9.0 decoder reads the new archives. Level 21 writes the bytes it
+  wrote before. xqbpb next2: silesia level 23 43 501 688 -> 43 122 284 B (kanzi 8: 43 287 482; sao -397 342), no DEV-2 / HOLD-2 piece larger.
 - **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest earlier match at every position, found from
   the block's suffix array (libsais, the nearest earlier neighbours in suffix order on both sides; FASTOPT-1). The same bytes in
   every build: a build without libsais (`AX_BWT` off, as lzbench builds the library) refuses level 10 like level 22, and a
