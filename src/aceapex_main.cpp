@@ -1591,15 +1591,29 @@ __attribute__((noinline, aligned(64))) static void dna_unpack4(const uint8_t* se
     static const uint8_t B2[4]={'A','C','G','T'};
     for(size_t i=full<<2;i<n;i++) dst[i]=B2[(seq[i>>2] >> (6-2*(i&3))) & 3];
 }
-// case mask: a set bit lowers the base (| 0x20); a zero mask byte skips 8 positions
+// case mask: a set bit lowers the base (| 0x20), bit 7 = the first of 8 positions. Branch-free for whole groups of 8: one
+// 64-bit OR with the mask byte spread to 8 bytes (table in the host byte order); the same bytes as the
+// bit loop it replaces (DNA-ALIGN: that loop's speed followed the compiler's unrolling, i.e. unrelated code).
 __attribute__((noinline, aligned(64))) static void dna_case(const uint8_t* cse, size_t n, uint8_t* dst){
-    const size_t nb8=(n+7)>>3;
-    for(size_t k=0;k<nb8;k++){
+    // built at compile time (no first-use race between decode threads); position j sits in the byte that memcpy loads from
+    // dst+j: bits 8j..8j+7 on little-endian hosts, bits 8(7-j).. on big-endian ones
+    struct X8T { uint64_t v[256]; constexpr X8T() : v{} { for (int m = 0; m < 256; m++) { uint64_t x = 0;
+        for (int j = 0; j < 8; j++) if (m & (0x80 >> j)) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            x |= (uint64_t)0x20 << (8 * (7 - j));
+#else
+            x |= (uint64_t)0x20 << (8 * j);
+#endif
+        }
+        v[m] = x; } } };
+    static constexpr X8T X8T_{}; const uint64_t* X8 = X8T_.v;
+    const size_t full=n>>3;
+    for(size_t k=0;k<full;k++){
         const uint8_t m=cse[k];
         if(!m) continue;
-        const size_t base=k<<3, lim=(base+8<=n)?8:(n-base);
-        for(size_t j=0;j<lim;j++) if(m & (0x80>>j)) dst[base+j]|=0x20;
+        uint64_t v; memcpy(&v,dst+(k<<3),8); v|=X8[m]; memcpy(dst+(k<<3),&v,8);
     }
+    if(n&7){ const uint8_t m=cse[full]; const size_t base=full<<3; for(size_t j=0;j<(n&7);j++) if(m & (0x80>>j)) dst[base+j]|=0x20; }
 }
 // Aligned to 64 B: its unpack loops are sensitive to where the function lands; an unrelated 300-byte change elsewhere in
 // this file moved it and cost +17 % on the default chr1 decode, 1 thread (perf gate, 03.10); aligned, 0.137 s either way.

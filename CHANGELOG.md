@@ -4,6 +4,13 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.9.1)
+
+- **DNA decode (DNA-ALIGN):** the two hot loops of the default-profile DNA decode are separate, non-inlined, 64-byte aligned
+  functions, so their code no longer follows unrelated edits of the translation unit; the case mask is applied branch-free
+  (one 64-bit OR per 8 positions). chr1 level 12, 1 thread, ace-core: 2 525 MB/s vs 1 793 (2.8.0) and 1 634 (2.9.0), median
+  of 15 shuffled rounds; the same build after an unrelated edit 2 530. Archive bytes unchanged (decoder only).
+
 ## v2.9.0 — 2026-12-12
 
 Archive bytes change only where stated: level 21 (CM model 3), level 9 (now FASTP4; in 2.8.0 an unlisted level that wrote the
