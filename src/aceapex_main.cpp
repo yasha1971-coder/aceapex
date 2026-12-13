@@ -1,3 +1,4 @@
+#include "ax_bwt_cfg.h"  // first: AX_BWT / AX_BWT_EMBED (the BWT codec and libsais in this build, TB22MAC-1) before any header tests it
 #include "aceapex.h"
 #include "ax_align.h"
 #include "ax_env.h"      // ax_getenv: tuning knobs only with ACEAPEX_ENV_TUNING (lzbench #336)

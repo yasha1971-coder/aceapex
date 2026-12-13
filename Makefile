@@ -31,8 +31,12 @@ SRCS = src/aceapex_api.cpp
 OBJS := $(SRCS:.cpp=.o)
 
 # BWT profile (2.8.0, docs/FORMAT_BWT.md): the block codec src/bwt (separate units) and libsais (third_party, Apache-2.0).
-# AX_BWT=0 builds the library without it (level 22 and header version 5 refused), as TurboBench and lzbench build it.
+# AX_BWT=0 builds the library without it (-DAX_NO_BWT: levels 22 and 10 and header version 5 refused). A build of
+# src/aceapex_api.cpp alone with -Isrc (TurboBench) compiles the codec into that unit (src/ax_bwt_cfg.h, AX_BWT_EMBED).
 AX_BWT ?= 1
+ifneq ($(AX_BWT),1)
+CXXFLAGS += -DAX_NO_BWT
+endif
 ifeq ($(AX_BWT),1)
 BWT_SRCS = src/bwt/archive_h23.cpp src/bwt/entropy_qf.cpp src/bwt/entropy_v3.cpp src/bwt/library_bwt.cpp src/bwt/preprocess.cpp
 BWT_OBJS = $(BWT_SRCS:.cpp=.o) third_party/libsais/src/libsais.o
@@ -58,7 +62,7 @@ clean:
 	rm -rf $(OBJS) $(BWT_OBJS) $(PROG) axdec libaceapex_decode.so libaceapex_gpu.so.1 libaceapex_gpu.so build/zstd
 
 # aceapex_api.cpp #includes aceapex_main.cpp; make must see that edge.
-src/aceapex_api.o: src/aceapex_main.cpp src/aceapex.h src/ax_align.h src/ax_fast.h src/ax_fast_enc.h src/ax_fast_glue.h src/ax_fast_wide.h src/ax_zframe.h src/lit_fse.cpp src/ax_cm.h src/ax_cm_model.h src/ax_cm_model_v2.h src/ax_cm_model_v3.h src/ax_cm_contract_r66.inc src/ax_bwt.h src/bwt/archive_h23.hpp
+src/aceapex_api.o: src/aceapex_main.cpp src/aceapex.h src/ax_bwt_cfg.h src/ax_align.h src/ax_fast.h src/ax_fast_enc.h src/ax_fast_glue.h src/ax_fast_wide.h src/ax_zframe.h src/lit_fse.cpp src/ax_cm.h src/ax_cm_model.h src/ax_cm_model_v2.h src/ax_cm_model_v3.h src/ax_cm_contract_r66.inc src/ax_bwt.h src/bwt/archive_h23.hpp
 
 # Standalone C99 decoder (no C++, no threads): CLI and a shared library for bindings.
 axdec: c/axdec.c c/aceapex_decode.c c/aceapex_decode.h c/ax_rans.h c/ax_lit_open.h c/ax_env.h c/ax_fast.h

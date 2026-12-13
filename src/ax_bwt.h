@@ -1,8 +1,9 @@
 // ax_bwt.h - the BWT profile: ACEPX2 header version 5, profile 3, library level 22 (2.8.0, BWT-1, docs/FORMAT_BWT.md).
 // Container as the CM profile's (src/ax_cm.h): 68-byte header with its own CRC32C, a block table of num_blocks + 1 offsets with
 // a CRC32C, blocks that are stored (kind 0) or a C2BWT001 frame of H2.32 (kind 1, src/bwt). The block codec is compiled only
-// with AX_BWT (the project's Makefile, CMake and package link third_party/libsais); a library built without it - TurboBench and
-// lzbench build aceapex_api.cpp alone - refuses level 22 and version 5 with ACEAPEX_ERR_DATA.
+// with AX_BWT: separate units in the project's Makefile, CMake and package, or compiled into aceapex_api.cpp's own unit when that
+// file is built alone (TurboBench; src/ax_bwt_cfg.h, AX_BWT_EMBED). A library without it (AX_NO_BWT, a 32-bit target, the files
+// absent as in lzbench) refuses level 22 and version 5 with ACEAPEX_ERR_DATA.
 // Every check of the header, the table and a frame's buffers comes before the allocation it guards; no exception of the block
 // codec leaves this file (std::bad_alloc -> -3, anything else -> -2).
 #pragma once
