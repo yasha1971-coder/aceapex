@@ -270,16 +270,30 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
         if ((op & (FR - 1)) == 0) rep = 0;   // the repeat distance starts at 0 in every sub-frame
         const uint64_t bbase = op & ~(FR - 1);
         uint64_t o = op; uint32_t r = rep;
-        for (uint32_t t = 0; t < tc; ++t) { const PE en = TP[sc[t]];
-            if ((o + en.lit + en.len > lim) | (en.lit > (uint64_t)(le - li))) return -2;   // the token ends <= n - 32: its 32-byte writes stay below n
-            cp32(out + o, li); if (__builtin_expect(en.lit > 32, 0)) for (uint32_t k = 32; k < en.lit; k += 32) cp32(out + o + k, li + k);
-            li += en.lit; o += en.lit;
-            const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & en.mask; q0 += en.i0; q1 += en.i1; q2 += en.i2;
-            const uint32_t d = (r & en.rmask) | ((MIND + v) & ~en.rmask); r = d;
-            if (en.len != 0 && (uint64_t)(d - 1) >= o - bbase) return -2;   // distance inside the sub-frame, before the copy reads
-            uint8_t* dst = out + o; const uint8_t* srcp = dst - d;
-            cp32(dst, srcp); if (__builtin_expect(en.len > 32, 0)) for (uint32_t k = 32; k < en.len; k += 32) cp32(dst + k, srcp + k);
-            o += en.len; }
+        // FRAME-2: the tokens in chunks of TK, two passes per chunk. Pass 1 makes no copies: the checks, the offset from q0..q2 or
+        // the repeat distance, and per token lit / len / d into small arrays - the q pointers and r stay in registers (with the copies in
+        // the same loop they were spilled to the stack: a chain through memory on every token). Pass 2 copies, with a prefetch of the
+        // match source PF tokens ahead. Every check of a chunk comes before its copies (the same refusals; fewer bytes written first).
+        constexpr uint32_t TK = 512, PF = 8;
+        uint16_t TL[TK], TM[TK]; uint32_t TD[TK], TO[TK + PF];
+        for (uint32_t t0 = 0; t0 < tc; t0 += TK) {
+            const uint32_t k = std::min(TK, tc - t0); uint64_t o1 = o; const uint8_t* li1 = li;
+            for (uint32_t j = 0; j < k; ++j) { const PE en = TP[sc[t0 + j]];
+                if ((o1 + en.lit + en.len > lim) | (en.lit > (uint64_t)(le - li1))) return -2;   // the token ends <= n - 32: its 32-byte writes stay below n
+                li1 += en.lit; o1 += en.lit;
+                const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & en.mask; q0 += en.i0; q1 += en.i1; q2 += en.i2;
+                const uint32_t d = (r & en.rmask) | ((MIND + v) & ~en.rmask); r = d;
+                if (en.len != 0 && (uint64_t)(d - 1) >= o1 - bbase) return -2;   // distance inside the sub-frame, before the copy reads
+                TL[j] = en.lit; TM[j] = en.len; TD[j] = d; TO[j] = (uint32_t)(o1 - op); o1 += en.len; }
+            for (uint32_t j = k; j < k + PF; ++j) TO[j] = TO[k - 1];
+            for (uint32_t j = 0; j < k; ++j) {
+                __builtin_prefetch(out + op + TO[j + PF] - (j + PF < k ? TD[j + PF] : 0));
+                const uint32_t lit = TL[j], len = TM[j];
+                cp32(out + o, li); if (__builtin_expect(lit > 32, 0)) for (uint32_t q = 32; q < lit; q += 32) cp32(out + o + q, li + q);
+                li += lit; o += lit;
+                uint8_t* dst = out + o; const uint8_t* srcp = dst - TD[j];
+                cp32(dst, srcp); if (__builtin_expect(len > 32, 0)) for (uint32_t q = 32; q < len; q += 32) cp32(dst + q, srcp + q);
+                o += len; } }
         if (q0 != q0s + c0 || q1 != q1s + c1 || q2 != q2s + c2) return -2;
         const uint64_t tr = (uint64_t)(le - li); if (o + tr != end) return -2;
         memcpy(out + o, li, (size_t)tr); op = end; rep = r;
