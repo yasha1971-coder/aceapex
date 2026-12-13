@@ -355,6 +355,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             if (c0.ovf && pass == 0) continue;
             *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255; o.resize((size_t)(c0.op - o.data())); return o; } };
     const size_t NOB = (size_t)-1;   // rev 65: a trial gives only its coded size; it stops and returns NOB once its size can only be >= L
+    std::vector<size_t>* tq_out = nullptr;   // A4COST-X log: the output size after each 1 MiB of a trial
     auto trial = [&](const std::vector<U8>& src, int xc, const std::vector<ModelX::Reg>* rg, size_t L, Flags f) -> size_t {
         const long long m = (long long)src.size(); const long long CHK = 1LL << 20;
         for (int pass = 0; ; ++pass) {
@@ -363,6 +364,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             { MPtr m0(xc != 0, f); if (xc) { ModelX* mx = static_cast<ModelX*>(m0.get()); mx->wk = xc == 2 ? 1 : xc == 3 ? 3 : 0; if (rg) mx->regs = *rg; } m0->init_len(m);
               for (long long k = 0; k < m && !stop; k += CHK) { const long long nk = std::min<long long>(CHK, m - k);
                   if (xc) code_bytes_x86<false, true, false>(*static_cast<ModelX*>(m0.get()), c0, src.data() + k, nullptr, nk, nullptr); else code_bytes<false, true, false>(*m0, c0, src.data() + k, nullptr, nk, nullptr);
+                  if (tq_out) tq_out->push_back((size_t)(c0.op - o.data()));
                   if (L != NOB && (size_t)(c0.op - o.data()) + 4 >= L) stop = true; } }   // the output only grows; 4 = the final flush
             if (stop) return NOB;
             if (c0.ovf && pass == 0) continue;
@@ -411,7 +413,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
       if (z != NOB && szq * 100 <= sz[best_t] * 99) { qc = true; best_t = 0; best_esc = 0; best_src = in; best_osz = z; } }
     std::vector<ModelX::Reg> regs; bool rc = false;   // rev 28: record regions
     std::vector<ModelX::Reg> regs0; bool rc0 = false, a4won = false; size_t osz0 = best_osz;   // the choice before A4
-    double lg_eq[5] = {0, 0, 0, 0, 0}; size_t lg_cur = 0, lg_lim = 0, lg_z = 0, lg_hr = 0;   // A4COST-X log
+    double lg_eq[5] = {0, 0, 0, 0, 0}; size_t lg_cur = 0, lg_lim = 0, lg_z = 0, lg_hr = 0; std::vector<size_t> lg_q, lg_c;   // A4COST-X log
     if (REC && !qc) {
         find_regions(best_src, regs);
         if (!regs.empty()) {
@@ -429,7 +431,8 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             const std::vector<ModelX::Reg> r4{{0u, (U32)best_src.size(), 4u}};
             const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const bool sw = regs.empty() && best_t != 3;
             const size_t cur = regs.empty() ? sz[best_t] : best_osz + hr, lim = sw ? cur * 99 / 100 + 1 : cur;
-            const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, getenv("ACE_A4LOG") ? NOB : (lim > hr ? lim - hr : 0), f0);
+            if (getenv("ACE_A4LOG")) { tq_out = &lg_c; trial(best_src, best_t == 3 ? 1 : regs.empty() ? 0 : 3, regs.empty() ? nullptr : &regs, NOB, f0); tq_out = &lg_q; }   // the current choice's curve
+            const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, getenv("ACE_A4LOG") ? NOB : (lim > hr ? lim - hr : 0), f0); tq_out = nullptr;
             lg_cur = cur; lg_lim = lim; lg_z = z; lg_hr = hr;
             if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; a4won = true; }
         }
@@ -495,14 +498,16 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
 #else
         const int lv = 21;
 #endif
-        fprintf(stderr, "A4LOG L%d n %zu t %d qc %d regs0 %zu eq1 %.4f eq2 %.4f eq4 %.4f eq8 %.4f eq16 %.4f cur %zu lim %zu z %zu hr %zu won %d finA4 %zu finNo %zu\n",
-                lv, in.size(), best_t, (int)qc, regs0.size(), lg_eq[0], lg_eq[1], lg_eq[2], lg_eq[3], lg_eq[4], lg_cur, lg_lim, lg_z, lg_hr, (int)a4won, fa, fn); };
+        std::string qs, cs; for (size_t v : lg_q) qs += std::to_string(v) + ","; if (qs.empty()) qs = "-"; for (size_t v : lg_c) cs += std::to_string(v) + ","; if (cs.empty()) cs = "-";
+        fprintf(stderr, "A4LOG L%d n %zu t %d qc %d regs0 %zu eq1 %.4f eq2 %.4f eq4 %.4f eq8 %.4f eq16 %.4f cur %zu lim %zu z %zu hr %zu won %d finA4 %zu finNo %zu q %s c %s\n",
+                lv, in.size(), best_t, (int)qc, regs0.size(), lg_eq[0], lg_eq[1], lg_eq[2], lg_eq[3], lg_eq[4], lg_cur, lg_lim, lg_z, lg_hr, (int)a4won, fa, fn, qs.c_str(), cs.c_str()); };
     if (!a4won) { const bool r = finish(regs, rc, best_osz, outb, need); lg(0, outb.size()); return r; }
     if (a4_taken) *a4_taken = true;
     if (!finish(regs, rc, best_osz, outb, need)) return false;
     std::vector<U8> b2; size_t need2 = 0; const size_t fa = outb.size();
-    if (finish(regs0, rc0, osz0, b2, need2) && b2.size() <= outb.size()) { outb.swap(b2); need = need2; }
-    lg(fa, b2.size());
+    const bool ok2 = finish(regs0, rc0, osz0, b2, need2); const size_t fn = ok2 ? b2.size() : 0;
+    if (ok2 && b2.size() <= outb.size()) { outb.swap(b2); need = need2; }
+    lg(fa, fn);
     return true;
 }
 
