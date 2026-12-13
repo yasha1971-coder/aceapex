@@ -458,7 +458,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &R, lim > hr2 ? lim - hr2 : 0, f0);
             if (z != NOB && z + hr2 < lim) { regs = R; best_osz = z; rc = best_t != 3; best_curve = t_curve; return true; }
             return false; };
-        if (NX2 && best_src.size() >= 8192) { std::vector<ModelX::Reg> r2; find_regions2(best_src, r2); try_regs(r2); }   // NEXT-2 (model 4): strides 2..64
+        // L23-COST-1 variant Va: no regions over strides 2..64
         regs0 = regs; rc0 = rc; osz0 = best_osz;
         if (a4 && best_src.size() >= 4096) {   // A4 (xqbpb CMSIL-2): one stride-4 record region over the whole block (32-bit words, e.g. Alpha code)
             // against the regions above / none - an encoder trial only (the decoder reads any stride 1..64); kept if smaller than the current
