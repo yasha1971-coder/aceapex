@@ -487,7 +487,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
         Flags fl;
         if (RC && dictb && wflag[best_t] && !qc && !rc) { Flags f = fl; f.s7 = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // rev 51
             if (z != NOB && z < best_osz) { fl.s7 = true; best_osz = z; } }
-        if (SH && (NX2 || ((best_t == 0 || dictb) && !qc && !rc))) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G1 (rev 61); NEXT-2: model 4 every block
+        if (SH && ((best_t == 0 || dictb) && !qc && !rc)) { Flags f = fl; f.sh = true;   /* L23-COST-1 variant Vc: sh as before */ const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G1 (rev 61); NEXT-2: model 4 every block
             if (z != NOB && z < best_osz) { fl.sh = true; best_osz = z; } }
         { static const U8 elfm[4] = {0x7F, 'E', 'L', 'F'}; const bool elf = std::search(best_src.begin(), best_src.end(), elfm, elfm + 4) != best_src.end();
           if (SK && (best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61); L23-COST-1: never won on every block (xqbpb l23cost1)
