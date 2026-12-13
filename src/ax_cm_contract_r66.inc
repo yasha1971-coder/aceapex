@@ -356,7 +356,8 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255; o.resize((size_t)(c0.op - o.data())); return o; } };
     const size_t NOB = (size_t)-1;   // rev 65: a trial gives only its coded size; it stops and returns NOB once its size can only be >= L
     // A4-COST-1: every trial leaves its output size after each 1 MiB in t_curve; a trial given cmp_curve stops after 2 MiB when its output
-    // is above 0.990 x the compared curve's (the A4 trial against the current choice; xqbpb a4cost1: every A4 trial that won was <= 0.9871)
+    // is above 0.990 x the compared curve's, or after 1 MiB above 0.995 x (the A4 trial against the current choice; xqbpb a4cost1: every A4
+    // trial that won was <= 0.9904 after 1 MiB and <= 0.9871 after 2 MiB)
     std::vector<size_t> t_curve; const std::vector<size_t>* cmp_curve = nullptr;
     auto trial = [&](const std::vector<U8>& src, int xc, const std::vector<ModelX::Reg>* rg, size_t L, Flags f) -> size_t {
         const long long m = (long long)src.size(); const long long CHK = 1LL << 20;
@@ -367,7 +368,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
               for (long long k = 0; k < m && !stop; k += CHK) { const long long nk = std::min<long long>(CHK, m - k);
                   if (xc) code_bytes_x86<false, true, false>(*static_cast<ModelX*>(m0.get()), c0, src.data() + k, nullptr, nk, nullptr); else code_bytes<false, true, false>(*m0, c0, src.data() + k, nullptr, nk, nullptr);
                   const size_t osz = (size_t)(c0.op - o.data()); t_curve.push_back(osz);
-                  if (cmp_curve && t_curve.size() == 2 && cmp_curve->size() > 2 && osz * 1000 > (*cmp_curve)[1] * 990) stop = true;
+                  if (cmp_curve && cmp_curve->size() > 2 && ((t_curve.size() == 1 && osz * 1000 > (*cmp_curve)[0] * 995) || (t_curve.size() == 2 && osz * 1000 > (*cmp_curve)[1] * 990))) stop = true;
                   if (L != NOB && osz + 4 >= L) stop = true; } }   // the output only grows; 4 = the final flush
             if (stop) return NOB;
             if (c0.ovf && pass == 0) continue;
