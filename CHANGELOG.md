@@ -4,7 +4,10 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased (after 2.8.1)
+## v2.9.0 — 2026-12-12
+
+Archive bytes change only where stated: level 21 (CM model 3), level 9 (now FASTP4; in 2.8.0 an unlisted level that wrote the
+default profile), level 10 (new). Every other level writes the bytes of 2.8.0; 2.9.0 reads every 2.8.0 archive.
 
 - **Levels 21 and 23: a stride-4 record candidate (A4, TRINITY-CMSIL-2 / A4-EMBED-1):** the encoder also tries one record region with
   stride 4 over the whole block (32-bit words: the Alpha COFF code of silesia's mozilla) and keeps it if smaller (a switch into record
@@ -62,7 +65,7 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   macOS and Windows keep the buffer path. pwrite of block ranges from the threads was measured first and does not scale
   (the inode lock serialises buffered writes to one file).
 
-## v2.8.1 — unreleased (packaging; archive bytes, CLI and API of 2.8.0 unchanged)
+### Packaging and portability (planned as 2.8.1, shipped in 2.9.0)
 
 - **Shared library names and pkg-config (SOVER-1):** the CMake build sets the library's VERSION and SOVERSION as zstd and lz4
   do - `libaceapex.so.2.8.1` with SONAME `libaceapex.so.2` (links `.so.2`, `.so`) - and installs `lib/pkgconfig/aceapex.pc`
