@@ -27,6 +27,16 @@ an existing level are format-level too: issue first.
 - commit subject: `area: what changed (numbers)`, e.g. `CLI d: atomic --out FILE (200/200 corrupt archives leave no
   FILE)`; the body says how it was measured and where the log is (`results/`).
 
+Performance guard pairs the PR and its `dev` merge-base on one Ubuntu x86 runner per level. Its job summary shows
+archive sizes, the first compression of each build and the paired decompression change. Compression throughput is
+informational. The same generated archive is reused for the timed decode rounds. Attached receipts include the archive
+SHA-256 and worker SHA-256, decompression A/A and its failure limit. When worker bytes, archive bytes and invocation
+match, the summary labels the decode comparison `IDENTICAL` and retains the measured delta and observed verdict.
+For intentional
+archive changes, add a line such as `PERFGUARD-ARCHIVE-CHANGES: 1, 3` to the PR description after recording approval.
+The declaration covers the listed archive bytes. Decompression speed and round-trip checks still apply. When the
+decompression A/A gap exceeds 5%, the summary reports noise and the archive check still runs.
+
 ## License
 
 Contributions are accepted under the MIT license of this repository (`LICENSE`). Code taken from elsewhere keeps its
