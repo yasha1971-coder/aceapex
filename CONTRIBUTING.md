@@ -32,10 +32,11 @@ archive sizes, the first compression of each build and the paired decompression 
 informational. The same generated archive is reused for the timed decode rounds. Attached receipts include the archive
 SHA-256 and worker SHA-256, decompression A/A and its failure limit. When worker bytes, archive bytes and invocation
 match, the summary labels the decode comparison `IDENTICAL` and retains the measured delta and observed verdict.
-For intentional
-archive changes, add a line such as `PERFGUARD-ARCHIVE-CHANGES: 1, 3` to the PR description after recording approval.
-The declaration covers the listed archive bytes. Decompression speed and round-trip checks still apply. When the
-decompression A/A gap exceeds 5%, the summary reports noise and the archive check still runs.
+For an approved archive change, the coordinator adds the `bytes-change` label and the PR description lists the levels
+on a line such as `PERFGUARD-ARCHIVE-CHANGES: 1, 3`. A changed archive at a listed level is accepted only if the size
+increases by at most 0.05% and the latest stable release restores the original bytes exactly. Remaining levels require
+the same archive SHA-256. Decompression speed and round-trip checks still apply. When the decompression A/A gap
+exceeds 5%, the summary reports noise and the archive check still runs.
 
 ## License
 
