@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+import filecmp
 import hashlib
 import json
 import math
@@ -11,6 +12,7 @@ import random
 import re
 from statistics import median
 import subprocess
+from tempfile import TemporaryDirectory
 
 
 LEVELS = (1, 3, 9, 10, 13, 21, 22, 23)
@@ -35,6 +37,42 @@ def archive_declarations(text):
     if len(levels) != len(set(levels)) or not set(levels) <= set(LEVELS):
         raise ValueError("PERFGUARD-ARCHIVE-CHANGES contains an unknown or duplicate level")
     return set(levels)
+
+
+def approved_levels(event, manual_levels):
+    pr = event.get("pull_request")
+    if pr is None:
+        text = f"PERFGUARD-ARCHIVE-CHANGES: {manual_levels}" if manual_levels else ""
+        return archive_declarations(text)
+    if not any(label["name"] == "bytes-change" for label in pr.get("labels", [])):
+        return set()
+    levels = archive_declarations(pr.get("body") or "")
+    if not levels:
+        raise ValueError("bytes-change requires a PERFGUARD-ARCHIVE-CHANGES level declaration")
+    return levels
+
+
+def archive_verdict(changed, allowed, sizes, verify_release):
+    if not changed:
+        return "PASS", "byte-identical"
+    if not allowed:
+        return "FAIL", "change outside approved levels"
+    # Compare against exactly +0.05%, without rounding a displayed percentage.
+    if sizes[1] * 2000 > sizes[0] * 2001:
+        return "FAIL", "archive grew by more than 0.05%"
+    if not verify_release():
+        return "FAIL", "released decoder did not restore the original bytes"
+    return "CHANGED", "released decoder restored byte-identically"
+
+
+def release_round_trip(decoder, archive, raw, work):
+    if decoder is None:
+        return False
+    with TemporaryDirectory(dir=work) as directory:
+        restored = Path(directory) / "restored"
+        result = subprocess.run([str(decoder.resolve()), "d", "--in", str(archive),
+                                 "--out", str(restored), "--threads", "1"], check=False)
+        return result.returncode == 0 and restored.is_file() and filecmp.cmp(raw, restored, shallow=False)
 
 
 def speed_result(samples, *, same_invocation=False):
@@ -117,10 +155,7 @@ def measure(args):
         if raw.stat().st_size != CORPUS_BYTES or sha256(raw) != CORPUS_SHA256:
             raise RuntimeError("silesia.tar does not match the pinned corpus")
         event = json.loads(args.event.read_text(encoding="utf-8"))
-        if "pull_request" in event:
-            declared = archive_declarations(event["pull_request"].get("body") or "")
-        else:
-            declared = archive_declarations(f"PERFGUARD-ARCHIVE-CHANGES: {args.declared}" if args.declared else "")
+        declared = approved_levels(event, args.declared)
 
     # Pin both comparison workers to the first allowed logical CPU.
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
@@ -146,14 +181,24 @@ def measure(args):
         raise RuntimeError("archive sizes differ from timed receipts")
     digests = [sha256(path) for path in (base_path, head_path)]
     changed = archive_sizes[0] != archive_sizes[1] or digests[0] != digests[1]
-    archive_state = "DECLARED" if changed and level in declared else "FAIL" if changed else "PASS"
+    release_checked = False
+
+    def verify_release():
+        nonlocal release_checked
+        if args.release_decoder is None or not args.release_tag or not args.release_sha:
+            return False
+        release_checked = True
+        return release_round_trip(args.release_decoder, head_path, raw, args.work)
+
+    archive_state, archive_reason = archive_verdict(changed, level in declared, archive_sizes, verify_release)
     same_invocation = not changed and not delay and head_level == level and worker_digests[0] == worker_digests[1]
     speed = {"C": compression_info(rounds),
              "D": speed_result([[r["D"] for r in triplet] for triplet in rounds], same_invocation=same_invocation)}
     failed = archive_state == "FAIL" or speed["D"]["state"] == "FAIL"
     receipt = {"level": level, "control": case, "base": args.base_sha, "head": args.head_sha,
                "worker_sha256": worker_digests, "archive_sizes": archive_sizes,
-               "archive_sha256": digests, "archive_state": archive_state,
+               "archive_sha256": digests, "archive_state": archive_state, "archive_reason": archive_reason,
+               "released_decoder": {"tag": args.release_tag, "commit": args.release_sha} if release_checked else None,
                "speed": speed, "rounds": rounds, "would_fail": failed}
     args.output.write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(render([receipt]), end="")
@@ -167,12 +212,19 @@ def measure(args):
 
 
 def render(rows):
-    lines = ["| Level | Archive B, base → PR | Archive | C MB/s, base → PR (single Δ) | C | "
+    lines = ["| Level | Archive B, base → PR (Δ) | Archive | C MB/s, base → PR (single Δ) | C | "
              "D MB/s, base → PR (paired Δ) | D A/A / limit | D |",
              "|---:|---:|---|---:|---|---:|---:|---|"]
     for row in sorted(rows, key=lambda row: row["level"]):
         size_a, size_h = row["archive_sizes"]
-        cells = [str(row["level"]), f"{size_a:,} → {size_h:,}", row["archive_state"]]
+        verdict = row["archive_state"]
+        reason = row.get("archive_reason")
+        if reason and verdict != "PASS":
+            verdict += f" ({reason})"
+        released = row.get("released_decoder")
+        if released:
+            verdict += f" · {released['tag']} `{released['commit'][:12]}`"
+        cells = [str(row["level"]), f"{size_a:,} → {size_h:,} ({(size_h-size_a)/size_a:+.3%})", verdict]
         c, d = (row["speed"][phase] for phase in ("C", "D"))
         d_state = d["state"]
         if "raw_state" in d:
@@ -216,12 +268,23 @@ def main():
     run.add_argument("--level", type=int, choices=LEVELS, required=True)
     run.add_argument("--control", choices=CONTROLS)
     run.add_argument("--declared", default="")
+    run.add_argument("--release-decoder", type=Path)
+    run.add_argument("--release-tag")
+    run.add_argument("--release-sha")
     run.add_argument("--base-sha", required=True)
     run.add_argument("--head-sha", required=True)
     report = modes.add_parser("summarize")
     report.add_argument("input", type=Path)
     report.add_argument("--controls-only", action="store_true")
+    intent = modes.add_parser("intent")
+    intent.add_argument("--event", type=Path, required=True)
+    intent.add_argument("--declared", default="")
+    intent.add_argument("--level", type=int, choices=LEVELS, required=True)
     args = cli.parse_args()
+    if args.mode == "intent":
+        event = json.loads(args.event.read_text(encoding="utf-8"))
+        print("yes" if args.level in approved_levels(event, args.declared) else "no")
+        return 0
     return measure(args) if args.mode == "measure" else summarize(args)
 
 

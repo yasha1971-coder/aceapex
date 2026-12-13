@@ -4,6 +4,15 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.9.1)
+
+- **Level 22 (and 10) in builds of `src/aceapex_api.cpp` alone (TB22MAC-1):** TurboBench compiles that one file with
+  `-I<aceapex>/src`; 2.8.0 - 2.9.0 then had no BWT codec and refused level 22 (its macOS BWT table showed "?aceapex 22 | 100 %").
+  On a 64-bit target, with `src/bwt` and `third_party/libsais` beside it, the unit now compiles the codec in itself
+  (`src/ax_bwt_cfg.h`, `src/ax_bwt_embed.inc`; libsais's external names prefixed `ax_`, so it links beside another libsais).
+  Levels 22 and 10 write the bytes of the separate build (claim `head_bwt_embed`, control `-DAX_NO_BWT`). `make AX_BWT=0` and
+  CMake `-DACEAPEX_BWT=OFF` pass `AX_NO_BWT` and stay without the codec. lzbench (flat copy of the sources) is unchanged.
+
 ## v2.9.0 — 2026-12-12
 
 Archive bytes change only where stated: level 21 (CM model 3), level 9 (now FASTP4; in 2.8.0 an unlisted level that wrote the
