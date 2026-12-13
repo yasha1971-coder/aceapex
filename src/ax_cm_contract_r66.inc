@@ -377,8 +377,8 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
     const size_t NOB = (size_t)-1;   // rev 65: a trial gives only its coded size; it stops and returns NOB once its size can only be >= L
     // A4-COST-1: every trial leaves its output size after each 1 MiB in t_curve; a trial given cmp_curve stops after 2 MiB when its output
     // is above 0.990 x the compared curve's, or after 1 MiB above 0.995 x (the A4 trial against the current choice; xqbpb a4cost1: every A4
-    // trial that won was <= 0.9904 after 1 MiB and <= 0.9871 after 2 MiB)
-    std::vector<size_t> t_curve; const std::vector<size_t>* cmp_curve = nullptr;
+    // trial that won was <= 0.9904 after 1 MiB and <= 0.9871 after 2 MiB); the limits cmp_t1 / cmp_t2 in 1 / 10000, 0 = no check there
+    std::vector<size_t> t_curve; const std::vector<size_t>* cmp_curve = nullptr; unsigned cmp_t1 = 9950, cmp_t2 = 9900;
     auto trial = [&](const std::vector<U8>& src, int xc, const std::vector<ModelX::Reg>* rg, size_t L, Flags f) -> size_t {
         const long long m = (long long)src.size(); const long long CHK = 1LL << 20;
         for (int pass = 0; ; ++pass) {
@@ -388,7 +388,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
               for (long long k = 0; k < m && !stop; k += CHK) { const long long nk = std::min<long long>(CHK, m - k);
                   if (xc) code_bytes_x86<false, true, false>(*static_cast<ModelX*>(m0.get()), c0, src.data() + k, nullptr, nk, nullptr); else code_bytes<false, true, false>(*m0, c0, src.data() + k, nullptr, nk, nullptr);
                   const size_t osz = (size_t)(c0.op - o.data()); t_curve.push_back(osz);
-                  if (cmp_curve && cmp_curve->size() > 2 && ((t_curve.size() == 1 && osz * 1000 > (*cmp_curve)[0] * 995) || (t_curve.size() == 2 && osz * 1000 > (*cmp_curve)[1] * 990))) stop = true;
+                  if (cmp_curve && cmp_curve->size() > 2 && ((t_curve.size() == 1 && cmp_t1 && osz * 10000 > (*cmp_curve)[0] * cmp_t1) || (t_curve.size() == 2 && cmp_t2 && osz * 10000 > (*cmp_curve)[1] * cmp_t2))) stop = true;
                   if (L != NOB && osz + 4 >= L) stop = true; } }   // the output only grows; 4 = the final flush
             if (stop) return NOB;
             if (c0.ovf && pass == 0) continue;
@@ -468,12 +468,15 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             const size_t cur = regs.empty() ? sz[best_t] : best_osz + hr, lim = sw ? cur * 99 / 100 + 1 : cur;
             cmp_curve = best_curve.empty() ? nullptr : &best_curve;
             const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, lim > hr ? lim - hr : 0, f0); cmp_curve = nullptr;
-            if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; a4won = true;
+            if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; a4won = true; best_curve = t_curve;
                 a4sure = (lim - z - hr) * 1000 > lim * 14; }   // A4-COST-1: won by > 1.4 % - the finish without A4 never won there (xqbpb a4cost1)
         }
         if (NX2 && a4 && best_src.size() >= 8192) {   // NEXT-2 (model 4): the two best whole-block strides besides 4; a win is checked by both finishes
             U32 eq[65]; eq_strides(best_src.data(), 0, best_src.size(), eq); const U32 s1 = pick_stride(eq, 4); eq[s1] = 0; const U32 s2 = pick_stride(eq, 4);
-            for (U32 s : {s1, s2}) if (s && try_regs({{0u, (U32)best_src.size(), s}})) { a4won = true; a4sure = false; }
+            // L23-COST-1: a stride trial stops after 1 MiB above 0.9975 x the current choice's curve (xqbpb l23cost1: every one that won <= 0.9935)
+            for (U32 s : {s1, s2}) { cmp_curve = best_curve.empty() ? nullptr : &best_curve; cmp_t1 = 9975; cmp_t2 = 0;
+                const bool w = s && try_regs({{0u, (U32)best_src.size(), s}}); cmp_curve = nullptr; cmp_t1 = 9950; cmp_t2 = 9900;
+                if (w) { a4won = true; a4sure = false; } }
         }
     }
     // the rest of the block for one choice of regions (A4-COST-1: run once, or twice when the A4 trial won - the second time with the
@@ -487,9 +490,9 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
         if (SH && (NX2 || ((best_t == 0 || dictb) && !qc && !rc))) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G1 (rev 61); NEXT-2: model 4 every block
             if (z != NOB && z < best_osz) { fl.sh = true; best_osz = z; } }
         { static const U8 elfm[4] = {0x7F, 'E', 'L', 'F'}; const bool elf = std::search(best_src.begin(), best_src.end(), elfm, elfm + 4) != best_src.end();
-          if (SK && (NX2 || best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61); NEXT-2: model 4 every block
+          if (SK && (best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61); L23-COST-1: never won on every block (xqbpb l23cost1)
               if (z != NOB && z < best_osz) { fl.sk = true; best_osz = z; } }
-          if (EC && (NX2 || elf)) { Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58; NEXT-2: model 4 every block
+          if (EC && elf) { Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58; L23-COST-1: never won on every block (xqbpb l23cost1)
               if (z != NOB && z < best_osz) { fl.ec = true; best_osz = z; } } }
         std::vector<U8> best_o; std::vector<long long> best_acc;
         best_o = adaptive(best_src, best_acc, xcm, rgp, fl);   // rev 65 (S2): the one pass with statistics of the chosen configuration
