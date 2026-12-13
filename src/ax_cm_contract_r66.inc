@@ -340,8 +340,13 @@ inline size_t need_plain(const std::vector<U8>& in, const std::vector<U8>& wrin,
 // rev 66's encode_one (every candidate, the smallest kept, no test switch, flags passed to the models instead of the globals):
 // the archive of in (its u64 n included) into outb; need = the block buffers its decode takes. false = no candidate.
 // std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
-// NEXT-2 (xqbpb next2): record regions with any stride 2..64 - per 4 KiB window as find_regions, and whole-block strides (A4's rule);
+// NEXT-2 (xqbpb next2), model 4 (level 23) only - the only model that defines LS: record regions with any stride 2..64 - per 4 KiB window as find_regions, and whole-block strides (A4's rule);
 // the decoder reads any stride 1..64 (2.9.0 included)
+#ifdef LS
+constexpr bool NX2 = true;
+#else
+constexpr bool NX2 = false;
+#endif
 inline void eq_strides(const U8* d, size_t a, size_t b, U32* eq) { for (U32 s = 2; s <= 64; ++s) { U32 e = 0; for (size_t i = a < s ? s : a; i < b; ++i) e += d[i] == d[i - s]; eq[s] = e; } }
 inline U32 pick_stride(const U32* eq, U32 skip) {   // the best stride 2..64; a divisor within 5 % of it is preferred (the shorter period)
     U32 b = 0; for (U32 s = 2; s <= 64; ++s) if (s != skip && (b == 0 || eq[s] > eq[b])) b = s;
@@ -442,7 +447,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, lim > hr ? lim - hr : 0, f0);
             if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; if (a4_taken) *a4_taken = true; }
         }
-        if (best_src.size() >= 8192) {   // NEXT-2: regions with strides 2..64, then the two best whole-block strides besides 4 (A4's rule)
+        if (NX2 && best_src.size() >= 8192) {   // NEXT-2 (model 4): regions with strides 2..64, then the two best whole-block strides besides 4 (A4's rule)
             const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0);
             auto same = [](const std::vector<ModelX::Reg>& x, const std::vector<ModelX::Reg>& y) { return x.size() == y.size() &&
                 std::equal(x.begin(), x.end(), y.begin(), [](const ModelX::Reg& p, const ModelX::Reg& q) { return p.s == q.s && p.l == q.l && p.st == q.st; }); };
@@ -462,14 +467,12 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
     Flags fl;
     if (RC && dictb && wflag[best_t] && !qc && !rc) { Flags f = fl; f.s7 = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // rev 51
         if (z != NOB && z < best_osz) { fl.s7 = true; best_osz = z; } }
-    if (SH) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G1 (rev 61); NEXT-2: every block (the decoder reads sh for any)
+    if (SH && (NX2 || ((best_t == 0 || dictb) && !qc && !rc))) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G1 (rev 61); NEXT-2: model 4 every block
         if (z != NOB && z < best_osz) { fl.sh = true; best_osz = z; } }
     { static const U8 elfm[4] = {0x7F, 'E', 'L', 'F'}; const bool elf = std::search(best_src.begin(), best_src.end(), elfm, elfm + 4) != best_src.end();
-      if (SK) {   // NEXT-2: every block (was x86 / ELF only)
-        Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61)
+      if (SK && (NX2 || best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61); NEXT-2: model 4 every block
           if (z != NOB && z < best_osz) { fl.sk = true; best_osz = z; } }
-      if (EC) {   // NEXT-2: every block (was ELF only)
-        Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58
+      if (EC && (NX2 || elf)) { Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58; NEXT-2: model 4 every block
           if (z != NOB && z < best_osz) { fl.ec = true; best_osz = z; } } }
     best_o = adaptive(best_src, best_acc, xcm, rgp, fl);   // rev 65 (S2): the one pass with statistics of the chosen configuration
     if (best_o.size() != best_osz) return false;

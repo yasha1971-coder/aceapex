@@ -15,12 +15,12 @@ default profile), level 10 (new). Every other level writes the bytes of 2.8.0; 2
   and any stride 1..64 were already read, so the 2.9.0 decoder reads the new archives; the model files stay verbatim. A block whose A4 trial
   won is encoded once more without A4 and the smaller final block is kept, so no block grows (NEXT-1). xqbpb cmsil2:
   silesia level 21 42 082 379 -> 41 581 893 B (kanzi 9: 41 807 061), DEV-2 / HOLD-2 unchanged, decode +2.2 % (cloud VM).
-- **Levels 21 and 23: record regions with any stride and flags on every block (TRINITY-NEXT-2):** the encoder also tries record regions
-  found over strides 2..64 per 4 KiB window (find_regions' rule; it checks 8 / 16 / 24 / 32) and the two best whole-block strides besides
-  4, each kept if smaller with its region list counted; the flags sh / sk / ec are tried on every block (were: plain or dictionary blocks
-  / x86 or ELF / ELF). Encoder only, in `src/ax_cm_contract_r66.inc`: the decoder already read these flags on any block and any stride
-  1..64, so the 2.9.0 decoder reads the new archives. xqbpb next2: silesia level 23 43 501 688 -> 43 122 284 B (kanzi 8: 43 287 482;
-  sao -397 342), no DEV-2 / HOLD-2 piece larger.
+- **Level 23: record regions with any stride and flags on every block (TRINITY-NEXT-2):** the level-23 encoder (model 4) also tries
+  record regions found over strides 2..64 per 4 KiB window (find_regions' rule; it checks 8 / 16 / 24 / 32) and the two best whole-block
+  strides besides 4, each kept if smaller with its region list counted; the flags sh / sk / ec are tried on every block (were: plain or
+  dictionary blocks / x86 or ELF / ELF). Encoder only, in `src/ax_cm_contract_r66.inc`: the decoder already read these flags on any
+  block and any stride 1..64, so the 2.9.0 decoder reads the new archives. Level 21 writes the bytes it wrote before. xqbpb next2:
+  silesia level 23 43 501 688 -> 43 122 284 B (kanzi 8: 43 287 482; sao -397 342), no DEV-2 / HOLD-2 piece larger.
 - **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest earlier match at every position, found from
   the block's suffix array (libsais, the nearest earlier neighbours in suffix order on both sides; FASTOPT-1). The same bytes in
   every build: a build without libsais (`AX_BWT` off, as lzbench builds the library) refuses level 10 like level 22, and a
