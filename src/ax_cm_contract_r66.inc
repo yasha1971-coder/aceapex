@@ -340,6 +340,22 @@ inline size_t need_plain(const std::vector<U8>& in, const std::vector<U8>& wrin,
 // rev 66's encode_one (every candidate, the smallest kept, no test switch, flags passed to the models instead of the globals):
 // the archive of in (its u64 n included) into outb; need = the block buffers its decode takes. false = no candidate.
 // std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
+// NEXT-2 experiment switches (ACE_L23X bit mask, encoder only): 1 strict thresholds, 2 flags sh/sk/ec on every block, 4 finer record
+// regions (strides 2..64) and two whole-block strides, 8 dictionary trials on every block (B3 off)
+inline int l23x() { static const int v = [] { const char* e = getenv("ACE_L23X"); return e ? atoi(e) : 0; }(); return v; }
+inline void eq_strides(const U8* d, size_t a, size_t b, U32* eq) { for (U32 s = 2; s <= 64; ++s) { U32 e = 0; for (size_t i = a < s ? s : a; i < b; ++i) e += d[i] == d[i - s]; eq[s] = e; } }
+inline U32 pick_stride(const U32* eq, U32 skip) {   // the best stride 2..64; a divisor within 5 % of it is preferred (the shorter period)
+    U32 b = 0; for (U32 s = 2; s <= 64; ++s) if (s != skip && (b == 0 || eq[s] > eq[b])) b = s;
+    if (!b) return 0; for (U32 d = 2; d < b; ++d) if (d != skip && b % d == 0 && (unsigned long long)eq[d] * 100 >= (unsigned long long)eq[b] * 95) return d;
+    return b; }
+inline void find_regions2(const std::vector<U8>& d, std::vector<ModelX::Reg>& out) {   // as find_regions, strides 2..64
+    out.clear(); const size_t W = 4096, n = d.size(); U32 eq[65];
+    for (size_t w0 = W; w0 + W <= n; w0 += W) { eq_strides(d.data(), w0, w0 + W, eq); const U32 b = pick_stride(eq, 0);
+        if (!b || eq[b] * 100 < 30 * W) continue;
+        U32 oth = 0; for (U32 k = 2; k <= 64; ++k) if (k != b && b % k != 0 && k % b != 0 && eq[k] > oth) oth = eq[k];
+        if (eq[b] < oth || (eq[b] - oth) * 100 < 8 * W) continue;
+        if (!out.empty() && out.back().st == b && out.back().s + out.back().l == w0) out.back().l += (U32)W; else out.push_back({(U32)w0, (U32)W, b}); } }
+inline size_t regs_bytes(const std::vector<ModelX::Reg>& r) { std::vector<U8> o; if (!r.empty()) put_regions(o, r); return o.size(); }
 inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, bool a4 = true, bool* a4_taken = nullptr) {   // a4: the A4 trial allowed; *a4_taken: A4 chosen
     const long long n = (long long)in.size();
     bool crlf = false;
@@ -377,7 +393,7 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             const size_t z = trial(s2, 0, nullptr, (first && bsrc.empty()) ? NOB : bsz, f0);
             if (first ? (bsrc.empty() || z < bsz) : z < bsz) { bsz = z; bsrc.swap(s2); bkf = kf; if (flag) *flag = true; } } } };
     for (int t = 0; t < (CASEX ? 5 : 4); ++t) {
-        if ((t == 2 || t == 4) && B3 && !txt) continue;                                          // rev 66 (B3)
+        if ((t == 2 || t == 4) && B3 && !txt && !(l23x() & 8)) continue;                                          // rev 66 (B3)
         if (t == 2 && FAM1 && CASEX) { std::vector<U8> cc; if (cap_encode(in, cc)) continue; }   // rev 65 (B2)
         std::vector<U8> src; size_t knownz = NOB, escz = NOB;
         if (t == 0) src = in;
@@ -400,22 +416,22 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             if (!ok) continue; }
         const size_t hdr = 9 + (t == 2 || t == 4 ? 8 : 0); size_t L = NOB;   // rev 65 (S3)
         if (best_t >= 0 && !(t == 1 && e8_changed)) L = sz[best_t] > hdr ? sz[best_t] - hdr : 0;
-        if (t == 3 && sz[1] > 0) { const size_t l3 = sz[1] * 99 / 100 + 1; L = std::min(L, l3 > hdr ? l3 - hdr : 0); }
+        if (t == 3 && sz[1] > 0) { const size_t l3 = (l23x() & 1) ? sz[1] : sz[1] * 99 / 100 + 1; L = std::min(L, l3 > hdr ? l3 - hdr : 0); }
         const size_t z = knownz != NOB ? knownz : trial(src, t == 3, nullptr, L, f0); if (z == NOB) { sz[t] = 0; continue; } sz[t] = z + hdr;
-        if (t == 3 && !(sz[1] > 0 && sz[3] * 100 <= sz[1] * 99)) continue;
+        if (t == 3 && !(sz[1] > 0 && ((l23x() & 1) ? sz[3] < sz[1] : sz[3] * 100 <= sz[1] * 99))) continue;
         if (best_t < 0 || sz[t] < sz[best_t]) { best_t = t; best_src.swap(src); best_osz = z; best_esc = (t == 2 || t == 4) ? esc_kind : 0; }
     }
     if (best_t < 0) return false;
     bool qc = false;   // rev 18: SQLite context, kept only if >= 1 % smaller
-    { const size_t lq = sz[best_t] * 99 / 100 + 1; const size_t z = trial(in, 2, nullptr, lq > 9 ? lq - 9 : 0, f0); const size_t szq = z == NOB ? 0 : z + 9;
-      if (z != NOB && szq * 100 <= sz[best_t] * 99) { qc = true; best_t = 0; best_esc = 0; best_src = in; best_osz = z; } }
+    { const size_t lq = (l23x() & 1) ? sz[best_t] : sz[best_t] * 99 / 100 + 1; const size_t z = trial(in, 2, nullptr, lq > 9 ? lq - 9 : 0, f0); const size_t szq = z == NOB ? 0 : z + 9;
+      if (z != NOB && ((l23x() & 1) ? szq < sz[best_t] : szq * 100 <= sz[best_t] * 99)) { qc = true; best_t = 0; best_esc = 0; best_src = in; best_osz = z; } }
     std::vector<ModelX::Reg> regs; bool rc = false;   // rev 28: record regions
     if (REC && !qc) {
         find_regions(best_src, regs);
         if (!regs.empty()) {
-            const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const size_t lr = best_t == 3 ? sz[best_t] : sz[best_t] * 99 / 100 + 1;
+            const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const size_t lr = best_t == 3 || (l23x() & 1) ? sz[best_t] : sz[best_t] * 99 / 100 + 1;
             const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &regs, lr > hr ? lr - hr : 0, f0); const size_t szr = z == NOB ? 0 : z + hr;
-            const bool keep = z != NOB && (best_t == 3 ? szr < sz[best_t] : szr * 100 <= sz[best_t] * 99);
+            const bool keep = z != NOB && (best_t == 3 || (l23x() & 1) ? szr < sz[best_t] : szr * 100 <= sz[best_t] * 99);
             if (keep) { best_osz = z; rc = best_t != 3; } else regs.clear();
         }
         if (a4 && best_src.size() >= 4096) {   // A4 (xqbpb CMSIL-2): one stride-4 record region over the whole block (32-bit words, e.g. Alpha code)
@@ -423,9 +439,21 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
             // choice (switching a block into record mode needs >= 1 %, as above)
             const std::vector<ModelX::Reg> r4{{0u, (U32)best_src.size(), 4u}};
             const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const bool sw = regs.empty() && best_t != 3;
-            const size_t cur = regs.empty() ? sz[best_t] : best_osz + hr, lim = sw ? cur * 99 / 100 + 1 : cur;
+            const size_t cur = regs.empty() ? sz[best_t] : best_osz + hr, lim = sw && !(l23x() & 1) ? cur * 99 / 100 + 1 : cur;
             const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, lim > hr ? lim - hr : 0, f0);
             if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; if (a4_taken) *a4_taken = true; }
+        }
+        if ((l23x() & 4) && best_src.size() >= 8192) {   // NEXT-2 E3: finer regions, then the two best whole-block strides (A4's rule)
+            const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0);
+            auto try_regs = [&](const std::vector<ModelX::Reg>& R, bool whole) {
+                if (R.empty() || (R.size() == regs.size() && std::equal(R.begin(), R.end(), regs.begin(), [](const ModelX::Reg& x, const ModelX::Reg& y) { return x.s == y.s && x.l == y.l && x.st == y.st; }))) return; const bool sw = regs.empty() && best_t != 3;
+                const size_t cur = (regs.empty() ? sz[best_t] : best_osz + hr) + regs_bytes(regs), lim0 = sw && !(l23x() & 1) ? cur * 99 / 100 + 1 : cur;
+                const size_t lim = lim0 > regs_bytes(R) ? lim0 - regs_bytes(R) : 0;
+                const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &R, lim > hr ? lim - hr : 0, f0);
+                if (z != NOB && z + hr < lim) { regs = R; best_osz = z; rc = best_t != 3; if (whole && a4_taken) *a4_taken = true; } };
+            std::vector<ModelX::Reg> r2; find_regions2(best_src, r2); try_regs(r2, false);
+            if (a4) { U32 eq[65]; eq_strides(best_src.data(), 0, best_src.size(), eq); const U32 s1 = pick_stride(eq, 4); eq[s1] = 0; const U32 s2 = pick_stride(eq, 4);
+                for (U32 s : {s1, s2}) if (s) try_regs({{0u, (U32)best_src.size(), s}}, true); }
         }
     }
     const bool dictb = best_t == 2 || best_t == 4;
@@ -433,12 +461,12 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
     Flags fl;
     if (RC && dictb && wflag[best_t] && !qc && !rc) { Flags f = fl; f.s7 = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // rev 51
         if (z != NOB && z < best_osz) { fl.s7 = true; best_osz = z; } }
-    if (SH && (best_t == 0 || dictb) && !qc && !rc) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // G1 (rev 61)
+    if (SH && ((l23x() & 2) || ((best_t == 0 || dictb) && !qc && !rc))) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, (l23x() & 2) ? xcm : 0, (l23x() & 2) ? rgp : nullptr, best_osz, f);   // G1 (rev 61)
         if (z != NOB && z < best_osz) { fl.sh = true; best_osz = z; } }
     { static const U8 elfm[4] = {0x7F, 'E', 'L', 'F'}; const bool elf = std::search(best_src.begin(), best_src.end(), elfm, elfm + 4) != best_src.end();
-      if (SK && (best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61)
+      if (SK && ((l23x() & 2) || best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61)
           if (z != NOB && z < best_osz) { fl.sk = true; best_osz = z; } }
-      if (EC && elf) { Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58
+      if (EC && ((l23x() & 2) || elf)) { Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58
           if (z != NOB && z < best_osz) { fl.ec = true; best_osz = z; } } }
     best_o = adaptive(best_src, best_acc, xcm, rgp, fl);   // rev 65 (S2): the one pass with statistics of the chosen configuration
     if (best_o.size() != best_osz) return false;
