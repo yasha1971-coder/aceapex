@@ -347,6 +347,11 @@ constexpr bool NX2 = true;
 #else
 constexpr bool NX2 = false;
 #endif
+#if defined(LS) && defined(DROP)
+constexpr bool IN6 = !((LS & 1) && ((DROP) >> 6 & 1));   // GEMFIX-1: the slot-6 context is live (model 4: input 6 removed)
+#else
+constexpr bool IN6 = true;
+#endif
 inline void eq_strides(const U8* d, size_t a, size_t b, U32* eq) { for (U32 s = 2; s <= 64; ++s) { U32 e = 0; for (size_t i = a < s ? s : a; i < b; ++i) e += d[i] == d[i - s]; eq[s] = e; } }
 inline U32 pick_stride(const U32* eq, U32 skip) {   // the best stride 2..64; a divisor within 5 % of it is preferred (the shorter period)
     U32 b = 0; for (U32 s = 2; s <= 64; ++s) if (s != skip && (b == 0 || eq[s] > eq[b])) b = s;
@@ -485,12 +490,13 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, boo
         const bool dictb = best_t == 2 || best_t == 4;
         const int xcm = best_t == 3 ? 1 : qc ? 2 : rc ? 3 : 0; const std::vector<ModelX::Reg>* rgp = (best_t == 3 || rc) ? &regs : nullptr;
         Flags fl;
-        if (RC && dictb && wflag[best_t] && !qc && !rc) { Flags f = fl; f.s7 = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // rev 51
+        // GEMFIX-1: s7 and sk only replace the slot-6 context, inside LT(6) - a model without input 6 (model 4) gives the same bytes, the trial is skipped
+        if (RC && IN6 && dictb && wflag[best_t] && !qc && !rc) { Flags f = fl; f.s7 = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // rev 51
             if (z != NOB && z < best_osz) { fl.s7 = true; best_osz = z; } }
         if (SH && (NX2 || ((best_t == 0 || dictb) && !qc && !rc))) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G1 (rev 61); NEXT-2: model 4 every block
             if (z != NOB && z < best_osz) { fl.sh = true; best_osz = z; } }
         { static const U8 elfm[4] = {0x7F, 'E', 'L', 'F'}; const bool elf = std::search(best_src.begin(), best_src.end(), elfm, elfm + 4) != best_src.end();
-          if (SK && (best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61); L23-COST-1: never won on every block (xqbpb l23cost1)
+          if (SK && IN6 && (best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61); L23-COST-1: never won on every block (xqbpb l23cost1)
               if (z != NOB && z < best_osz) { fl.sk = true; best_osz = z; } }
           if (EC && elf) { Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58; L23-COST-1: never won on every block (xqbpb l23cost1)
               if (z != NOB && z < best_osz) { fl.ec = true; best_osz = z; } } }
