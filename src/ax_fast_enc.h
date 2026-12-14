@@ -26,6 +26,7 @@
 #include "ax_fast.h"
 #if defined(AX_BWT)
 #include "libsais.h"   // FASTOPT: suffix array for enc_parse1 (level 10)
+#include <memory>
 #endif
 #include <cstdint>
 #include <cstring>
@@ -465,13 +466,16 @@ static size_t enc_parse1(const uint8_t* in, uint32_t n, uint8_t* out, const Para
     // the last byte; a distance below AXF_MIN_DIST is lifted to its first multiple >= AXF_MIN_DIST (a run of that period). Replaces the
     // hash chain of depth 512 (98.6 % of the time): same DP, same format; archives differ (the exact longest match), mostly smaller.
     if (lastp) {
-        std::vector<int32_t> sa(n), c1(n, -1), c2(n, -1), stk; stk.reserve(1024);
+        std::vector<int32_t> sa(n), stk; stk.reserve(1024);
+        std::unique_ptr<int32_t[]> c1(new int32_t[n]), c2(new int32_t[n]);   // every entry written below (no fill pass)
         // libsais fails only when it cannot allocate: that is an error of the call (ACEAPEX_ERR_MEMORY through the pool's bad_alloc
         // path), never an all-literal block - the archive bytes must not depend on memory (word of Yakiv 12.12)
         if (libsais(in, sa.data(), (int32_t)n, 0, nullptr) != 0) throw std::bad_alloc();
-        for (uint32_t k = 0; k < n; k++) { while (!stk.empty() && sa[stk.back()] > sa[k]) stk.pop_back(); if (!stk.empty()) c1[sa[k]] = sa[stk.back()]; stk.push_back((int32_t)k); }
-        stk.clear();
-        for (uint32_t k = n; k-- > 0; ) { while (!stk.empty() && sa[stk.back()] > sa[k]) stk.pop_back(); if (!stk.empty()) c2[sa[k]] = sa[stk.back()]; stk.push_back((int32_t)k); }
+        // TRINITY-WASTE-1: PSV and NSV in one pass - an entry is popped by the first later one with a smaller position (its NSV), the
+        // one left below it is its PSV; entries never popped have no NSV. Same c1 / c2 as the former two passes (sa is a permutation)
+        for (uint32_t k = 0; k < n; k++) { while (!stk.empty() && sa[stk.back()] > sa[k]) { c2[sa[stk.back()]] = sa[k]; stk.pop_back(); }
+            c1[sa[k]] = stk.empty() ? -1 : sa[stk.back()]; stk.push_back((int32_t)k); }
+        for (const int32_t k : stk) c2[sa[k]] = -1;
         auto meas = [&](uint32_t pos, int32_t c, uint32_t& best, uint32_t& bdist) {
             if (c < 0) return; uint32_t d = pos - (uint32_t)c; if (d < AXF_MIN_DIST) { d *= (AXF_MIN_DIST + d - 1) / d; if (d > pos) return; }
             if (d > D_MAX + AXF_MIN_DIST) return; const uint32_t src = pos - d; if (rd32(in + src) != rd32(in + pos)) return;
