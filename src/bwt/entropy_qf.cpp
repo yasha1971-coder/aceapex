@@ -921,11 +921,12 @@ bool qf_encode_impl(const Bytes& input, Bytes& payload, std::string& error,
             }
         }
         require(encoded.size() <= maximum_payload(n), "qf encoding exceeds payload bound");
+        // aceapex GEMFIX-1 A1: the RAW container only when it is not larger than the coded one (its size is known from the
+        // header alone; same payload bytes)
         Bytes raw;
-        raw.reserve(input.size()+32);
         put_header(raw,0,n,lanes,Suffix);
-        raw.insert(raw.end(),input.begin(),input.end());
-        if (raw.size() <= encoded.size()) {
+        if (raw.size() + input.size() <= encoded.size()) {
+            raw.insert(raw.end(),input.begin(),input.end());
             payload.swap(raw);
             transitions = 0;
         } else payload.swap(encoded);

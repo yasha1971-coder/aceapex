@@ -549,11 +549,11 @@ bool entropy_v3_encode(const std::vector<uint8_t>& bwt, EntropyV3Config config,
             }
         }
         require(encoded.size() <= maximum_payload(n), "v3 encoding exceeds payload bound");
+        // aceapex GEMFIX-1 A1: the RAW container (header + the input) only when it is not larger than the coded one - its size is
+        // known from the header alone, so the input is not copied for a container that is thrown away (same payload bytes)
         Bytes raw;
-        raw.reserve(bwt.size() + 32);
         put_header(raw, 0, config, n, lanes);
-        raw.insert(raw.end(), bwt.begin(), bwt.end());
-        if (raw.size() <= encoded.size()) payload.swap(raw);
+        if (raw.size() + bwt.size() <= encoded.size()) { raw.insert(raw.end(), bwt.begin(), bwt.end()); payload.swap(raw); }
         else payload.swap(encoded);
         return true;
     } catch (const Invalid& invalid) {
