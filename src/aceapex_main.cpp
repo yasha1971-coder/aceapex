@@ -256,7 +256,8 @@ static inline int find_matches(const uint8_t* src, size_t pos, size_t bstart, si
             if(pos+8<=bend&&AX_read64(src+pos)==AX_read64(src+cur)){
                 uint32_t l=ax_ext(src+pos,src+cur,8,maxl);
                 if(l>=mlen) out[n++]={l,dist,-1};
-            } else if(AX_read32(src+pos)==AX_read32(src+cur)){
+            } else if((pos+8>bend || mlen<8) && AX_read32(src+pos)==AX_read32(src+cur)){
+                // GEMFIX-1 B1: with 8 bytes compared and different the match is < 8 bytes - it can pass only mlen 6 (dist < 128)
                 uint32_t l=ax_ext(src+pos,src+cur,4,maxl);
                 if(l>=mlen) out[n++]={l,dist,-1};
             }
@@ -354,7 +355,8 @@ static void compress_block_into(const uint8_t* src, size_t src_size,
     // AX_NOFLAT / AX_MINL / AX_SKIP override each knob.
     const int noflat = ht->noflat;
     const uint32_t l1_minl = ht->minl, l1_skip = ht->skip;
-    if (!noflat) init_origin(0, bsz); // init all as self-referential (literal)
+    // GEMFIX-1 B2: origin[i] = i is written lazily - only below the position of a flattened match (the only reads), and a
+    // flattened match's own range is written by the flattening itself; the values read are those of the full init (same bytes)
  
     auto flush_lit = [&]() {
         while (lit_run > 0 && !ov) {
@@ -432,6 +434,7 @@ static void compress_block_into(const uint8_t* src, size_t src_size,
                 size_t local_pos = pos - bstart;
                 uint32_t flat_off = c_off;
                 if (!noflat && c_off <= local_pos && local_pos < 1048576) {
+                    if (flat_pos < local_pos) { init_origin(flat_pos, local_pos); flat_pos = local_pos; }
                     size_t src_local = local_pos - c_off;
                     uint32_t orig_src = origin[src_local];
                     if (orig_src != src_local) {
@@ -447,6 +450,8 @@ static void compress_block_into(const uint8_t* src, size_t src_size,
                     }
                     for (size_t fi = 0; fi < c_len && local_pos+fi < 1048576 && src_local+fi < 1048576; fi++)
                         origin[local_pos + fi] = origin[src_local + fi];
+                    const size_t wend = local_pos + c_len < 1048576 ? local_pos + c_len : 1048576;
+                    if (flat_pos < wend) flat_pos = wend;
                 }
                 wv(res->off_buf,off_i,flat_off,off_cap,ov,2); if(ov) break;
                 rep[3]=rep[2]; rep[2]=rep[1]; rep[1]=rep[0]; rep[0]=flat_off;
