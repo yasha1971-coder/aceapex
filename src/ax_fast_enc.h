@@ -146,11 +146,19 @@ static size_t enc_greedy(const uint8_t* in, uint32_t n, uint8_t* out, const Para
         return best;
     };
     uint32_t pos = 0, anchor = 0;
+    // GEMFIX-1 C1: the lazy probe's result at pos + 1 is the next step's search when inserting pos cannot reach it - pos enters
+    // only the chain of H(pos), so a different H(pos + 1) walks the same candidates (the same bytes); an equal hash searches again
+    uint32_t carry = 0, carry_d = 0; bool have = false;
     while (pos + 12 < n) {
-        const uint32_t h = H(pos); uint32_t bd = 0, best = longest(pos, bd);
+        const uint32_t h = H(pos); uint32_t bd = 0, best;
+        if (have) { best = carry; bd = carry_d; have = false; } else best = longest(pos, bd);
         if (best >= mm && P.lazy && pos + 13 < n) {
             uint32_t b2d = 0; const uint32_t b2 = longest(pos + 1, b2d);
-            if (b2 > best + 1) { e.chain[pos] = e.head[h]; e.head[h] = pos; pos++; continue; }
+            if (b2 > best + 1) {
+                e.chain[pos] = e.head[h]; e.head[h] = pos;
+                if (H(pos + 1) != h) { carry = b2; carry_d = b2d; have = true; }
+                pos++; continue;
+            }
         }
         if (best >= mm) {
             o.lit.insert(o.lit.end(), in + anchor, in + pos);
