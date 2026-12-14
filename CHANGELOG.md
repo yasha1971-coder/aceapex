@@ -4,8 +4,30 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased (2.9.1)
+## v2.9.1 — 2026-12-14
 
+Archive bytes change only at levels 21 and 23 (encoder only; the 2.9.0 decoder reads the new archives). Every other level writes
+the bytes of 2.9.0; 2.9.1 reads every 2.9.0 archive.
+
+- **Levels 21 and 23: a stride-4 record candidate (A4, TRINITY-CMSIL-2 / A4-EMBED-1):** the encoder also tries one record region with
+  stride 4 over the whole block (32-bit words: the Alpha COFF code of silesia's mozilla) and keeps it if smaller (a switch into record
+  mode needs >= 1 %, as for the 8-32-byte records). Encoder only, in the contract section `src/ax_cm_contract_r66.inc`: the record mode
+  and any stride 1..64 were already read, so the 2.9.0 decoder reads the new archives; the model files stay verbatim. A block whose A4 trial
+  won is encoded once more without A4 and the smaller final block is kept, so no block grows (NEXT-1). xqbpb cmsil2:
+  silesia level 21 42 082 379 -> 41 581 893 B (kanzi 9: 41 807 061), DEV-2 / HOLD-2 unchanged, decode +2.2 % (cloud VM).
+  A4-COST-1 (same bytes): the second encoding repeats only the block's last choices, not the trials before A4; it is skipped where the
+  A4 trial won by > 1.4 %; the A4 trial stops after 1 / 2 MiB when its output is above 0.995 / 0.990 x the current choice's (thresholds
+  from the per-block curves of every block of silesia, DEV-2 and HOLD-2 at levels 21 and 23, xqbpb a4cost1). Level 21 compression,
+  1 thread, three silesia pieces: x0.73 -> x0.955 of the build without A4; archives byte-equal on silesia, DEV-2 and HOLD-2.
+- **Level 23: record regions with any stride and flags on every block (TRINITY-NEXT-2):** the level-23 encoder (model 4) also tries
+  record regions found over strides 2..64 per 4 KiB window (find_regions' rule; it checks 8 / 16 / 24 / 32) and the two best whole-block
+  strides besides 4 (checked by both finishes, as A4), each kept if smaller with its region list counted; the flags sh / sk / ec are tried
+  on every block (were: plain or dictionary blocks / x86 or ELF / ELF). Encoder only, in `src/ax_cm_contract_r66.inc`: the decoder
+  already read these flags on any block and any stride 1..64, so the 2.9.0 decoder reads the new archives. Level 21 writes the bytes it
+  wrote before. xqbpb next2: silesia level 23 43 501 688 -> 43 122 284 B (kanzi 8: 43 287 482; sao -397 342), no DEV-2 / HOLD-2 piece larger.
+- **Level 23: trials that cannot change the bytes are skipped (TRINITY-GEMFIX-1, from Gemini's code reading 1D):** the skip-context
+  trial and the slot-7 trial only replace the slot-6 context, which model 4 removed; they gave the current bytes. Same bytes; level 23
+  compression, 1 thread, three silesia pieces: x0.879 -> x0.895 of the build before.
 - **Level 22 (and 10) in builds of `src/aceapex_api.cpp` alone (TB22MAC-1):** TurboBench compiles that one file with
   `-I<aceapex>/src`; 2.8.0 - 2.9.0 then had no BWT codec and refused level 22 (its macOS BWT table showed "?aceapex 22 | 100 %").
   On a 64-bit target, with `src/bwt` and `third_party/libsais` beside it, the unit now compiles the codec in itself
@@ -25,22 +47,6 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 Archive bytes change only where stated: level 21 (CM model 3), level 9 (now FASTP4; in 2.8.0 an unlisted level that wrote the
 default profile), level 10 (new). Every other level writes the bytes of 2.8.0; 2.9.0 reads every 2.8.0 archive.
 
-- **Levels 21 and 23: a stride-4 record candidate (A4, TRINITY-CMSIL-2 / A4-EMBED-1):** the encoder also tries one record region with
-  stride 4 over the whole block (32-bit words: the Alpha COFF code of silesia's mozilla) and keeps it if smaller (a switch into record
-  mode needs >= 1 %, as for the 8-32-byte records). Encoder only, in the contract section `src/ax_cm_contract_r66.inc`: the record mode
-  and any stride 1..64 were already read, so the 2.9.0 decoder reads the new archives; the model files stay verbatim. A block whose A4 trial
-  won is encoded once more without A4 and the smaller final block is kept, so no block grows (NEXT-1). xqbpb cmsil2:
-  silesia level 21 42 082 379 -> 41 581 893 B (kanzi 9: 41 807 061), DEV-2 / HOLD-2 unchanged, decode +2.2 % (cloud VM).
-  A4-COST-1 (same bytes): the second encoding repeats only the block's last choices, not the trials before A4; it is skipped where the
-  A4 trial won by > 1.4 %; the A4 trial stops after 1 / 2 MiB when its output is above 0.995 / 0.990 x the current choice's (thresholds
-  from the per-block curves of every block of silesia, DEV-2 and HOLD-2 at levels 21 and 23, xqbpb a4cost1). Level 21 compression,
-  1 thread, three silesia pieces: x0.73 -> x0.955 of the build without A4; archives byte-equal on silesia, DEV-2 and HOLD-2.
-- **Level 23: record regions with any stride and flags on every block (TRINITY-NEXT-2):** the level-23 encoder (model 4) also tries
-  record regions found over strides 2..64 per 4 KiB window (find_regions' rule; it checks 8 / 16 / 24 / 32) and the two best whole-block
-  strides besides 4 (checked by both finishes, as A4), each kept if smaller with its region list counted; the flags sh / sk / ec are tried
-  on every block (were: plain or dictionary blocks / x86 or ELF / ELF). Encoder only, in `src/ax_cm_contract_r66.inc`: the decoder
-  already read these flags on any block and any stride 1..64, so the 2.9.0 decoder reads the new archives. Level 21 writes the bytes it
-  wrote before. xqbpb next2: silesia level 23 43 501 688 -> 43 122 284 B (kanzi 8: 43 287 482; sao -397 342), no DEV-2 / HOLD-2 piece larger.
 - **Fast level 10 (PARSE-1):** level 1 re-parsed - per 1 MiB block the longest earlier match at every position, found from
   the block's suffix array (libsais, the nearest earlier neighbours in suffix order on both sides; FASTOPT-1). The same bytes in
   every build: a build without libsais (`AX_BWT` off, as lzbench builds the library) refuses level 10 like level 22, and a
