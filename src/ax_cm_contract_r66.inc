@@ -340,7 +340,32 @@ inline size_t need_plain(const std::vector<U8>& in, const std::vector<U8>& wrin,
 // rev 66's encode_one (every candidate, the smallest kept, no test switch, flags passed to the models instead of the globals):
 // the archive of in (its u64 n included) into outb; need = the block buffers its decode takes. false = no candidate.
 // std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
-inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need) {
+// NEXT-2 (xqbpb next2), model 4 (level 23) only - the only model that defines LS: record regions with any stride 2..64 - per 4 KiB
+// window as find_regions, and whole-block strides (A4's rule); the decoder reads any stride 1..64 (2.9.0 included)
+#ifdef LS
+constexpr bool NX2 = true;
+#else
+constexpr bool NX2 = false;
+#endif
+#if defined(LS) && defined(DROP)
+constexpr bool IN6 = !((LS & 1) && ((DROP) >> 6 & 1));   // GEMFIX-1: the slot-6 context is live (model 4: input 6 removed)
+#else
+constexpr bool IN6 = true;
+#endif
+inline void eq_strides(const U8* d, size_t a, size_t b, U32* eq) { for (U32 s = 2; s <= 64; ++s) { U32 e = 0; for (size_t i = a < s ? s : a; i < b; ++i) e += d[i] == d[i - s]; eq[s] = e; } }
+inline U32 pick_stride(const U32* eq, U32 skip) {   // the best stride 2..64; a divisor within 5 % of it is preferred (the shorter period)
+    U32 b = 0; for (U32 s = 2; s <= 64; ++s) if (s != skip && (b == 0 || eq[s] > eq[b])) b = s;
+    if (!b) return 0; for (U32 d = 2; d < b; ++d) if (d != skip && b % d == 0 && (unsigned long long)eq[d] * 100 >= (unsigned long long)eq[b] * 95) return d;
+    return b; }
+inline void find_regions2(const std::vector<U8>& d, std::vector<ModelX::Reg>& out) {   // find_regions' rule over strides 2..64
+    out.clear(); const size_t W = 4096, n = d.size(); U32 eq[65];
+    for (size_t w0 = W; w0 + W <= n; w0 += W) { eq_strides(d.data(), w0, w0 + W, eq); const U32 b = pick_stride(eq, 0);
+        if (!b || eq[b] * 100 < 30 * W) continue;
+        U32 oth = 0; for (U32 k = 2; k <= 64; ++k) if (k != b && b % k != 0 && k % b != 0 && eq[k] > oth) oth = eq[k];
+        if (eq[b] < oth || (eq[b] - oth) * 100 < 8 * W) continue;
+        if (!out.empty() && out.back().st == b && out.back().s + out.back().l == w0) out.back().l += (U32)W; else out.push_back({(U32)w0, (U32)W, b}); } }
+inline size_t regs_bytes(const std::vector<ModelX::Reg>& r) { std::vector<U8> o; if (!r.empty()) put_regions(o, r); return o.size(); }
+inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need, bool a4 = true, bool* a4_taken = nullptr) {   // a4: the A4 trial allowed; *a4_taken: A4 chosen
     const long long n = (long long)in.size();
     bool crlf = false;
     if (CRLF && pure_crlf(in)) { std::vector<U8> s2; s2.reserve(in.size()); for (U8 c : in) if (c != '\r') s2.push_back(c); in.swap(s2); crlf = true; }
@@ -355,38 +380,46 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need) {
             if (c0.ovf && pass == 0) continue;
             *c0.op++ = (U8)(c0.x1 >> 24); *c0.op++ = 255; *c0.op++ = 255; *c0.op++ = 255; o.resize((size_t)(c0.op - o.data())); return o; } };
     const size_t NOB = (size_t)-1;   // rev 65: a trial gives only its coded size; it stops and returns NOB once its size can only be >= L
+    // A4-COST-1: every trial leaves its output size after each 1 MiB in t_curve; a trial given cmp_curve stops after 2 MiB when its output
+    // is above 0.990 x the compared curve's, or after 1 MiB above 0.995 x (the A4 trial against the current choice; xqbpb a4cost1: every A4
+    // trial that won was <= 0.9904 after 1 MiB and <= 0.9871 after 2 MiB); the limits cmp_t1 / cmp_t2 in 1 / 10000, 0 = no check there
+    std::vector<size_t> t_curve; const std::vector<size_t>* cmp_curve = nullptr; unsigned cmp_t1 = 9950, cmp_t2 = 9900;
     auto trial = [&](const std::vector<U8>& src, int xc, const std::vector<ModelX::Reg>* rg, size_t L, Flags f) -> size_t {
         const long long m = (long long)src.size(); const long long CHK = 1LL << 20;
         for (int pass = 0; ; ++pass) {
             const size_t cap = pass == 0 ? (size_t)m + (size_t)m / 4 + 64 : (size_t)m * 12 + 64;
-            std::vector<U8> o(cap); Coder c0; c0.op = o.data(); c0.oend = o.data() + cap - 8; bool stop = false;
+            std::vector<U8> o(cap); Coder c0; c0.op = o.data(); c0.oend = o.data() + cap - 8; bool stop = false; t_curve.clear();
             { MPtr m0(xc != 0, f); if (xc) { ModelX* mx = static_cast<ModelX*>(m0.get()); mx->wk = xc == 2 ? 1 : xc == 3 ? 3 : 0; if (rg) mx->regs = *rg; } m0->init_len(m);
               for (long long k = 0; k < m && !stop; k += CHK) { const long long nk = std::min<long long>(CHK, m - k);
                   if (xc) code_bytes_x86<false, true, false>(*static_cast<ModelX*>(m0.get()), c0, src.data() + k, nullptr, nk, nullptr); else code_bytes<false, true, false>(*m0, c0, src.data() + k, nullptr, nk, nullptr);
-                  if (L != NOB && (size_t)(c0.op - o.data()) + 4 >= L) stop = true; } }   // the output only grows; 4 = the final flush
+                  const size_t osz = (size_t)(c0.op - o.data()); t_curve.push_back(osz);
+                  if (cmp_curve && cmp_curve->size() > 2 && ((t_curve.size() == 1 && cmp_t1 && osz * 10000 > (*cmp_curve)[0] * cmp_t1) || (t_curve.size() == 2 && cmp_t2 && osz * 10000 > (*cmp_curve)[1] * cmp_t2))) stop = true;
+                  if (L != NOB && osz + 4 >= L) stop = true; } }   // the output only grows; 4 = the final flush
             if (stop) return NOB;
             if (c0.ovf && pass == 0) continue;
             return (size_t)(c0.op - o.data()) + 4; } };
     int wW = 0, wX = -1; long long wgain = 0; std::vector<U8> wrin; const bool wok = WRP && wrap_choose(in, wW, wX, &wgain); if (wok) wrap_encode(in, wrin, wW, wX);
     bool wflag[5] = {false, false, false, false, false}, xflag[5] = {false, false, false, false, false}, iflag[5] = {false, false, false, false, false};
+    std::vector<size_t> best_curve;   // the curve of the current choice's trial
     std::vector<U8> best_src, best_o; std::vector<long long> best_acc; size_t best_osz = 0; int best_t = -1; size_t sz[5] = {0, 0, 0, 0, 0}; int esc_kind = 0, best_esc = 0; bool e8_changed = false;
     bool txt = true; if (B3) { size_t k = 0; for (U8 c : in) k += (c >= 32 && c < 127) || c == 9 || c == 10 || c == 13; txt = k * 4 >= in.size() * 3; }   // rev 66 (B3)
     const Flags f0;
+    std::vector<size_t> gcurve;   // the curve of the grid's current best
     auto grid = [&](const std::vector<U8>& base, size_t& bsz, std::vector<U8>& bsrc, int& bkf, bool* flag, bool first) {   // the dictionary grid (GDV: l2div 4)
         for (int kf : {0, 32, 96}) { if (!DRF && kf) break; for (int dv : {8, 4, 2}) { if (GDV && dv != 4) continue; std::vector<U8> s2; if (!dict_encode(base, s2, dv, kf)) continue;
             const size_t z = trial(s2, 0, nullptr, (first && bsrc.empty()) ? NOB : bsz, f0);
-            if (first ? (bsrc.empty() || z < bsz) : z < bsz) { bsz = z; bsrc.swap(s2); bkf = kf; if (flag) *flag = true; } } } };
+            if (first ? (bsrc.empty() || z < bsz) : z < bsz) { bsz = z; bsrc.swap(s2); bkf = kf; if (flag) *flag = true; gcurve = t_curve; } } } };
     for (int t = 0; t < (CASEX ? 5 : 4); ++t) {
         if ((t == 2 || t == 4) && B3 && !txt) continue;                                          // rev 66 (B3)
         if (t == 2 && FAM1 && CASEX) { std::vector<U8> cc; if (cap_encode(in, cc)) continue; }   // rev 65 (B2)
-        std::vector<U8> src; size_t knownz = NOB, escz = NOB;
+        std::vector<U8> src; size_t knownz = NOB, escz = NOB; std::vector<size_t> kcurve, ecurve;   // the curves of knownz / escz
         if (t == 0) src = in;
         else if (t == 1 || t == 3) { src = in; e8e9(src.data(), src.size(), true); if (RIP) rip_filter(src.data(), src.size(), true); if (t == 1) e8_changed = src != in; else if (!e8_changed) continue; }
         else if (t == 2 || t == 4) { bool ok = false, use_esc = false; esc_kind = 0; std::vector<U8> cin; if (t == 4 && !cap_encode(in, cin)) continue; const std::vector<U8>& din = t == 4 ? cin : in;
             if (DL2 && DX_HYB) {
                 size_t bsz = 0; std::vector<U8> bsrc; int bkf = 0;
                 grid(din, bsz, bsrc, bkf, nullptr, true);
-                if (DRF && !bsrc.empty() && bkf > 0) { std::vector<U8> s3; if (esc_encode(din, s3) && (escz = trial(s3, 0, nullptr, bsz, f0)) < bsz) { bsrc.clear(); use_esc = true; } }   // rev 48
+                if (DRF && !bsrc.empty() && bkf > 0) { std::vector<U8> s3; if (esc_encode(din, s3) && (escz = trial(s3, 0, nullptr, bsz, f0)) < bsz) { bsrc.clear(); use_esc = true; ecurve = t_curve; } }   // rev 48
                 if (WRP && wok && !bsrc.empty()) { std::vector<U8> cw; const std::vector<U8>* dw = &wrin; if (t == 4) dw = cap_encode(wrin, cw) ? &cw : nullptr;
                     if (dw) grid(*dw, bsz, bsrc, bkf, &wflag[t], false); }                               // rev 49
                 if (XCL && !bsrc.empty()) { std::vector<U8> xin; const size_t nm = xcl_encode(wflag[t] ? wrin : in, xin);
@@ -394,93 +427,141 @@ inline bool enc_one(std::vector<U8> in, std::vector<U8>& outb, size_t& need) {
                 if (IND && !bsrc.empty()) { std::vector<U8> b1; if (xflag[t]) xcl_encode(wflag[t] ? wrin : in, b1); else b1 = wflag[t] ? wrin : in;
                     std::vector<U8> iin; const size_t nc = ind_encode(b1, iin);
                     if (nc >= 1000) { std::vector<U8> ci; const std::vector<U8>* di = &iin; if (t == 4) di = cap_encode(iin, ci) ? &ci : nullptr; if (di) grid(*di, bsz, bsrc, bkf, &iflag[t], false); } }   // rev 53
-                if (!bsrc.empty()) { src.swap(bsrc); ok = true; knownz = bsz; }
+                if (!bsrc.empty()) { src.swap(bsrc); ok = true; knownz = bsz; kcurve = gcurve; }
             }
-            if (ok) ; else if (DX_HYB && !use_esc && dict_encode(din, src)) ok = true; else if (esc_encode(din, src)) { ok = true; esc_kind = 1; if (use_esc) knownz = escz; } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, src)) ok = true;
+            if (ok) ; else if (DX_HYB && !use_esc && dict_encode(din, src)) ok = true; else if (esc_encode(din, src)) { ok = true; esc_kind = 1; if (use_esc) { knownz = escz; kcurve = ecurve; } } else if (!DX_HYB && DX_SCHEME == 0 && dict_encode(din, src)) ok = true;
             if (!ok) continue; }
         const size_t hdr = 9 + (t == 2 || t == 4 ? 8 : 0); size_t L = NOB;   // rev 65 (S3)
         if (best_t >= 0 && !(t == 1 && e8_changed)) L = sz[best_t] > hdr ? sz[best_t] - hdr : 0;
         if (t == 3 && sz[1] > 0) { const size_t l3 = sz[1] * 99 / 100 + 1; L = std::min(L, l3 > hdr ? l3 - hdr : 0); }
         const size_t z = knownz != NOB ? knownz : trial(src, t == 3, nullptr, L, f0); if (z == NOB) { sz[t] = 0; continue; } sz[t] = z + hdr;
+        std::vector<size_t> zc = knownz == NOB ? t_curve : kcurve;   // its curve
         if (t == 3 && !(sz[1] > 0 && sz[3] * 100 <= sz[1] * 99)) continue;
-        if (best_t < 0 || sz[t] < sz[best_t]) { best_t = t; best_src.swap(src); best_osz = z; best_esc = (t == 2 || t == 4) ? esc_kind : 0; }
+        if (best_t < 0 || sz[t] < sz[best_t]) { best_t = t; best_src.swap(src); best_osz = z; best_esc = (t == 2 || t == 4) ? esc_kind : 0; best_curve.swap(zc); }
     }
     if (best_t < 0) return false;
     bool qc = false;   // rev 18: SQLite context, kept only if >= 1 % smaller
     { const size_t lq = sz[best_t] * 99 / 100 + 1; const size_t z = trial(in, 2, nullptr, lq > 9 ? lq - 9 : 0, f0); const size_t szq = z == NOB ? 0 : z + 9;
       if (z != NOB && szq * 100 <= sz[best_t] * 99) { qc = true; best_t = 0; best_esc = 0; best_src = in; best_osz = z; } }
     std::vector<ModelX::Reg> regs; bool rc = false;   // rev 28: record regions
+    std::vector<ModelX::Reg> regs0; bool rc0 = false, a4won = false, a4sure = false; size_t osz0 = best_osz;   // the choice before A4
     if (REC && !qc) {
         find_regions(best_src, regs);
         if (!regs.empty()) {
             const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const size_t lr = best_t == 3 ? sz[best_t] : sz[best_t] * 99 / 100 + 1;
             const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &regs, lr > hr ? lr - hr : 0, f0); const size_t szr = z == NOB ? 0 : z + hr;
             const bool keep = z != NOB && (best_t == 3 ? szr < sz[best_t] : szr * 100 <= sz[best_t] * 99);
-            if (keep) { best_osz = z; rc = best_t != 3; } else regs.clear();
+            if (keep) { best_osz = z; rc = best_t != 3; best_curve = t_curve; } else regs.clear();
+        }
+        const size_t hr2 = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0);
+        auto same = [](const std::vector<ModelX::Reg>& x, const std::vector<ModelX::Reg>& y) { return x.size() == y.size() &&
+            std::equal(x.begin(), x.end(), y.begin(), [](const ModelX::Reg& p, const ModelX::Reg& q) { return p.s == q.s && p.l == q.l && p.st == q.st; }); };
+        auto try_regs = [&](const std::vector<ModelX::Reg>& R) -> bool {   // NEXT-2: kept if smaller, region lists included; >= 1 % to switch modes
+            if (R.empty() || same(R, regs)) return false; const bool sw = regs.empty() && best_t != 3;
+            const size_t cur = (regs.empty() ? sz[best_t] : best_osz + hr2) + regs_bytes(regs), lim0 = sw ? cur * 99 / 100 + 1 : cur;
+            const size_t lim = lim0 > regs_bytes(R) ? lim0 - regs_bytes(R) : 0;
+            const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &R, lim > hr2 ? lim - hr2 : 0, f0);
+            if (z != NOB && z + hr2 < lim) { regs = R; best_osz = z; rc = best_t != 3; best_curve = t_curve; return true; }
+            return false; };
+        if (NX2 && best_src.size() >= 8192) { std::vector<ModelX::Reg> r2; find_regions2(best_src, r2); try_regs(r2); }   // NEXT-2 (model 4): strides 2..64
+        regs0 = regs; rc0 = rc; osz0 = best_osz;
+        if (a4 && best_src.size() >= 4096) {   // A4 (xqbpb CMSIL-2): one stride-4 record region over the whole block (32-bit words, e.g. Alpha code)
+            // against the regions above / none - an encoder trial only (the decoder reads any stride 1..64); kept if smaller than the current
+            // choice (switching a block into record mode needs >= 1 %, as above)
+            const std::vector<ModelX::Reg> r4{{0u, (U32)best_src.size(), 4u}};
+            const size_t hr = 9 + (best_t == 2 || best_t == 4 || crlf ? 8 : 0); const bool sw = regs.empty() && best_t != 3;
+            const size_t cur = regs.empty() ? sz[best_t] : best_osz + hr, lim = sw ? cur * 99 / 100 + 1 : cur;
+            cmp_curve = best_curve.empty() ? nullptr : &best_curve;
+            const size_t z = trial(best_src, best_t == 3 ? 1 : 3, &r4, lim > hr ? lim - hr : 0, f0); cmp_curve = nullptr;
+            if (z != NOB && z + hr < lim) { regs = r4; best_osz = z; rc = best_t != 3; a4won = true; best_curve = t_curve;
+                a4sure = (lim - z - hr) * 1000 > lim * 14; }   // A4-COST-1: won by > 1.4 % - the finish without A4 never won there (xqbpb a4cost1)
+        }
+        if (NX2 && a4 && best_src.size() >= 8192) {   // NEXT-2 (model 4): the two best whole-block strides besides 4; a win is checked by both finishes
+            U32 eq[65]; eq_strides(best_src.data(), 0, best_src.size(), eq); const U32 s1 = pick_stride(eq, 4); eq[s1] = 0; const U32 s2 = pick_stride(eq, 4);
+            // L23-COST-1: a stride trial stops after 1 MiB above 0.9975 x the current choice's curve (xqbpb l23cost1: every one that won <= 0.9935)
+            for (U32 s : {s1, s2}) { cmp_curve = best_curve.empty() ? nullptr : &best_curve; cmp_t1 = 9975; cmp_t2 = 0;
+                const bool w = s && try_regs({{0u, (U32)best_src.size(), s}}); cmp_curve = nullptr; cmp_t1 = 9950; cmp_t2 = 9900;
+                if (w) { a4won = true; a4sure = false; } }
         }
     }
-    const bool dictb = best_t == 2 || best_t == 4;
-    const int xcm = best_t == 3 ? 1 : qc ? 2 : rc ? 3 : 0; const std::vector<ModelX::Reg>* rgp = (best_t == 3 || rc) ? &regs : nullptr;
-    Flags fl;
-    if (RC && dictb && wflag[best_t] && !qc && !rc) { Flags f = fl; f.s7 = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // rev 51
-        if (z != NOB && z < best_osz) { fl.s7 = true; best_osz = z; } }
-    if (SH && (best_t == 0 || dictb) && !qc && !rc) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // G1 (rev 61)
-        if (z != NOB && z < best_osz) { fl.sh = true; best_osz = z; } }
-    { static const U8 elfm[4] = {0x7F, 'E', 'L', 'F'}; const bool elf = std::search(best_src.begin(), best_src.end(), elfm, elfm + 4) != best_src.end();
-      if (SK && (best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61)
-          if (z != NOB && z < best_osz) { fl.sk = true; best_osz = z; } }
-      if (EC && elf) { Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58
-          if (z != NOB && z < best_osz) { fl.ec = true; best_osz = z; } } }
-    best_o = adaptive(best_src, best_acc, xcm, rgp, fl);   // rev 65 (S2): the one pass with statistics of the chosen configuration
-    if (best_o.size() != best_osz) return false;
-    std::vector<U8> rgh; if (REC && (best_t == 3 || rc)) put_regions(rgh, regs);
-    const long long m = (long long)best_src.size(); const bool xc = best_t == 3 || qc || rc; const int nw = NW + (xc ? 1 : 0);
-    std::vector<U8> o1;
-    {
-        MPtr mm(xc, fl); Coder cd; mm->init_len(m); const int as = xc ? 11 : 10;
-        if (qc) static_cast<ModelX*>(mm.get())->wk = 1; if (rc) static_cast<ModelX*>(mm.get())->wk = 3; if (xc && !qc) static_cast<ModelX*>(mm.get())->regs = regs;
-        o1.assign(NROWS / 8, 0);
-        for (int r = 0; r < NROWS; ++r) {
-            const long long* a = &best_acc[(size_t)r * as]; if (a[as - 1] == 0) continue;
-            o1[r >> 3] |= (U8)(1 << (r & 7));
-            for (int i = 0; i < nw; ++i) {
-                const long long u = a[as - 1]; long long mean = a[i] >= 0 ? (a[i] + u / 2) / u : -((-a[i] + u / 2) / u);
-                long long qv = mean >= 0 ? (mean + 8) / 16 : -((-mean + 8) / 16); qv = qv > 32767 ? 32767 : qv < -32768 ? -32768 : qv;
-                const int16_t qs = (int16_t)qv; o1.push_back((U8)(qs & 0xff)); o1.push_back((U8)((qs >> 8) & 0xff));
-                mm->w[(size_t)r * NIN + i] = (int)qs * 16;
+    // the rest of the block for one choice of regions (A4-COST-1: run once, or twice when the A4 trial won - the second time with the
+    // choice before A4, the work before A4 not repeated; the smaller block is kept, a tie keeps the one without A4 - b1d1084's bytes)
+    auto finish = [&](const std::vector<ModelX::Reg>& regs, const bool rc, size_t best_osz, std::vector<U8>& outb, size_t& need) -> bool {
+        const bool dictb = best_t == 2 || best_t == 4;
+        const int xcm = best_t == 3 ? 1 : qc ? 2 : rc ? 3 : 0; const std::vector<ModelX::Reg>* rgp = (best_t == 3 || rc) ? &regs : nullptr;
+        Flags fl;
+        // GEMFIX-1: s7 and sk only replace the slot-6 context, inside LT(6) - a model without input 6 (model 4) gives the same bytes, the trial is skipped
+        if (RC && IN6 && dictb && wflag[best_t] && !qc && !rc) { Flags f = fl; f.s7 = true; const size_t z = trial(best_src, 0, nullptr, best_osz, f);   // rev 51
+            if (z != NOB && z < best_osz) { fl.s7 = true; best_osz = z; } }
+        if (SH && (NX2 || ((best_t == 0 || dictb) && !qc && !rc))) { Flags f = fl; f.sh = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G1 (rev 61); NEXT-2: model 4 every block
+            if (z != NOB && z < best_osz) { fl.sh = true; best_osz = z; } }
+        { static const U8 elfm[4] = {0x7F, 'E', 'L', 'F'}; const bool elf = std::search(best_src.begin(), best_src.end(), elfm, elfm + 4) != best_src.end();
+          if (SK && IN6 && (best_t == 1 || best_t == 3 || elf)) { Flags f = fl; f.sk = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // G3 (rev 61); L23-COST-1: never won on every block (xqbpb l23cost1)
+              if (z != NOB && z < best_osz) { fl.sk = true; best_osz = z; } }
+          if (EC && elf) { Flags f = fl; f.ec = true; const size_t z = trial(best_src, xcm, rgp, best_osz, f);   // rev 58; L23-COST-1: never won on every block (xqbpb l23cost1)
+              if (z != NOB && z < best_osz) { fl.ec = true; best_osz = z; } } }
+        std::vector<U8> best_o; std::vector<long long> best_acc;
+        best_o = adaptive(best_src, best_acc, xcm, rgp, fl);   // rev 65 (S2): the one pass with statistics of the chosen configuration
+        if (best_o.size() != best_osz) return false;
+        std::vector<U8> rgh; if (REC && (best_t == 3 || rc)) put_regions(rgh, regs);
+        const long long m = (long long)best_src.size(); const bool xc = best_t == 3 || qc || rc; const int nw = NW + (xc ? 1 : 0);
+        std::vector<U8> o1;
+        {
+            MPtr mm(xc, fl); Coder cd; mm->init_len(m); const int as = xc ? 11 : 10;
+            if (qc) static_cast<ModelX*>(mm.get())->wk = 1; if (rc) static_cast<ModelX*>(mm.get())->wk = 3; if (xc && !qc) static_cast<ModelX*>(mm.get())->regs = regs;
+            o1.assign(NROWS / 8, 0);
+            for (int r = 0; r < NROWS; ++r) {
+                const long long* a = &best_acc[(size_t)r * as]; if (a[as - 1] == 0) continue;
+                o1[r >> 3] |= (U8)(1 << (r & 7));
+                for (int i = 0; i < nw; ++i) {
+                    const long long u = a[as - 1]; long long mean = a[i] >= 0 ? (a[i] + u / 2) / u : -((-a[i] + u / 2) / u);
+                    long long qv = mean >= 0 ? (mean + 8) / 16 : -((-mean + 8) / 16); qv = qv > 32767 ? 32767 : qv < -32768 ? -32768 : qv;
+                    const int16_t qs = (int16_t)qv; o1.push_back((U8)(qs & 0xff)); o1.push_back((U8)((qs >> 8) & 0xff));
+                    mm->w[(size_t)r * NIN + i] = (int)qs * 16;
+                }
             }
+            const size_t hsz = o1.size(); o1.resize(hsz + (size_t)m + (size_t)m / 4 + 64); cd.op = o1.data() + hsz; cd.oend = o1.data() + o1.size() - 8;
+            if (xc) code_bytes_x86<false, false, false>(*static_cast<ModelX*>(mm.get()), cd, best_src.data(), nullptr, m, nullptr); else code_bytes<false, false, false>(*mm, cd, best_src.data(), nullptr, m, nullptr);
+            *cd.op++ = (U8)(cd.x1 >> 24); *cd.op++ = 255; *cd.op++ = 255; *cd.op++ = 255; o1.resize((size_t)(cd.op - o1.data()));
+            if (cd.ovf) o1.clear();   // rev 31.1: an overflowing W1 pass is not chosen
         }
-        const size_t hsz = o1.size(); o1.resize(hsz + (size_t)m + (size_t)m / 4 + 64); cd.op = o1.data() + hsz; cd.oend = o1.data() + o1.size() - 8;
-        if (xc) code_bytes_x86<false, false, false>(*static_cast<ModelX*>(mm.get()), cd, best_src.data(), nullptr, m, nullptr); else code_bytes<false, false, false>(*mm, cd, best_src.data(), nullptr, m, nullptr);
-        *cd.op++ = (U8)(cd.x1 >> 24); *cd.op++ = 255; *cd.op++ = 255; *cd.op++ = 255; o1.resize((size_t)(cd.op - o1.data()));
-        if (cd.ovf) o1.clear();   // rev 31.1: an overflowing W1 pass is not chosen
-    }
-    const int mode = !o1.empty() && o1.size() < best_o.size() ? 1 : 0;
-    const std::vector<U8>& o = mode ? o1 : best_o;
-    const U8 mb = (U8)(mode | (best_t == 1 || best_t == 3) << 1 | (int)dictb << 2 | best_esc << 3 | (int)(best_t == 3 || rc) << 4 | (int)(qc || rc) << 5 | (int)(best_t == 4) << 6 | (int)crlf << 7);
-    const bool wf = dictb && wflag[best_t], xf = dictb && xflag[best_t], inf = dictb && iflag[best_t];
-    const unsigned long long nf = (unsigned long long)n | (fl.ec ? 1ULL << 60 : 0ULL) | (fl.sh ? 1ULL << 61 : 0ULL) | (fl.sk ? 1ULL << 62 : 0ULL);
-    const unsigned long long mw = (unsigned long long)m | (wf ? (1ULL << 62) | (unsigned long long)wW << 48 | (unsigned long long)(unsigned)wX << 40 | (fl.s7 ? 1ULL << 61 : 0ULL) : 0ULL)
-                                  | (xf ? 1ULL << 60 : 0ULL) | (inf ? 1ULL << 59 : 0ULL);
-    outb.clear(); for (int i = 0; i < 8; ++i) outb.push_back((U8)(nf >> (8 * i)));
-    outb.push_back(mb);
-    if (dictb || crlf) { if ((unsigned long long)m >= (1ULL << 40)) return false; for (int i = 0; i < 8; ++i) outb.push_back((U8)(mw >> (8 * i))); }
-    outb.insert(outb.end(), rgh.begin(), rgh.end());
-    outb.insert(outb.end(), o.begin(), o.end());
-    need = need_plain(in, wrin, (size_t)m, dictb, crlf, wf, xf, inf, best_t == 4, regs.size());
-    return need != SIZE_MAX;
+        const int mode = !o1.empty() && o1.size() < best_o.size() ? 1 : 0;
+        const std::vector<U8>& o = mode ? o1 : best_o;
+        const U8 mb = (U8)(mode | (best_t == 1 || best_t == 3) << 1 | (int)dictb << 2 | best_esc << 3 | (int)(best_t == 3 || rc) << 4 | (int)(qc || rc) << 5 | (int)(best_t == 4) << 6 | (int)crlf << 7);
+        const bool wf = dictb && wflag[best_t], xf = dictb && xflag[best_t], inf = dictb && iflag[best_t];
+        const unsigned long long nf = (unsigned long long)n | (fl.ec ? 1ULL << 60 : 0ULL) | (fl.sh ? 1ULL << 61 : 0ULL) | (fl.sk ? 1ULL << 62 : 0ULL);
+        const unsigned long long mw = (unsigned long long)m | (wf ? (1ULL << 62) | (unsigned long long)wW << 48 | (unsigned long long)(unsigned)wX << 40 | (fl.s7 ? 1ULL << 61 : 0ULL) : 0ULL)
+                                      | (xf ? 1ULL << 60 : 0ULL) | (inf ? 1ULL << 59 : 0ULL);
+        outb.clear(); for (int i = 0; i < 8; ++i) outb.push_back((U8)(nf >> (8 * i)));
+        outb.push_back(mb);
+        if (dictb || crlf) { if ((unsigned long long)m >= (1ULL << 40)) return false; for (int i = 0; i < 8; ++i) outb.push_back((U8)(mw >> (8 * i))); }
+        outb.insert(outb.end(), rgh.begin(), rgh.end());
+        outb.insert(outb.end(), o.begin(), o.end());
+        need = need_plain(in, wrin, (size_t)m, dictb, crlf, wf, xf, inf, best_t == 4, regs.size());
+        return need != SIZE_MAX;
+    };
+    if (!a4won) return finish(regs, rc, best_osz, outb, need);
+    if (a4_taken) *a4_taken = true;
+    if (a4sure) return finish(regs, rc, best_osz, outb, need);
+    if (!finish(regs, rc, best_osz, outb, need)) return false;
+    std::vector<U8> b2; size_t need2 = 0;
+    if (finish(regs0, rc0, osz0, b2, need2) && b2.size() <= outb.size()) { outb.swap(b2); need = need2; }
+    return true;
 }
 
 // encode n >= 1 bytes into blk: rev 66's c path - the block, then (rev 59) the ELF section grouping when the block holds >= 64
 // classified sections, kept if smaller. need = the block buffers its decode takes. Returns the block size, 0 = failed;
 // std::bad_alloc goes to the caller (ACEAPEX_ERR_MEMORY)
+// A4 kept only where the final block is smaller: a block whose A4 trial won is encoded again without A4 and the smaller result is kept
+// (a tie keeps the bytes without A4) - the later choices of the block (slot 7, shape, skip, ELF, the two final passes) can undo its gain
+inline bool enc_best(const std::vector<U8>& in, std::vector<U8>& outb, size_t& need) { return enc_one(in, outb, need); }   // A4-COST-1: both finishes inside
 inline size_t axcm_encode_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, size_t& need) {
     axcm_init();
     std::vector<U8> in(src, src + n);
-    if (!enc_one(in, blk, need)) return 0;
+    if (!enc_best(in, blk, need)) return 0;
     if (SG) { const std::vector<GSpan> sp = gs_find(in);
         if (sp.size() >= 64) { std::vector<U8> g, b; gs_group(in, sp, g); size_t need_g = 0;
-            if (enc_one(g, b, need_g)) { std::vector<U8> c; const unsigned long long nn = (unsigned long long)n; for (int i = 0; i < 8; ++i) c.push_back((U8)(nn >> (8 * i)));
+            if (enc_best(g, b, need_g)) { std::vector<U8> c; const unsigned long long nn = (unsigned long long)n; for (int i = 0; i < 8; ++i) c.push_back((U8)(nn >> (8 * i)));
                 c.push_back(M_GROUP); put_varint(c, sp.size());
                 size_t p = 0; for (const GSpan& x : sp) { put_varint(c, x.off - p); put_varint(c, x.len); c.push_back(x.cls); p = x.off + x.len; }
                 put_varint(c, b.size()); c.insert(c.end(), b.begin(), b.end());
