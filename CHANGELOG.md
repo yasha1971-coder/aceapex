@@ -16,6 +16,9 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   functions, so their code no longer follows unrelated edits of the translation unit; the case mask is applied branch-free
   (one 64-bit OR per 8 positions). chr1 level 12, 1 thread, ace-core: 2 525 MB/s vs 1 793 (2.8.0) and 1 634 (2.9.0), median
   of 15 shuffled rounds; the same build after an unrelated edit 2 530. Archive bytes unchanged (decoder only).
+- **CLI builds on glibc 2.17:** reading an archive or input from a pipe (`--in -`) creates its in-memory buffer with the raw
+  `memfd_create` system call (Linux 3.17+) instead of glibc's wrapper (glibc 2.27+); a kernel without it gets an unlinked
+  temporary file. The conda-forge default sysroot (glibc 2.17) can build the CLI. No change to archives or the library.
 
 ## v2.9.0 — 2026-12-12
 

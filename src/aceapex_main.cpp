@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #if defined(__linux__)
 #include <sys/vfs.h>   // fstatfs: tmpfs detection (CLI-MT-1)
+#include <sys/syscall.h>   // SYS_memfd_create (2.9.1: the raw call, so the CLI builds on glibc 2.17)
 #endif
 #ifndef _WIN32
 #include <signal.h>
@@ -2121,18 +2122,35 @@ static int ax_cli_lm_decompress(const char* in, const char* out, int threads) {
 // `--in -` or `--in /dev/stdin` from a pipe: the whole of stdin goes to an anonymous in-memory file (memfd; a
 // tmpfile elsewhere) and its /proc/self/fd path replaces the input, so compress and decompress take their usual
 // path (mmap, pread, seek). An empty pipe or a read error is an error (rc 1), never an empty archive. A regular file
-// redirected to stdin is read in place. CLI only (memfd_create needs glibc 2.27+; a library build such as lzbench's
-// never compiles it, lzbench #357).
+// redirected to stdin is read in place. CLI only (a library build such as lzbench's never compiles it, lzbench #357).
+// 2.9.1: memfd_create is the raw system call (Linux 3.17+), not glibc's wrapper (glibc 2.27+), so the CLI builds against the
+// glibc 2.17 sysroot of conda-forge; older kernel headers lack the number, it is given per architecture. A kernel without the
+// call (ENOSYS) gets an unlinked temporary file instead - the same path as other systems.
 #if !defined(_WIN32) && (!defined(ACEAPEX_NO_MAIN) || defined(ACEAPEX_CLI))
+#if defined(__linux__) && !defined(SYS_memfd_create)
+#if defined(__x86_64__)
+#define SYS_memfd_create 319
+#elif defined(__aarch64__)
+#define SYS_memfd_create 279
+#elif defined(__powerpc64__)
+#define SYS_memfd_create 360
+#elif defined(__i386__)
+#define SYS_memfd_create 356
+#elif defined(__arm__)
+#define SYS_memfd_create 385
+#endif
+#endif
+static int ax_tmpfile_fd() { FILE* tf = tmpfile(); const int fd = tf ? dup(fileno(tf)) : -1; if (tf) fclose(tf); return fd; }
 static char g_stdin_path[64];
 static int ax_cli_stdin(const char*& in) {
     if (strcmp(in, "-") && strcmp(in, "/dev/stdin")) return 0;
     struct stat st;
     if (fstat(0, &st) == 0 && S_ISREG(st.st_mode)) { in = "/dev/stdin"; return 0; }
-#ifdef __linux__
-    int fd = memfd_create("aceapex-stdin", 0);
+#if defined(__linux__) && defined(SYS_memfd_create)
+    int fd = (int)syscall(SYS_memfd_create, "aceapex-stdin", 0u);
+    if (fd < 0 && errno == ENOSYS) fd = ax_tmpfile_fd();   // kernel before 3.17
 #else
-    FILE* tf = tmpfile(); int fd = tf ? dup(fileno(tf)) : -1; if (tf) fclose(tf);
+    int fd = ax_tmpfile_fd();
 #endif
     if (fd < 0) { fprintf(stderr, "Cannot buffer stdin: %s\n", strerror(errno)); return 1; }
     std::vector<uint8_t> b(1 << 20); uint64_t total = 0;
