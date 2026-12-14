@@ -161,5 +161,7 @@ head_bwt_frames	always
 head_bwt_fixtures	always
 head_bwt_c99_reject	always
 head_bwt_python_reject	always
+head_bwt_embed	always
+head_bwt_embed_control	always
 head_bwt_no_libbsc	always
 head_bwt_no_libbsc_control	always

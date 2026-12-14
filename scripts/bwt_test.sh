@@ -15,6 +15,10 @@
 #   head_bwt_python_reject     the Python package (ctypes over the C99 decoder) raises DecodeError on version 5
 #   head_bwt_no_libbsc         no bsc_ symbol in the CLI (nm) nor in the link map of its objects, no libbsc header in src or third_party
 #   head_bwt_no_libbsc_control negative control: the same objects linked with a stand-in bsc_ object are caught by the same checks
+#   head_bwt_embed             src/aceapex_api.cpp built alone as TurboBench builds it (-O3 -DXXH_INLINE_ALL -Isrc, no AX_BWT) has the
+#                              codec (src/ax_bwt_cfg.h, AX_BWT_EMBED), links beside another libsais object, and writes the bytes of the
+#                              separate-unit build at levels 22 and 10 on the gen.py inputs (TB22MAC-1: 2.9.0 refused 22 in TurboBench)
+#   head_bwt_embed_control     negative control: the same unit with -DAX_NO_BWT refuses levels 22 and 10 - the check sees a build without it
 # Usage: bash scripts/bwt_test.sh [aceapex binary]   (after make: the CLI's objects are used by the libbsc check)
 set -uo pipefail
 B=${1:-./aceapex}; T=$(mktemp -d); trap 'rm -rf $T' EXIT
@@ -96,6 +100,24 @@ except aceapex.DecodeError as e: print('DecodeError', e)
       || printf 'head_bwt_python_reject\tfail\t%s\n' "$(echo "$o" | tail -1 | head -c 150)"
   else printf 'head_bwt_python_reject\tfail\tbuild failed\n'; fi
 fi
+# the library's unit built alone (TurboBench): the codec embedded, the bytes of the separate build; control: -DAX_NO_BWT refuses
+EF="-std=c++17 -O3 -DXXH_INLINE_ALL -Isrc"; ebad=""; ne=0
+if [ -z "$berr" ] && $CXX $EF -c -o $T/api_embed.o src/aceapex_api.cpp 2>$T/e.err && $CXX $EF -DAX_NO_BWT -c -o $T/api_nobwt.o src/aceapex_api.cpp 2>>$T/e.err \
+   && $CXX -std=c++17 -O2 -DAX_BWT -Isrc -Ithird_party/libsais/include -c -o $T/api_sep.o src/aceapex_api.cpp 2>>$T/e.err \
+   && $CXX -std=c++17 -O2 -Isrc -o $T/et_embed verify/repro/bwt/embed_tool.cpp $T/api_embed.o $T/libsais.o -lzstd -lpthread 2>>$T/e.err \
+   && $CXX -std=c++17 -O2 -Isrc -o $T/et_sep verify/repro/bwt/embed_tool.cpp $T/api_sep.o $OB -lzstd -lpthread 2>>$T/e.err \
+   && $CXX -std=c++17 -O2 -Isrc -o $T/et_no verify/repro/bwt/embed_tool.cpp $T/api_nobwt.o -lzstd -lpthread 2>>$T/e.err; then
+  esym=$(nm -g $T/api_embed.o 2>/dev/null | grep -c -E ' T _?libsais'); nref=0
+  for f in $T/in/*; do [ -s "$f" ] || continue
+    for L in 22 10; do ne=$((ne+1))
+      $T/et_embed $f $T/e1.aet $L 2 >/dev/null 2>&1 && $T/et_sep $f $T/e2.aet $L 2 >/dev/null 2>&1 && cmp -s $T/e1.aet $T/e2.aet || ebad="$ebad $(basename $f):$L"
+      $T/et_no $f $T/e3.aet $L 1 >/dev/null 2>&1 && ebad_c="${ebad_c:-} $(basename $f):$L" || nref=$((nref+1)); done; done
+  [ -z "$ebad" ] && [ $ne -gt 0 ] && [ "$esym" = 0 ] \
+    && printf 'head_bwt_embed\tpass\tsrc/aceapex_api.cpp alone (-O3 -DXXH_INLINE_ALL -Isrc, linked beside another libsais.o, 0 unprefixed libsais symbols): %d level-22/10 archives = the separate build byte for byte (%s)\n' $ne "$(uname -sm)" \
+    || printf 'head_bwt_embed\tfail\tdiffer or failed:%s; unprefixed libsais symbols %s\n' "$(echo "$ebad" | head -c 200)" "$esym"
+  [ -z "${ebad_c:-}" ] && [ $nref = $ne ] && printf 'head_bwt_embed_control\tpass\t-DAX_NO_BWT: %d of %d level-22/10 calls refused - the claim tells a build without the codec\n' $nref $ne \
+    || printf 'head_bwt_embed_control\tfail\tnot refused:%s\n' "$(echo "${ebad_c:-}" | head -c 200)"
+else printf 'head_bwt_embed\tfail\tbuild failed: %s\n' "$(head -c 150 $T/e.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; printf 'head_bwt_embed_control\tfail\tbuild failed\n'; fi
 # no libbsc: symbols of the CLI, the link map of its objects relinked here, headers; control: a stand-in bsc_ object linked in
 PO="src/aceapex_api.o src/bwt/archive_h23.o src/bwt/entropy_qf.o src/bwt/entropy_v3.o src/bwt/library_bwt.o src/bwt/preprocess.o third_party/libsais/src/libsais.o"
 if [ "$(uname -s)" = Darwin ]; then MAP() { echo "-Wl,-map,$1"; }; else MAP() { echo "-Wl,-Map=$1"; }; fi

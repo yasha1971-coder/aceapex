@@ -82,8 +82,8 @@ inflated (the format allows up to 2^24) needs more than the limit and is refused
 
 | reader | version 5 in 2.8.0 |
 |---|---|
-| C++ library and CLI built with `AX_BWT` (the project's Makefile, CMake, release package) | read and write it |
-| the library built without `AX_BWT` (TurboBench, lzbench) | refuse it with `ACEAPEX_ERR_DATA` |
+| C++ library and CLI built with `AX_BWT` (the project's Makefile, CMake, release package; since 2.9.1 also `src/aceapex_api.cpp` built alone on a 64-bit target, as TurboBench builds it) | read and write it |
+| the library built without the codec (`AX_NO_BWT`, a 32-bit target, or src/bwt and third_party/libsais absent, as in lzbench) | refuse it with `ACEAPEX_ERR_DATA` |
 | C99 decoder, Python package, GPU library | refuse it with `ACEAPEX_ERR_DATA` |
 
 `aceapex_decode_streams` refuses it. Readers of 2.7.x and earlier refuse version 5 (they accept 2, 3, 4).
