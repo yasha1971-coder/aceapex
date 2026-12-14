@@ -24,7 +24,10 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install dependencies
-      run: sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev pkg-config python3-numpy samtools tabix
+      run: |
+        # CIAPT-1: packages.microsoft.com is not needed here and its 403s failed jobs; apt retried 3 times
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+        for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev pkg-config python3-numpy samtools tabix && break; [ $i = 3 ] && exit 1; sleep 20; done
 
     - name: Build
       run: make
@@ -94,7 +97,11 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: Install dependencies
-      run: sudo apt-get update && sudo apt-get install -y clang build-essential libzstd-dev pkg-config python3-numpy samtools tabix && clang++ --version | head -1
+      run: |
+        # CIAPT-1: packages.microsoft.com is not needed here and its 403s failed jobs; apt retried 3 times
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+        for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y clang build-essential libzstd-dev pkg-config python3-numpy samtools tabix && break; [ $i = 3 ] && exit 1; sleep 20; done
+        clang++ --version | head -1
     - name: Build
       run: make CC=clang CXX=clang++
     - name: Cache chr1
@@ -159,7 +166,11 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: deps
-      run: sudo apt-get update && sudo apt-get install -y clang libzstd-dev && clang++ --version | head -1
+      run: |
+        # CIAPT-1: packages.microsoft.com is not needed here and its 403s failed jobs; apt retried 3 times
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+        for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y clang libzstd-dev && break; [ $i = 3 ] && exit 1; sleep 20; done
+        clang++ --version | head -1
     - name: api_fuzz 60 s with clang (gate - verified-silent 0, ex-verified-silent 0, bad rc 0, no sanitizer report)
       run: |
         SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all"
@@ -185,7 +196,10 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: deps
-      run: sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev
+      run: |
+        # CIAPT-1: packages.microsoft.com is not needed here and its 403s failed jobs; apt retried 3 times
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+        for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev && break; [ $i = 3 ] && exit 1; sleep 20; done
     - name: api_fuzz 60 s (gate - verified-silent 0, bad rc 0, no sanitizer report)
       run: |
         SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all"
@@ -220,7 +234,10 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: Cross toolchains and qemu
-      run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf qemu-user-static
+      run: |
+        # CIAPT-1: packages.microsoft.com is not needed here and its 403s failed jobs; apt retried 3 times
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+        for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf qemu-user-static && break; [ $i = 3 ] && exit 1; sleep 20; done
     - name: Static libzstd for both targets
       run: git clone -q --depth 1 --branch v1.5.6 https://github.com/facebook/zstd.git /tmp/zstd && sudo bash scripts/arm_zstd.sh /tmp/zstd /opt/zstd-arm
     - name: Judge
@@ -236,7 +253,10 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: Cross compilers
-      run: sudo apt-get update && sudo apt-get install -y libzstd-dev g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix g++-10 g++-arm-linux-gnueabi
+      run: |
+        # CIAPT-1: packages.microsoft.com is not needed here and its 403s failed jobs; apt retried 3 times
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+        for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y libzstd-dev g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix g++-10 g++-arm-linux-gnueabi && break; [ $i = 3 ] && exit 1; sleep 20; done
     - name: zstd headers for the cross builds
       run: git clone -q --depth 1 --branch v1.5.6 https://github.com/facebook/zstd.git /tmp/zstd
     - name: Judge
@@ -275,7 +295,10 @@ jobs:
       SIL_SHA: a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2
     steps:
     - name: Dependencies (as upstream's CI)
-      run: sudo apt-get update && sudo apt-get install -y nasm libomp-dev
+      run: |
+        # CIAPT-1: packages.microsoft.com is not needed here and its 403s failed jobs; apt retried 3 times
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+        for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y nasm libomp-dev && break; [ $i = 3 ] && exit 1; sleep 20; done
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with: {path: ~/corpus/silesia.tar, key: silesia-a667bac80089b3d0}
     - name: silesia.tar
@@ -311,7 +334,10 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with: {fetch-depth: 0}
-    - run: sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev python3-numpy
+    - run: |
+        # CIAPT-1: packages.microsoft.com is not needed here and its 403s failed jobs; apt retried 3 times
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+        for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y build-essential libzstd-dev python3-numpy && break; [ $i = 3 ] && exit 1; sleep 20; done
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with: {path: ~/golden/genome/chr1.fa, key: chr1-hg38-9465e0f0df6e2c6eb39729c39cee5465}
     - run: |
