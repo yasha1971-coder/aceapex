@@ -4,6 +4,14 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.9.2)
+
+Archive bytes unchanged.
+
+- **Installed example (DOOR-2A):** `cmake --install` adds `share/aceapex/examples/region_read` — a C99 program that writes bytes
+  `[offset, offset+length)` of the original to stdout, decoding only the blocks that cover them, with a CMakeLists.txt; it builds
+  against the installed package through `pkg-config aceapex` or `find_package(aceapex)`. Claim `head_install_example`.
+
 ## v2.9.1 — 2026-12-14
 
 Archive bytes change only at levels 21 and 23 (encoder only; the 2.9.0 decoder reads the new archives). Every other level writes
