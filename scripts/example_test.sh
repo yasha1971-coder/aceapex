@@ -4,6 +4,8 @@
 # `pkg-config --cflags --libs aceapex` (C99, -Wall -Wextra -Werror) and with its own CMakeLists (find_package); both binaries
 # print exactly the original bytes of five regions of an archive written by the installed library.
 # Negative controls: a region past the end gives status 1 and no output (both builds); the comparison catches a one-byte shift.
+# Programs built here find the installed library through -rpath (macOS: the dylib's install name is @rpath/..., and
+# LD_LIBRARY_PATH does not apply there); find_package builds get it from CMake's build RPATH.
 # Usage: scripts/example_test.sh [source dir]   Prints one judge line.
 set -uo pipefail
 C=head_install_example; S=$(cd "${1:-.}" && pwd); T=$(mktemp -d)
@@ -25,9 +27,9 @@ int main(int c, char** v) { (void)c; size_t n = 300000; unsigned char *in = mall
   long long k = aceapex_compress(in, n, z, aceapex_compress_bound(n), 12, 2); if (k <= 0) return 1;
   FILE* f = fopen(v[1], "wb"); fwrite(in, 1, n, f); fclose(f); f = fopen(v[2], "wb"); fwrite(z, 1, (size_t)k, f); fclose(f); return 0; }
 W
-cc -std=c99 "$T/w.c" $(PKG_CONFIG_PATH="$L/pkgconfig" pkg-config --cflags --libs aceapex) -o "$T/w" 2>"$T/cc.log" || fail "writer build: $(head -c 200 "$T/cc.log")"
+cc -std=c99 "$T/w.c" $(PKG_CONFIG_PATH="$L/pkgconfig" pkg-config --cflags --libs aceapex) -Wl,-rpath,"$L" -o "$T/w" 2>"$T/cc.log" || fail "writer build: $(head -c 200 "$T/cc.log")"
 LD_LIBRARY_PATH="$L" "$T/w" "$T/raw" "$T/a.aet" || fail "writer run"
-cc -std=c99 -Wall -Wextra -Werror "$E/region_read.c" $(PKG_CONFIG_PATH="$L/pkgconfig" pkg-config --cflags --libs aceapex) -o "$T/rr_pc" 2>"$T/cc2.log" \
+cc -std=c99 -Wall -Wextra -Werror "$E/region_read.c" $(PKG_CONFIG_PATH="$L/pkgconfig" pkg-config --cflags --libs aceapex) -Wl,-rpath,"$L" -o "$T/rr_pc" 2>"$T/cc2.log" \
   || fail "installed example, pkg-config build: $(head -c 200 "$T/cc2.log")"
 cmake -S "$E" -B "$T/eb" -DCMAKE_PREFIX_PATH="$T/i" >"$T/elog" 2>&1 && cmake --build "$T/eb" >>"$T/elog" 2>&1 \
   || fail "installed example, find_package build: $(grep -m1 -iE 'error' "$T/elog" | head -c 200)"
