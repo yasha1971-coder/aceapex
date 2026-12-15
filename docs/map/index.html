@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="ACEAPEX: one-page map of the lossless codec - what it is, every measured claim with its conditions and source, where it loses, seven arXiv papers, releases.">
+<title>ACEAPEX map</title>
+<link rel="canonical" href="https://yasha1971-coder.github.io/aceapex/map/">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"SoftwareSourceCode","@id":"https://github.com/yasha1971-coder/aceapex","name":"ACEAPEX","alternateName":["aceapex","ACEPX2"],"description":"Lossless block-parallel LZ77 codec with absolute back-references: one archive format decoded on CPU threads and GPU, with random access to any block.","codeRepository":"https://github.com/yasha1971-coder/aceapex","license":"https://opensource.org/licenses/MIT","programmingLanguage":["C++","CUDA"],"version":"2.9.1","identifier":"https://doi.org/10.5281/zenodo.25181343","author":{"@id":"https://orcid.org/0009-0008-3622-3448"}},
+{"@type":"Person","@id":"https://orcid.org/0009-0008-3622-3448","name":"Yakiv Shavidze","sameAs":["https://github.com/yasha1971-coder"]},
+{"@type":"ScholarlyArticle","url":"https://arxiv.org/abs/2606.04268","name":"ACEAPEX: Parallel LZ77 Decoding via Encode-Time Absolute Offset Resolution","author":{"@id":"https://orcid.org/0009-0008-3622-3448"},"about":{"@id":"https://github.com/yasha1971-coder/aceapex"}},
+{"@type":"ScholarlyArticle","url":"https://arxiv.org/abs/2606.18900","name":"Compressed-Resident Genomics: Full-Pipeline Device-Resident GPU LZ77 Decode with Position-Invariant Random Access","author":{"@id":"https://orcid.org/0009-0008-3622-3448"},"about":{"@id":"https://github.com/yasha1971-coder/aceapex"}},
+{"@type":"ScholarlyArticle","url":"https://arxiv.org/abs/2606.24531","name":"Unified Position-Invariant Random Access Through Two Compression Layers via Absolute-Offset Coordinates","author":{"@id":"https://orcid.org/0009-0008-3622-3448"},"about":{"@id":"https://github.com/yasha1971-coder/aceapex"}},
+{"@type":"ScholarlyArticle","url":"https://arxiv.org/abs/2607.18541","name":"What Governs Decode Throughput in Absolute-Offset GPU LZ77?","author":{"@id":"https://orcid.org/0009-0008-3622-3448"},"about":{"@id":"https://github.com/yasha1971-coder/aceapex"}},
+{"@type":"ScholarlyArticle","url":"https://arxiv.org/abs/2608.10188","name":"What Actually Serializes GPU LZ77 Decode","author":{"@id":"https://orcid.org/0009-0008-3622-3448"},"about":{"@id":"https://github.com/yasha1971-coder/aceapex"}},
+{"@type":"ScholarlyArticle","url":"https://arxiv.org/abs/2609.16731","name":"The Price of Random Access: Measuring Block Granularity Across Four Compressed Formats","author":{"@id":"https://orcid.org/0009-0008-3622-3448"},"about":{"@id":"https://github.com/yasha1971-coder/aceapex"}},
+{"@type":"ScholarlyArticle","url":"https://arxiv.org/abs/2610.25149","name":"panvram: GPU-resident random access to a human pangenome cohort","author":{"@id":"https://orcid.org/0009-0008-3622-3448"},"about":{"@id":"https://github.com/yasha1971-coder/aceapex"}}
+]}
+</script>
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--bg2:#24152b;--ink:#f6eef7;--mute:#bcaec4;--rose:#ff8fa3;--dusk:#8f7aa8;--line:#3a2a42;--ok:#9be0b4;--fix:#ffd27a;--lose:#ff8fa3}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;font-weight:300;line-height:1.05;margin:0 0 .4em}
+h1{font-size:clamp(40px,6vw,64px)}
+h2{font-size:clamp(28px,3.4vw,40px)}
+h3{font:600 17px/1.3 Inter,sans-serif;margin:0 0 .3em}
+p{max-width:70ch;margin:.4em 0}
+a{color:var(--rose)}
+.mute{color:var(--mute)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(20px,4vw,56px);align-items:center}
+.lede{font-size:clamp(17px,1.6vw,20px)}
+.big{display:flex;flex-wrap:wrap;gap:22px 36px;margin-top:22px}
+.big div{min-width:120px}
+.big b{display:block;font:300 clamp(28px,3vw,38px)/1.1 "Inter Tight",sans-serif;color:var(--rose)}
+.big span{font-size:13px;color:var(--mute)}
+svg text{font-family:Inter,sans-serif}
+.alt{background:var(--bg2)}
+.notice{border-left:3px solid var(--fix);padding:10px 16px;background:#2c1f22;max-width:80ch}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+.filters button{font:600 14px Inter,sans-serif;background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:22px;padding:10px 16px;min-height:44px;cursor:pointer}
+.filters button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.filters button:focus-visible{outline:2px solid var(--rose);outline-offset:2px}
+.claims{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px}
+.claim{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:16px}
+.alt .claim{background:#1d1123}
+.claim .st{font-size:13px;font-weight:600}
+.st.ok{color:var(--ok)}.st.fix{color:var(--fix)}.st.lose{color:var(--lose)}
+.claim .num{font:300 22px/1.2 "Inter Tight",sans-serif;margin:6px 0}
+.claim .cond,.claim .src{font-size:13px;color:var(--mute)}
+.papers{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.papers li{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.papers code{color:var(--rose)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:28px}
+pre{overflow-x:auto;background:#120a16;padding:14px;border-radius:8px;font-size:13px}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}.papers li{grid-template-columns:minmax(0,1fr);gap:2px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+</head>
+<body>
+<section class="band" style="margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 3rem)">
+<div class="wrap hero">
+<div>
+<h1>ACEAPEX</h1>
+<p class="lede">A lossless LZ77 codec that stores back-references as absolute positions. Blocks never depend on each other, so one archive is decoded by many CPU threads or GPU warps at once, and any block can be read without decoding the rest.</p>
+<p class="mute">MIT · C++ and CUDA · v2.9.1 · <a href="https://doi.org/10.5281/zenodo.25181343">DOI 10.5281/zenodo.25181343</a> · in lzbench and TurboBench · author Yakiv Shavidze (<a href="https://orcid.org/0009-0008-3622-3448">ORCID</a>)</p>
+<div class="big">
+<div><b>165.7 GB/s</b><span>GPU range decode, 50 GB, one H100</span></div>
+<div><b>0.362 ms</b><span>one read from a GPU-resident archive</span></div>
+<div><b>558 genomes</b><span>in 16.6 GB of VRAM, exact windows</span></div>
+</div>
+</div>
+<svg id="fig" viewBox="0 0 560 360" role="img" aria-label="One archive of independent blocks feeds CPU threads, GPU warps and a single-block seek">
+<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#8f7aa8"/><stop offset="1" stop-color="#ff8fa3"/></linearGradient></defs>
+<text x="20" y="28" fill="#bcaec4" font-size="13">one archive, independent blocks</text>
+<g id="blocks"></g>
+<g stroke="#3a2a42" stroke-width="1.5" fill="none">
+<path d="M90 92 C 90 150, 90 150, 90 196"/><path d="M190 92 C 190 150, 210 150, 210 196"/>
+<path d="M330 92 C 330 150, 330 150, 330 196"/><path d="M450 92 C 450 150, 470 150, 470 196"/>
+</g>
+<rect x="20" y="196" width="230" height="64" rx="10" fill="#24152b" stroke="#3a2a42"/>
+<text x="36" y="222" fill="#f6eef7" font-size="15" font-weight="600">CPU threads</text>
+<text x="36" y="244" fill="#bcaec4" font-size="13">same bytes, any thread count</text>
+<rect x="290" y="196" width="250" height="64" rx="10" fill="#24152b" stroke="#3a2a42"/>
+<text x="306" y="222" fill="#f6eef7" font-size="15" font-weight="600">GPU warps in VRAM</text>
+<text x="306" y="244" fill="#bcaec4" font-size="13">thousands of blocks at once</text>
+<path d="M370 92 L 370 290" stroke="#ff8fa3" stroke-width="2" stroke-dasharray="4 5"/>
+<circle cx="370" cy="300" r="7" fill="#ff8fa3"/>
+<text x="386" y="305" fill="#ff8fa3" font-size="14" font-weight="600">read one block</text>
+<text x="386" y="325" fill="#bcaec4" font-size="13">no decode of the rest</text>
+</svg>
+</div>
+</section>
+
+<section class="band alt" id="papers">
+<div class="wrap">
+<h2>One project, seven papers</h2>
+<p>If you found one of these, it is the same codec and the same author. Read them in this order.</p>
+<ul class="papers" id="plist"></ul>
+</div>
+</section>
+
+<section class="band" id="ledger">
+<div class="wrap">
+<h2>Claim ledger</h2>
+<p>Every number has its conditions and its source. Status is one of: measured, or loses (where another tool is better).</p>
+<div class="filters" role="group" aria-label="Filter claims">
+<button id="f-all" data-f="all" aria-pressed="true">All</button>
+<button id="f-ok" data-f="ok" aria-pressed="false">Measured</button>
+<button id="f-lose" data-f="lose" aria-pressed="false">Loses</button>
+</div>
+<div class="claims" id="clist"></div>
+</div>
+</section>
+
+<section class="band alt" id="where">
+<div class="wrap two">
+<div>
+<h2>Where it fits</h2>
+<p>Data with long repeats (genomes, text, logs) that must stay compressed in RAM or VRAM and be read by region, at many-thread or GPU speed, with one format on both.</p>
+<p>The differentiator is the combination: block independence, a single position coordinate through both the match and entropy layers, and the same archive on CPU and GPU.</p>
+</div>
+<div>
+<h2>Where it does not</h2>
+<p>Near-random data such as LLM KV-cache: LZ finds few matches and GPU entropy coders (nvCOMP ANS) are an order of magnitude faster at similar ratio.</p>
+<p>Maximum density: context-mixing codecs are denser. Single-thread general-purpose use: zstd and LZ4 are mature defaults.</p>
+</div>
+</div>
+</section>
+
+<section class="band" id="repro">
+<div class="wrap two">
+<div>
+<h2>Check it yourself</h2>
+<p>Public benchmark with scripts and raw logs: <a href="https://github.com/yasha1971-coder/hw-apex-bench">hw-apex-bench</a>. KV-cache harness, one command:</p>
+<pre><code>bash benchmarks/kv-cache/run.sh method-check --work-dir /tmp/kv</code></pre>
+</div>
+<div>
+<h2>Links</h2>
+<p><a href="https://github.com/yasha1971-coder/aceapex">Source</a> · <a href="https://github.com/yasha1971-coder/panvram">panvram</a> · <a href="https://github.com/inikep/lzbench">lzbench</a> · <a href="https://github.com/powturbo/TurboBench">TurboBench</a> · <a href="https://www.emergentmind.com/topics/aceapex">Emergent Mind topic</a></p>
+<p class="mute">Built with AI assistance; every number traced to a log by the author. Corrections welcome as GitHub issues.</p>
+</div>
+</div>
+</section>
+
+<script>
+{
+const P=[
+["2606.04268","ACEAPEX: Parallel LZ77 Decoding via Encode-Time Absolute Offset Resolution","The format and CPU/GPU decoding."],
+["2606.18900","Compressed-Resident Genomics: Full-Pipeline Device-Resident GPU LZ77 Decode with Position-Invariant Random Access","Genomic data resident in VRAM, seek by block."],
+["2606.24531","Unified Position-Invariant Random Access Through Two Compression Layers via Absolute-Offset Coordinates","One coordinate through entropy and match layers."],
+["2607.18541","What Governs Decode Throughput in Absolute-Offset GPU LZ77?","Work granularity and a min-match encode lever."],
+["2608.10188","What Actually Serializes GPU LZ77 Decode","Three decoders, three mechanisms."],
+["2609.16731","The Price of Random Access: Measuring Block Granularity Across Four Compressed Formats","Cost of block independence vs zstd and others."],
+["2610.25149","panvram: GPU-resident random access to a human pangenome cohort","558 assemblies on one GPU."]
+];
+const C=[
+["ok","GPU range decode","165.7 GB/s","50 GB genomic data on one H100; whole-file decode does not fit VRAM, range decode does","arXiv 2606.18900"],
+["ok","Single-block seek on GPU","0.362 ms","an arbitrary read, position-invariant, H100","arXiv 2606.18900"],
+["ok","Seek through both layers","0.334 ms","one 16 KB block via ANS and match layers, one absolute coordinate, bit-exact","arXiv 2606.24531"],
+["ok","Pangenome in VRAM","558 assemblies · 16.6 GB","HPRC, 743,271 exact windows/s, full decode XXH3-verified 558/558","arXiv 2610.25149"],
+["ok","Cost of block independence","1.6 % vs 6.6–24 %","ACEAPEX vs zstd at the same block granularity","arXiv 2609.16731"],
+["ok","CPU decode, fast profile","15,858 MB/s at 61.57 %","silesia, 1 core Zen 5, lzbench; zxc -1: 11,135 MB/s at 61.67 %","lzbench log, v2.6.0"],
+["ok","TurboBench decode rank","2nd after memcpy","aceapex 1, robot tables Linux x86-64, aarch64, riscv64 and macOS (14 Dec 2026)","TurboBench benchmark_DMBs.md"],
+["ok","Dense level 22 vs bsc 0e0","49,764,935 B vs 50,266,774 B","silesia, decode 94.1 vs 73.4 MB/s, TurboBench on EPYC 4344P (11 Dec 2026)","TurboBench run, ACEAPEX-TBRANK-2"],
+["ok","Level 21 vs kanzi 9","41,581,893 B vs 41,807,061 B","silesia, TurboBench, EPYC 4344P","v2.9.1"],
+["ok","Region read, CPU","50 µs vs 100–104 µs","T2T region, ACEAPEX vs htslib faidx","hw-apex-bench"],
+["ok","Corrupted input, undetected","194 of 10,000","random byte damage; zstd 3,795, lz4 6,213 without their checksums","hw-apex-bench"],
+["lose","LLM KV-cache on GPU","77–86 GB/s vs 933–1,033 GB/s","bf16 byte-split, H100; nvCOMP ANS faster and denser (1.42× vs 1.33×)","hw-apex-bench kv-cache"],
+["lose","Density at the top","context mixing denser","paq/cmix class and kanzi higher levels beat ACEAPEX on ratio",""],
+["lose","Single region, small reads","zstd-seekable better p50/p99","hw-apex-bench region reads; ACEAPEX denser but slower per region","hw-apex-bench"],
+["lose","GPU single region vs CPU","537 µs vs 137 µs","T2T region p50: H100 vs one CPU thread; launch overhead dominates","claim ledger C-103"],
+["lose","Fast profile on DNA","88.39 % vs 73.54 %","chr1, fast level 11 vs zxc -1; no DNA packing in fast profile","ratio log, v2.6.0"]
+];
+const L={ok:"measured",lose:"loses"};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.getElementById('plist').innerHTML=P.map(p=>`<li><code>${p[0]}</code><div><a href="https://arxiv.org/abs/${p[0]}"><b>${esc(p[1])}</b></a><div class="mute">${esc(p[2])}</div></div></li>`).join('');
+const list=document.getElementById('clist');
+function render(f){list.innerHTML=C.filter(c=>f==='all'||c[0]===f).map(c=>`<article class="claim"><div class="st ${c[0]}">${L[c[0]]}</div><h3>${esc(c[1])}</h3><div class="num">${esc(c[2])}</div><div class="cond">${esc(c[3])}</div>${c[4]?`<div class="src">Source: ${esc(c[4])}</div>`:''}</article>`).join('')}
+render('all');
+for(const b of document.querySelectorAll('.filters button')){b.addEventListener('click',()=>{for(const x of document.querySelectorAll('.filters button'))x.setAttribute('aria-pressed',x===b);render(b.dataset.f)})}
+const g=document.getElementById('blocks');let s='';
+for(let i=0;i<10;i++){const x=20+i*52;s+=`<rect x="${x}" y="44" width="46" height="48" rx="6" fill="${i===6?'#ff8fa3':'url(#g)'}" opacity="${i===6?1:.55+(i%3)*.12}"/>`}
+g.innerHTML=s;
+}
+</script>
+
+</body>
+</html>
