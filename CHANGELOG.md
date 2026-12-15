@@ -4,6 +4,14 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.9.2)
+
+- **GPU library accepts the empty archive (rule 16: one format on CPU and GPU):** the plan builder takes the empty archive
+  (FORMAT_ACEPX2 1.2) on the CPU decoders' rule - num_blocks 0, orig_size 0, version 2, 0 < block_size <= 64 MiB, all stream
+  sizes 0 - and its decode writes nothing and reports status 0 (ACEAPEX_GPU_VERIFY_XXH3: the header's XXH3 of zero bytes).
+  Until 2.9.1 plan_create refused it (ACEAPEX_GPU_E_ARCHIVE) while the CPU decoders accept it. Claim head_gpu_plan_empty
+  (+ control): the empty archive and three mutants, CPU library and plan agree. Archive bytes unchanged.
+
 ## v2.9.1 — 2026-12-14
 
 Archive bytes change only at levels 21 and 23 (encoder only; the 2.9.0 decoder reads the new archives). Every other level writes

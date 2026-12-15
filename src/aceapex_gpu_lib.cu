@@ -264,6 +264,10 @@ static int run(const aceapex_gpu_plan* pl, const agp::Sel* S, const uint8_t* in,
 extern "C" int aceapex_gpu_decompress_async(const aceapex_gpu_plan* pl, const void* d_in, void* d_out, void* d_temp, int* d_status, unsigned flags, cudaStream_t s){
     if(!pl || !d_in || !d_out || !d_temp || !d_status || ((uintptr_t)d_temp & 255) || (flags & ~ACEAPEX_GPU_DECODE_FLAGS)) return ACEAPEX_GPU_E_ARGS;
     if((flags & ACEAPEX_GPU_VERIFY_XXH3) && pl->P.partial) return ACEAPEX_GPU_E_ARGS;   // the hash covers the whole original, not a block window
+    if(pl->P.orig==0){   // the empty archive (2.9.2): nothing to decode, no byte written; VERIFY_XXH3 checks the header's XXH3 of zero bytes
+        const uint32_t st = ((flags & ACEAPEX_GPU_VERIFY_XXH3) && pl->P.xxh!=0x2d06800538d394c2ull) ? ACEAPEX_GPU_STATUS_HASH : 0u;
+        kg_set<<<1,1,0,s>>>((uint32_t*)d_status,st);
+        return cudaGetLastError()==cudaSuccess ? ACEAPEX_GPU_OK : ACEAPEX_GPU_E_CUDA; }
     int r=run(pl,nullptr,(const uint8_t*)d_in,(uint8_t*)d_out,(uint8_t*)d_temp,d_status,s);
     if(r) return r;
     if(flags & ACEAPEX_GPU_VERIFY_XXH3){
