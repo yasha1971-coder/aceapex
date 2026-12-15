@@ -87,6 +87,11 @@ if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING -Isrc -o $T/gpu_plan_emu scri
   $T/gpu_plan_emu 2>/dev/null || true
 else printf 'head_gpu_plan_emu\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gpe.err | tr '\n\t' '  ')"; printf 'head_gpu_flip_emu\tfail\tbuild failed\n'; printf 'head_gpu_zstd_validate\tfail\tbuild failed\n'; fi
 # the GPU C ABI's host part (src/aceapex_gpu_abi.cpp): flags, last error, version - no CUDA needed
+# head_gpu_plan_empty (+ control): the empty archive and its mutants - CPU library and GPU plan accept / refuse alike (rule 16, 2.9.2)
+for v in "" "-DAX_GPU_EMPTY_NO_ACCEPT"; do n=head_gpu_plan_empty; [ -n "$v" ] && n=head_gpu_plan_empty_control
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/gpu_plan_empty scripts/gpu_plan_empty.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/gpm.err; then
+    $T/gpu_plan_empty 2>/dev/null || printf '%s\tfail\trun failed\n' $n
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/gpm.err | tr '\n\t' '  ')"; fi; done
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_abi_test scripts/gpu_abi_test.cpp src/aceapex_gpu_abi.cpp 2>$T/gab.err; then
   $T/gpu_abi_test 2>/dev/null || true
 else printf 'head_gpu_abi\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gab.err | tr '\n\t' '  ')"; fi

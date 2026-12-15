@@ -1,5 +1,7 @@
 # ACEAPEX
 
+**Map of the project — every claim with its source, where it loses, the seven papers:** https://yasha1971-coder.github.io/aceapex/map/
+
 **A block-parallel LZ77 codec: match search never leaves its block, so any region of the original decodes from its own
 blocks — on the CPU or on the GPU — without touching the rest of the file.**
 
