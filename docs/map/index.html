@@ -75,8 +75,8 @@ pre{overflow-x:auto;background:#120a16;padding:14px;border-radius:8px;font-size:
 <p class="mute">MIT · C++ and CUDA · v2.9.1 · <a href="https://doi.org/10.5281/zenodo.25181343">DOI 10.5281/zenodo.25181343</a> · in lzbench and TurboBench · author Yakiv Shavidze (<a href="https://orcid.org/0009-0008-3622-3448">ORCID</a>)</p>
 <div class="big">
 <div><b>165.7 GB/s</b><span>GPU range decode, 50 GB, one H100</span></div>
-<div><b>0.362 ms</b><span>one read from a GPU-resident archive</span></div>
-<div><b>558 genomes</b><span>in 16.6 GB of VRAM, exact windows</span></div>
+<div><b>0.365 ms</b><span>one 16 KB block from a GPU-resident archive</span></div>
+<div><b>558 genomes</b><span>16.6 GB of persistent VRAM pools</span></div>
 </div>
 </div>
 <svg id="fig" viewBox="0 0 560 360" role="img" aria-label="One archive of independent blocks feeds CPU threads, GPU warps and a single-block seek">
@@ -165,21 +165,22 @@ const P=[
 ];
 const C=[
 ["ok","GPU range decode","165.7 GB/s","50 GB genomic data on one H100; whole-file decode does not fit VRAM, range decode does","arXiv 2606.18900"],
-["ok","Single-block seek on GPU","0.362 ms","an arbitrary read, position-invariant, H100","arXiv 2606.18900"],
+["ok","Single-block seek on GPU","0.365 ms","one 16 KB block of a 5 GB genome archive, H100","arXiv 2606.18900, table 3"],
 ["ok","Seek through both layers","0.334 ms","one 16 KB block via ANS and match layers, one absolute coordinate, bit-exact","arXiv 2606.24531"],
-["ok","Pangenome in VRAM","558 assemblies · 16.6 GB","HPRC, 743,271 exact windows/s, full decode XXH3-verified 558/558","arXiv 2610.25149"],
-["ok","Cost of block independence","1.6 % vs 6.6–24 %","ACEAPEX vs zstd at the same block granularity","arXiv 2609.16731"],
+["ok","Pangenome in VRAM","558 assemblies · 16.642 GB","HPRC, persistent VRAM pools including the decoded reference (not peak memory); 743,271 windows/s; full decode checked against manifest checksums","arXiv 2610.25149"],
+["ok","Cost of block independence","1.632 % vs 6.57 %","16 KiB independent units of a 254 MB archive: absolute-offset format vs seekable zstd","arXiv 2609.16731"],
 ["ok","CPU decode, fast profile","15,858 MB/s at 61.57 %","silesia, 1 core Zen 5, lzbench; zxc -1: 11,135 MB/s at 61.67 %","lzbench log, v2.6.0"],
 ["ok","TurboBench decode rank","2nd after memcpy","aceapex 1, robot tables Linux x86-64, aarch64, riscv64 and macOS (14 Dec 2026)","TurboBench benchmark_DMBs.md"],
 ["ok","Dense level 22 vs bsc 0e0","49,764,935 B vs 50,266,774 B","silesia, decode 94.1 vs 73.4 MB/s, TurboBench on EPYC 4344P (11 Dec 2026)","TurboBench run, ACEAPEX-TBRANK-2"],
+["lose","bsc default denser than level 22","49,295,208 B vs 49,764,935 B","silesia, bsc 0 against ACEAPEX level 22, same TurboBench table","TurboBench run, ACEAPEX-TBRANK-2"],
 ["ok","Level 21 vs kanzi 9","41,581,893 B vs 41,807,061 B","silesia, TurboBench, EPYC 4344P","v2.9.1"],
 ["ok","Region read, CPU","50 µs vs 100–104 µs","T2T region, ACEAPEX vs htslib faidx","hw-apex-bench"],
 ["ok","Corrupted input, undetected","194 of 10,000","random byte damage; zstd 3,795, lz4 6,213 without their checksums","hw-apex-bench"],
 ["lose","LLM KV-cache on GPU","77–86 GB/s vs 933–1,033 GB/s","bf16 byte-split, H100; nvCOMP ANS faster and denser (1.42× vs 1.33×)","hw-apex-bench kv-cache"],
 ["lose","Density at the top","context mixing denser","paq/cmix class and kanzi higher levels beat ACEAPEX on ratio",""],
-["lose","Single region, small reads","zstd-seekable better p50/p99","hw-apex-bench region reads; ACEAPEX denser but slower per region","hw-apex-bench"],
+["lose","Single region, small reads","zstd-seekable better p50 (0.047 vs 0.131 ms)","hw-apex-bench region reads; ACEAPEX denser but slower per region","hw-apex-bench"],
 ["lose","GPU single region vs CPU","537 µs vs 137 µs","T2T region p50: H100 vs one CPU thread; launch overhead dominates","claim ledger C-103"],
-["lose","Fast profile on DNA","88.39 % vs 73.54 %","chr1, fast level 11 vs zxc -1; no DNA packing in fast profile","ratio log, v2.6.0"]
+["lose","Fast profile on DNA","88.39 % vs 73.54 %","chr1, fast level 1 (v2.9 numbering) vs zxc -1; no DNA packing in fast profile","ratio log, v2.6.0"]
 ];
 const L={ok:"measured",lose:"loses"};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
