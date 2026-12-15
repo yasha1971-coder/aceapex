@@ -11,6 +11,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   sizes 0 - and its decode writes nothing and reports status 0 (ACEAPEX_GPU_VERIFY_XXH3: the header's XXH3 of zero bytes).
   Until 2.9.1 plan_create refused it (ACEAPEX_GPU_E_ARCHIVE) while the CPU decoders accept it. Claim head_gpu_plan_empty
   (+ control): the empty archive and three mutants, CPU library and plan agree. Archive bytes unchanged.
+- **Installed example (DOOR-2A):** `cmake --install` adds `share/aceapex/examples/region_read` — a C99 program that writes bytes
+  `[offset, offset+length)` of the original to stdout, decoding only the blocks that cover them, with a CMakeLists.txt; it builds
+  against the installed package through `pkg-config aceapex` or `find_package(aceapex)`. Claim `head_install_example`.
+  Archive bytes unchanged.
 
 ## v2.9.1 — 2026-12-14
 
