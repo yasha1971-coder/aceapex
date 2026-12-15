@@ -61,8 +61,9 @@ zstd's `windowLogMax`.
 An empty input is exactly one header: `num_blocks = 0`, `orig_size = 0`, all four
 `z*_sz = 0`, `block_size != 0` (encoders write 65536), `xxhash` = XXH3-64 of zero bytes
 (`2d06800538d394c2`). Readers accept `num_blocks = 0` only under these conditions, and with `version` 2 and the
-`block_size` bound of §1.1 as for any archive (2.6.7). A reader MAY refuse empty archives altogether (the GPU library does:
-it decodes nothing on a device).
+`block_size` bound of §1.1 as for any archive (2.6.7). Every decoder of this repository accepts it - the GPU library too
+since 2.9.2 (its decode writes nothing and reports status 0; until 2.9.1 it refused the empty archive, which the CPU decoders
+accept). Another reader MAY refuse empty archives altogether.
 A region read of length 0 returns 0 bytes; any other length is an error.
 Fixture: `verify/fixtures/empty.aet`.
 
@@ -338,7 +339,7 @@ on 3 013 stored archives of every release (0 newly refused).
 | 3 | header + table + any stream size beyond the input, each term checked | MUST | 1.1 |
 | 4 | `num_blocks` = 0 unless `orig_size`, all four stream sizes are 0 and `block_size` != 0 | MUST | 1.2 |
 | 5 | `block_size` above 64 MiB (also for the empty archive); a token chunk above 16 MiB; a token slice above `4 * block_size + 4096`; a decoded literal stream above `orig_size`; a decoded token stream above `4 * orig_size + 1 MiB` | MAY | 1.1, 3.1 |
-| 6 | an empty archive at all (the GPU library: nothing to decode on a device) | MAY | 1.2 |
+| 6 | an empty archive at all (readers outside this repository; every decoder here, the GPU library included since 2.9.2, accepts it) | MAY | 1.2 |
 | 7 | a block slice outside its decoded stream (offset or size) | MUST | 1.1, 1.3 |
 | 8 | block slices that do not follow each other; whole-archive readers check every entry, region readers MUST check the span and its two neighbours, MAY the whole table | MUST | 1.3 |
 | 9 | token stream: bit 63 of its first word; an entry with bits 48..61 set or with bits 62 and 63 both set; a chunk table or chunk bodies beyond the stream | MUST | 3.1 |

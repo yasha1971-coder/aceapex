@@ -69,6 +69,8 @@ head_gpu_zstd_validate	always
 head_gpu_plan_emu	always
 head_gpu_flip_emu	always
 head_gpu_abi	always
+head_gpu_plan_empty	always
+head_gpu_plan_empty_control	always
 head_dna_err	always
 head_dec_budget	always
 head_level_tls	always
