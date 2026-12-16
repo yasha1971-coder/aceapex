@@ -15,6 +15,13 @@ Archive bytes unchanged: every level writes the bytes of 2.9.1, and 2.9.1 and 2.
     origin table is filled lazily (#117);
   - level 22: the RAW container of a BWT block is built only when it wins (#116).
 - **CI:** apt steps retry and skip the packages.microsoft.com source (#118).
+- **`axdec` checks the archive's XXH3 by default (rule 16: damaged data is never output as valid):** the C99 reader CLI
+  decodes a whole archive with `ACEAPEX_VERIFY_XXH3`, as the C++ CLI does; a mismatch exits with the data error and leaves no
+  output file. Until 2.9.1 a changed literal or distance byte decoded with exit 0 to wrong bytes. `--no-check` skips the check
+  and says so on stderr. Region and ranges reads stay structure-checked only (the XXH3 covers the whole original, FORMAT 5).
+  The library functions are unchanged: `aceapex_decompress` (C++ and C99) does not hash, `aceapex_decompress_ex` with the
+  flag does. Claim head_c99_xxh (+ control): 137 one-byte mutants at levels 1 and 12 - no silent wrong output, same result as
+  the C++ verified decode.
 - **GPU library accepts the empty archive (rule 16: one format on CPU and GPU):** the plan builder takes the empty archive
   (FORMAT_ACEPX2 1.2) on the CPU decoders' rule - num_blocks 0, orig_size 0, version 2, 0 < block_size <= 64 MiB, all stream
   sizes 0 - and its decode writes nothing and reports status 0 (ACEAPEX_GPU_VERIFY_XXH3: the header's XXH3 of zero bytes).
