@@ -2,7 +2,7 @@
 import ctypes, glob, mmap, os
 
 __all__ = ["open", "Archive", "DecodeError", "__version__"]
-__version__ = "2.9.1"
+__version__ = "2.9.2"
 
 class DecodeError(Exception):
     pass

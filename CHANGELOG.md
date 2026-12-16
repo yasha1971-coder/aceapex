@@ -4,8 +4,17 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased (2.9.2)
+## v2.9.2 — 2026-12-16
 
+Archive bytes unchanged: every level writes the bytes of 2.9.1, and 2.9.1 and 2.9.2 read each other's archives.
+
+- **Faster compression, same bytes** (code readings GEMINI-CODEREAD-1A/1B/1C checked one by one; TRINITY-WASTE-1):
+  - levels 2-4: the lazy probe's match at `pos + 1` is reused when inserting `pos` cannot change that search (#111);
+  - level 10: PSV and NSV over the suffix array in one stack pass (#113);
+  - levels 11-14: `find_matches` skips the 4-byte branch when 8 compared bytes differ and the match needs at least 8, and the
+    origin table is filled lazily (#117);
+  - level 22: the RAW container of a BWT block is built only when it wins (#116).
+- **CI:** apt steps retry and skip the packages.microsoft.com source (#118).
 - **GPU library accepts the empty archive (rule 16: one format on CPU and GPU):** the plan builder takes the empty archive
   (FORMAT_ACEPX2 1.2) on the CPU decoders' rule - num_blocks 0, orig_size 0, version 2, 0 < block_size <= 64 MiB, all stream
   sizes 0 - and its decode writes nothing and reports status 0 (ACEAPEX_GPU_VERIFY_XXH3: the header's XXH3 of zero bytes).
