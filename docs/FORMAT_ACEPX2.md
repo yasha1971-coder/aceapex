@@ -300,7 +300,7 @@ held. An input that breaks a rule of this document (§8) MUST produce an error, 
 (a changed literal byte inside a raw chunk, a flipped bit inside a zstd block) decodes to the declared size with other
 bytes; only `xxhash` sees it. A reader that offers a whole decode SHOULD offer it with this check - the reference library:
 `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3` (C++ and C99, 2.6.7), the streaming decoder with
-`ACEAPEX_STREAM_VERIFY`, the CLI by default - and data from untrusted sources SHOULD be read only through it. The
+`ACEAPEX_STREAM_VERIFY`, the CLI and the C99 `axdec` (2.9.2) by default - and data from untrusted sources SHOULD be read only through it. The
 reference decoders are fuzzed under ASan/UBSan (every push; 1 h before a release) with no crash and no verified wrong
 output.
 
