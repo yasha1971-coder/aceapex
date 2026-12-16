@@ -128,6 +128,13 @@ static inline int build(const uint8_t* a, size_t in_bytes, Plan& P, NvTempFn nvt
     if (!a || in_bytes < 68 || memcmp(a, "ACEPX2\0\0", 8) || rd32(a + 8) != 2) return E_HEADER;
     P.in_bytes = in_bytes; P.orig = rd64(a + 12); P.xxh = rd64(a + 28); P.bs = rd32(a + 20); P.nb = rd32(a + 24);
     const uint64_t zsz[4] = {rd64(a + 36), rd64(a + 44), rd64(a + 52), rd64(a + 60)};
+    /* the empty archive (FORMAT 1.2), on the CPU decoders' rule (ax_is_empty_archive): num_blocks 0, orig_size 0, version 2,
+       0 < block_size <= 64 MiB, all four stream sizes 0. A plan with nothing to decode: the decode writes no byte and status 0
+       (2.9.2, rule 16 - what the CPU accepts the GPU accepts; until 2.9.1 the GPU library refused it). Not as a block range. */
+#ifndef AX_GPU_EMPTY_NO_ACCEPT   /* negative control of head_gpu_plan_empty only: the rule of 2.9.1 (refused) */
+    if (P.nb == 0 && P.orig == 0 && P.bs != 0 && P.bs <= (64u << 20) && !zsz[0] && !zsz[1] && !zsz[2] && !zsz[3] && !(b1 > b0)) {
+        P.temp_bytes = 256; return E_OK; }
+#endif
     if (P.nb == 0 || P.bs == 0 || (uint64_t)P.nb * P.bs < P.orig || (uint64_t)(P.nb - 1) * P.bs >= P.orig) return E_HEADER;
 #ifndef AX_GPU_BOUNDS_NO_CHECK
     /* SPEC-VAL-1 (2.6.7, D3): the bounds of the CPU decoders (FORMAT 1.1, 3.1) - block_size <= 64 MiB here, token chunk

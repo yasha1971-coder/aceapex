@@ -87,6 +87,13 @@ if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING -Isrc -o $T/gpu_plan_emu scri
   $T/gpu_plan_emu 2>/dev/null || true
 else printf 'head_gpu_plan_emu\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gpe.err | tr '\n\t' '  ')"; printf 'head_gpu_flip_emu\tfail\tbuild failed\n'; printf 'head_gpu_zstd_validate\tfail\tbuild failed\n'; fi
 # the GPU C ABI's host part (src/aceapex_gpu_abi.cpp): flags, last error, version - no CUDA needed
+# head_gpu_plan_empty (+ control): the empty archive and its mutants - CPU library and GPU plan accept / refuse alike (rule 16, 2.9.2)
+for v in "" "-DAX_GPU_EMPTY_NO_ACCEPT"; do n=head_gpu_plan_empty; [ -n "$v" ] && n=head_gpu_plan_empty_control
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/gpu_plan_empty scripts/gpu_plan_empty.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/gpm.err; then
+    $T/gpu_plan_empty 2>/dev/null || printf '%s\tfail\trun failed\n' $n
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/gpm.err | tr '\n\t' '  ')"; fi; done
+# head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
+bash scripts/c99_xxh_test.sh . 2>/dev/null || true
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_abi_test scripts/gpu_abi_test.cpp src/aceapex_gpu_abi.cpp 2>$T/gab.err; then
   $T/gpu_abi_test 2>/dev/null || true
 else printf 'head_gpu_abi\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gab.err | tr '\n\t' '  ')"; fi
@@ -334,6 +341,7 @@ else printf 'head_enc_bs_bound\tfail\tbuild failed: %s\n' "$(head -c 150 $T/ebs.
 # 2.6.4: CMake builds, installs and exports the library (aceapex::aceapex) and the CLI; v2.6.3's CMakeLists.txt did not link
 bash scripts/cmake_test.sh . 2>/dev/null || true
 bash scripts/install_test.sh . 2>/dev/null || true
+bash scripts/example_test.sh . 2>/dev/null || true   # 2.9.2 (DOOR-2A): installed region_read example
 # 2.6.4 step 3 (MEM): the encoder holds the blocks at their real size: peak live heap of aceapex_compress on 32 MiB text
 # and DNA, levels 1-4, 1 and 4 threads, within 3 x input + 32 MiB x threads; main a26a6e9: 925-961 MiB (~29 x the input)
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/emt_test verify/repro/enc_mem/enc_mem_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/emt.err; then

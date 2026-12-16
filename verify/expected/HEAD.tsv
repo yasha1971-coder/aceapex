@@ -69,6 +69,10 @@ head_gpu_zstd_validate	always
 head_gpu_plan_emu	always
 head_gpu_flip_emu	always
 head_gpu_abi	always
+head_gpu_plan_empty	always
+head_gpu_plan_empty_control	always
+head_c99_xxh	always
+head_c99_xxh_control	always
 head_dna_err	always
 head_dec_budget	always
 head_level_tls	always
@@ -86,6 +90,7 @@ head_region_fuzz	always
 head_enc_bs_bound	always
 head_cmake	always
 head_install_sover	always
+head_install_example	always
 head_enc_mem	always
 head_stream_peak	always
 head_run_template_gate	always
