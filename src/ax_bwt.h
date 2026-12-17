@@ -278,7 +278,7 @@ static int64_t ax_bwt_stream(aceapex_read_fn rd, void* rctx, aceapex_write_fn wr
             if (!rdv(zb, head + z0, z1 - z0)) { rc = -2; break; }
             const int e = ax_bwt_decode_blocks(a, b0, b1, ob.data(), T, zb.data(), z0); if (e) { rc = e; break; }
             const size_t n = (size_t)(std::min<uint64_t>((uint64_t)b1 * a.bs, a.orig) - (uint64_t)b0 * a.bs);
-            if (xs) XXH3_64bits_update(xs, ob.data(), n);
+            if (xs) ax_xxh3_update(xs, ob.data(), n);
             if (wr(wctx, ob.data(), n) != 0) { rc = -1; break; }
             b0 = b1;
         }
