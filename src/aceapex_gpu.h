@@ -13,9 +13,10 @@
  * to its size - are reported in *d_status (device memory, one int, written at the end of the call; 0 =
  * success, else a bitmask of ACEAPEX_GPU_STATUS_*). A decode never reads or writes outside the buffers it
  * was given. Bytes stored raw inside the archive (literal runs, raw pieces, zstd raw blocks) carry no check
- * of their own: only the archive's XXH3 of the whole original catches them - flag ACEAPEX_GPU_VERIFY_XXH3
- * computes it on the device (ACEAPEX_GPU_STATUS_HASH). A range decode cannot check it (the hash covers the
- * whole original).
+ * of their own, and nvCOMP does not check zstd frame checksums: only the archive's XXH3 of the whole original
+ * catches them. Since 2.4 (2.10) a full decode computes it on the device by default (ACEAPEX_GPU_STATUS_HASH);
+ * flag ACEAPEX_GPU_NO_VERIFY turns it off. A range decode and a plan of blocks cannot check it (the hash covers
+ * the whole original).
  *
  * Buffers: d_in = the archive bytes (in_bytes, any alignment); d_temp = aceapex_gpu_temp_bytes() bytes
  * (range: aceapex_gpu_range_temp_bytes()), 256-byte aligned (cudaMalloc is); d_out = the original
@@ -24,10 +25,15 @@
  * Archives of every profile; zstd frames (the default and rANS-token profiles) need the library built
  * with nvCOMP (-DACEAPEX_GPU_NVCOMP), the open profile (AX_PROFILE=open) needs nothing but CUDA.
  *
- * Untrusted archives: the open profile, or plan_create with ACEAPEX_GPU_VALIDATE_ZSTD. nvCOMP 5.3 does not
- * finish on some corrupt zstd frames (verify/repro/README.md: a kernel that never returns cannot be stopped,
- * so no status can report it); the flag decodes every zstd frame with libzstd on the host first and refuses
- * the archive if one fails, so nvCOMP only ever sees frames libzstd decoded to their exact size.
+ * Untrusted archives: nvCOMP 5.3 does not finish on some corrupt zstd frames (verify/repro/README.md); a kernel
+ * that never returns cannot be stopped from its own process - cudaDeviceReset blocks too (GPUSAFE-1). Three ways:
+ *   - aceapex_gpu_decompress_isolated (2.4): the decode runs in a worker process (aceapex-gpu-worker) that is
+ *     killed at the deadline; the caller never waits longer than timeout_ms and never touches the device.
+ *   - aceapex_gpu_decompress_sync (2.4): in this process, waits at most timeout_ms; on ACEAPEX_GPU_E_TIMEOUT a kernel
+ *     may still run, the device of this process is poisoned - every later call returns ACEAPEX_GPU_E_POISONED -
+ *     and the process should end (its exit frees the device).
+ *   - plan_create with ACEAPEX_GPU_VALIDATE_ZSTD: every zstd frame decoded with libzstd on the host first, so
+ *     nvCOMP only sees frames libzstd decoded to their exact size; or the open profile (no zstd frame).
  */
 #ifndef ACEAPEX_GPU_H
 #define ACEAPEX_GPU_H
@@ -49,7 +55,7 @@ extern "C" {
 /* version of this API (docs/GPU_API.md "Stability"): major*10000 + minor*100 + patch; aceapex_gpu_version() returns
    the value the library was built with. Shared library: libaceapex_gpu.so.1 (SONAME; `make gpu-lib`). */
 #define ACEAPEX_GPU_API_VERSION_MAJOR 2
-#define ACEAPEX_GPU_API_VERSION_MINOR 3
+#define ACEAPEX_GPU_API_VERSION_MINOR 4
 #define ACEAPEX_GPU_API_VERSION_PATCH 0
 #define ACEAPEX_GPU_API_VERSION (ACEAPEX_GPU_API_VERSION_MAJOR * 10000 + ACEAPEX_GPU_API_VERSION_MINOR * 100 + ACEAPEX_GPU_API_VERSION_PATCH)
 
@@ -62,6 +68,11 @@ typedef struct aceapex_gpu_plan aceapex_gpu_plan;
 #define ACEAPEX_GPU_E_NVCOMP   -3   /* the archive has zstd frames and the library was built without nvCOMP */
 #define ACEAPEX_GPU_E_CUDA     -4   /* a CUDA call failed (allocation or launch) */
 #define ACEAPEX_GPU_E_RANGE    -5   /* region reads need block slices laid out back to back (every encoder writes them so) */
+#define ACEAPEX_GPU_E_TIMEOUT  -6   /* 2.4: the decode did not finish within timeout_ms (sync: this process is now poisoned) */
+#define ACEAPEX_GPU_E_POISONED -7   /* 2.4: an earlier sync call of this process timed out; a kernel may still run - every
+                                       call is refused, end the process */
+#define ACEAPEX_GPU_E_WORKER   -8   /* 2.4 isolated: the worker could not start, died or broke the protocol (no output) */
+#define ACEAPEX_GPU_E_STATUS   -9   /* 2.4 sync/isolated: the decode reported a content error, bits in *h_status (no output) */
 
 /* *d_status after a decode: 0 or a bitmask */
 #define ACEAPEX_GPU_STATUS_PIECE   1   /* a rANS token chunk or piece failed its checks (spec 3.1.1) */
@@ -77,9 +88,12 @@ typedef struct aceapex_gpu_plan aceapex_gpu_plan;
                                                     one that fails or has another size: NULL, ACEAPEX_GPU_E_ARCHIVE */
 #define ACEAPEX_GPU_PLAN_FLAGS     (ACEAPEX_GPU_VALIDATE_ZSTD)
 
-/* flags of aceapex_gpu_decompress_async; a bit outside ACEAPEX_GPU_DECODE_FLAGS: ACEAPEX_GPU_E_ARGS */
-#define ACEAPEX_GPU_VERIFY_XXH3    1u  /* hash the whole output on the device and compare with the header (full decode only) */
-#define ACEAPEX_GPU_DECODE_FLAGS   (ACEAPEX_GPU_VERIFY_XXH3)
+/* flags of aceapex_gpu_decompress_async / _sync / _isolated; a bit outside ACEAPEX_GPU_DECODE_FLAGS, or both bits:
+   ACEAPEX_GPU_E_ARGS. Since 2.4 flags = 0 hashes the whole output on the device and compares it with the header (a plan
+   of blocks: no hash, it covers the whole original). */
+#define ACEAPEX_GPU_VERIFY_XXH3    1u  /* the default since 2.4, kept for callers of 2.3; on a plan of blocks: E_ARGS */
+#define ACEAPEX_GPU_NO_VERIFY      2u  /* 2.4: no XXH3 of the output (a corrupt archive can then decode to wrong bytes) */
+#define ACEAPEX_GPU_DECODE_FLAGS   (ACEAPEX_GPU_VERIFY_XXH3 | ACEAPEX_GPU_NO_VERIFY)
 
 unsigned aceapex_gpu_version(void);                          /* ACEAPEX_GPU_API_VERSION of the built library */
 aceapex_gpu_plan* aceapex_gpu_plan_create(const void* h_archive, size_t in_bytes, uint64_t flags);
@@ -116,6 +130,21 @@ int aceapex_gpu_decompress_windows_async(const aceapex_gpu_plan* plan, const voi
                                          uint32_t n, uint32_t window_len, void* d_out, void* d_temp, int* d_status, cudaStream_t stream);
 
 void aceapex_gpu_plan_destroy(aceapex_gpu_plan* plan);
+
+/* 2.4: decompress_async, then wait at most timeout_ms (> 0) for the stream; on success *h_status = *d_status and the
+   return is ACEAPEX_GPU_OK (a content error: ACEAPEX_GPU_E_STATUS). ACEAPEX_GPU_E_TIMEOUT: the decode is still running -
+   this process is poisoned (aceapex_gpu_device_poisoned() = 1, every call ACEAPEX_GPU_E_POISONED); end it. */
+int aceapex_gpu_decompress_sync(const aceapex_gpu_plan* plan, const void* d_in, void* d_out, void* d_temp, int* d_status,
+                                unsigned flags, cudaStream_t stream, uint32_t timeout_ms, int* h_status);
+int aceapex_gpu_device_poisoned(void);
+
+/* 2.4, untrusted archives: the whole decode (plan, upload, decode with flags, download) in a worker process -
+   `worker` = path of aceapex-gpu-worker (NULL: found on PATH) - killed at timeout_ms (> 0). Host buffers in and out;
+   the output (out_cap >= the original) is written only on success. Returns the original's size, or ACEAPEX_GPU_E_*:
+   TIMEOUT (worker killed), WORKER, STATUS (*h_status = the bits), or the worker's plan/decode error. This process never
+   touches the device. Linux; elsewhere ACEAPEX_GPU_E_WORKER. */
+int64_t aceapex_gpu_decompress_isolated(const char* worker, const void* h_archive, size_t in_bytes, void* h_out, size_t out_cap,
+                                        uint64_t plan_flags, unsigned flags, uint32_t timeout_ms, int* h_status);
 
 #ifdef __cplusplus
 }

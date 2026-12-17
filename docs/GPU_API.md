@@ -63,6 +63,27 @@ Cost on ace-core (16 threads, libzstd 1.5.5), T2T default profile, 191 495 frame
 78 ms (1 thread: 853 ms), plan without it 19 ms. Off by default: an archive from a trusted source decodes without
 the host pass. Judge: claim `head_gpu_zstd_validate`.
 
+Without the host pass (2.4, GPUSAFE-2, 2.10): a hung nvCOMP kernel cannot be stopped from its own process -
+`cudaDeviceReset()` blocks behind it (Colab T4, GPUSAFE-1) - but ending the process frees the device. Two calls:
+
+- `aceapex_gpu_decompress_isolated(worker, h_archive, in_bytes, h_out, out_cap, plan_flags, flags, timeout_ms,
+  &h_status)`: the whole decode (plan, upload, decode, download) runs in a worker process, `aceapex-gpu-worker`
+  (`make gpu-worker`), started for the call with the archive and the output in one shared memory file
+  (`src/aceapex_gpu_ipc.h`). At `timeout_ms` the worker's process group is killed and the call returns
+  `ACEAPEX_GPU_E_TIMEOUT`; a worker that dies or breaks the protocol gives `ACEAPEX_GPU_E_WORKER`, a content error
+  `ACEAPEX_GPU_E_STATUS` (bits in `h_status`). The output is copied only when the worker reported success. The
+  caller's process never touches the device. Cost: one process and one CUDA context per call. Linux.
+- `aceapex_gpu_decompress_sync(..., timeout_ms, &h_status)`: the async decode and a wait of at most `timeout_ms` in
+  this process. On `ACEAPEX_GPU_E_TIMEOUT` a kernel may still run: the process is poisoned
+  (`aceapex_gpu_device_poisoned()` = 1), every later call returns `ACEAPEX_GPU_E_POISONED` (plan_create: NULL with
+  that error), and the process should end. For callers that run their own worker processes.
+
+Judge without a GPU: claim `head_gpu_isolate` (a stand-in worker on the CPU, same protocol: success, slow, hang,
+hang with a child process, crash, a content error with wrong bytes, an overflowing size, no `done`, exit 1, a plan
+error - every call back within its timeout + 300 ms, the right original or the caller's buffer untouched, no
+orphan, no unreaped worker; controls: a parent without the deadline overruns, a parent that copies what the worker
+wrote gives wrong bytes); `head_gpu_abi` (the poisoned process refuses both plan calls).
+
 ## Fail-closed
 
 - Framing errors (header, block table, chunk tables, open-pack headers, zstd frame and block headers -
@@ -86,14 +107,19 @@ the host pass. Judge: claim `head_gpu_zstd_validate`.
   archive (as on the device), a failed zstd frame leaving random bytes: none over the step limit, no copy
   outside its block, every changed output flagged by the status or by XXH3 (0 silent; the rest decode to
   the original); the wrapped length is refused.
-- Flag `ACEAPEX_GPU_VERIFY_XXH3` (full decode): the device computes XXH3_64bits of the output and compares it
-  with the archive header; a difference sets `ACEAPEX_GPU_STATUS_HASH`. This is what catches bytes stored raw
+- The XXH3 check (full decode; the default since 2.4, `flags = 0`; off with `ACEAPEX_GPU_NO_VERIFY`, and on a plan
+  of blocks, which cannot be checked): the device computes XXH3_64bits of the output and compares it
+  with the archive header; a difference sets `ACEAPEX_GPU_STATUS_HASH`. In 2.3 it was the flag
+  `ACEAPEX_GPU_VERIFY_XXH3` (still accepted). nvCOMP 5.3 does not check zstd frame checksums (ZCHK-GPU, 2.10): the
+  hash is the only check of the zstd profile's content on the device. This is what catches bytes stored raw
   in the archive (literal runs, raw pieces, zstd raw blocks), which carry no check of their own: on the
   Blackwell run 74fc806 the zstd profile decoded 20 of 20 byte flips to wrong bytes with status 0 without it.
   XXH3's long path adds stripe terms per 1 KiB block and scrambles the 8 accumulators after each block; the
   additions do not depend on the accumulators, so the block terms are computed in parallel and only the
   scramble chain (one step per KiB, 8 lanes) runs sequentially (`src/ax_xxh3.h`, judged on the CPU against
-  `XXH3_64bits`: claim `head_gpu_xxh3_emu`). A range decode cannot be checked this way: the hash covers the
+  `XXH3_64bits`: claim `head_gpu_xxh3_emu`). Each step needs the previous one (add, xor-shift, multiply), so the
+  chain cannot be split: on a T4 it costs 1.93 ms per 64 MiB whatever the decode speed (GPUSAFE-2: +2.5 % on text at
+  0.69 GB/s, +27 % on DNA at 8 GB/s). A step on 32-bit halves was tried and was slower (2.04 ms). A range decode cannot be checked this way: the hash covers the
   whole original.
 
 ## Profiles and nvCOMP
@@ -133,6 +159,9 @@ opaque), return codes, status bits and flag values in `src/aceapex_gpu.h` do not
 `ACEAPEX_GPU_PLAN_FLAGS` / `ACEAPEX_GPU_DECODE_FLAGS`: an unknown bit is `ACEAPEX_GPU_E_ARGS`, so a caller built
 against a newer header learns at once that this library lacks the feature instead of getting a silent default.
 `aceapex_gpu_version()` returns the version the library was built with (compare with the header's at run time).
+One exception, by Yakiv's decision (17.12.2026, rule 16): in 2.4 `flags = 0` of a full decode means "with the XXH3
+check" (in 2.3: without); the 2.3 flag `ACEAPEX_GPU_VERIFY_XXH3` keeps its meaning, the old default is
+`ACEAPEX_GPU_NO_VERIFY`. A caller of 2.3 gets more checking, never less.
 The shared library is `libaceapex_gpu.so.1` (SONAME): the `.so.1` stays as long as the ABI only grows; a break
 would be `.so.2` and a new major version. Symbols not declared in the header (`aceapex_gpu_debug_phase_hook`, the
 test hook of `scripts/gpu_api_test.cu`) are not part of the ABI. Judge: claim `head_gpu_abi` (the host part,

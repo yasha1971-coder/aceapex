@@ -82,7 +82,7 @@ static int t_sat(int argc, char** argv) {
         std::vector<double> w;
         for (int rep = 0; rep < 3; rep++) {
             CK(cudaDeviceSynchronize()); const double t0 = now_s();
-            for (int j = 0; j < k; j++) aceapex_gpu_decompress_async(pl, d_in, d_out[j], d_tmp[j], d_st[j], 0, s[j]);
+            for (int j = 0; j < k; j++) aceapex_gpu_decompress_async(pl, d_in, d_out[j], d_tmp[j], d_st[j], ACEAPEX_GPU_NO_VERIFY, s[j]);
             CK(cudaDeviceSynchronize()); w.push_back(now_s() - t0); }
         const double med = pct(w, 0.5), gbs = (double)out * k / med / 1e9;
         printf("[sat] %2d at once: %.3f s for %.1f GB -> %.1f GB/s\n", k, med, (double)out * k / 1e9, gbs);
@@ -118,7 +118,7 @@ static int t_pcie(int argc, char** argv) {
     aceapex_gpu_plan* full = aceapex_gpu_plan_create(h_a, av.size(), 0); if (!full) { printf("plan_create: %d\n", aceapex_gpu_last_error()); return 3; }
     double dec = 0;
     { uint8_t *o, *t; int* st; CK(cudaMalloc(&o, aceapex_gpu_output_bytes(full))); CK(cudaMalloc(&t, aceapex_gpu_temp_bytes(full))); CK(cudaMalloc(&st, 4));
-      std::vector<double> dw; for (int r = 0; r < 4; r++) { CK(cudaEventRecord(x0)); aceapex_gpu_decompress_async(full, d_a, o, t, st, 0, 0); CK(cudaEventRecord(x1)); CK(cudaEventSynchronize(x1)); CK(cudaEventElapsedTime(&ms, x0, x1)); if (r) dw.push_back(ms / 1e3); }
+      std::vector<double> dw; for (int r = 0; r < 4; r++) { CK(cudaEventRecord(x0)); aceapex_gpu_decompress_async(full, d_a, o, t, st, ACEAPEX_GPU_NO_VERIFY, 0); CK(cudaEventRecord(x1)); CK(cudaEventSynchronize(x1)); CK(cudaEventElapsedTime(&ms, x0, x1)); if (r) dw.push_back(ms / 1e3); }
       dec = pct(dw, 0.5); CK(cudaFree(o)); CK(cudaFree(t)); CK(cudaFree(st)); }
     aceapex_gpu_plan_destroy(full);
     printf("[pcie] %s: archive %.1f MB (literal stream %.1f MB, the rest %.1f MB) -> %.2f GB; H2D pinned %.1f GB/s (%.1f ms); decode resident %.2f ms = %.1f GB/s of output\n",
@@ -374,7 +374,7 @@ static int t_stress(int argc, char** argv) {
         CK(cudaMemcpy(d_in, a.data(), a.size(), cudaMemcpyHostToDevice));
         for (int pass = 0; pass < 2; pass++) {
             CK(cudaMemsetAsync(d_out, 0xA5, ob, s));
-            if (aceapex_gpu_decompress_async(pl, d_in, d_out, d_tmp, d_st, pass ? ACEAPEX_GPU_VERIFY_XXH3 : 0, s)) { (pass ? caught_h : caught)[k]++; continue; }
+            if (aceapex_gpu_decompress_async(pl, d_in, d_out, d_tmp, d_st, pass ? ACEAPEX_GPU_VERIFY_XXH3 : ACEAPEX_GPU_NO_VERIFY, s)) { (pass ? caught_h : caught)[k]++; continue; }
             CK(cudaEventRecord(ev, s));
             if (!wait_ev(ev, 10.0)) { hang++; printf("[stress] HANG at copy %d (%s, pass %d): stopped\n", it, kinds[k], pass); goto out; }
             CK(cudaMemcpy(&h_st, d_st, 4, cudaMemcpyDeviceToHost));
