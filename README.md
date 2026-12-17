@@ -13,6 +13,14 @@ tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256su
 ./aceapex r --in chr1.aet --out part.fa --region 100000000 1000000          # 1 MB from offset 100 000 000, nothing else decoded
 ```
 
+Or from conda-forge (Linux, macOS): the same CLI plus the shared library, `aceapex.h`, CMake `find_package(aceapex)` and
+pkg-config `aceapex`:
+
+```bash
+conda install -c conda-forge aceapex
+aceapex r --in chr1.aet --out part.fa --region 100000000 1000000
+```
+
 GPU: the open profile decodes on the device with no external GPU library; the default profile takes nvCOMP's zstd
 (proprietary) for its entropy stage. Measured against bgzip and zstd-seekable on the same operations:
 [hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/).
