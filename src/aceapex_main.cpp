@@ -53,20 +53,23 @@
 // 2.10 (ZCHKD-210): every zstd frame the writer makes carries its content checksum (XXH64; FORMAT_ACEPX2 5). A reader's libzstd
 // checks it, so a damaged byte inside a frame is refused, also by a region read (ZCHK-210: no silent damage left in default
 // archives at levels 11-14, text and genomes). +4 B per frame. The format is unchanged: readers of 2.9 read these archives.
-// AX_ZSTD_NO_CHECKSUM: negative control of head_zstd_checksum only (the frames of 2.9).
+// AX_ZSTD_NO_CHECKSUM: negative control of head_zstd_checksum only (the frames of 2.9). AX_ZSTD_CHECKSUM=0 (builds with
+// ACEAPEX_ENV_TUNING only, like AX_ENC=chain): the 2.9 frames, so the cross-version fixtures written before 2.10 stay
+// re-encodable byte for byte (head_fixture_encode_determinism, cross_matrix det). Release builds ignore it (ax_getenv).
+static inline int ax_zstd_chk() {
+#ifdef AX_ZSTD_NO_CHECKSUM
+    return 0;
+#else
+    const char* e = ax_getenv("AX_ZSTD_CHECKSUM"); return !(e && e[0] == '0' && !e[1]);
+#endif
+}
 static size_t ax_zstd_compress(void* dst, size_t cap, const void* src, size_t n, int level) {
     ZSTD_CCtx* x = ZSTD_createCCtx(); if (!x) return (size_t)-ZSTD_error_memory_allocation;
     ZSTD_CCtx_setParameter(x, ZSTD_c_compressionLevel, level);
-#ifndef AX_ZSTD_NO_CHECKSUM
-    ZSTD_CCtx_setParameter(x, ZSTD_c_checksumFlag, 1);
-#endif
+    if (ax_zstd_chk()) ZSTD_CCtx_setParameter(x, ZSTD_c_checksumFlag, 1);
     const size_t r = ZSTD_compress2(x, dst, cap, src, n); ZSTD_freeCCtx(x); return r; }
 #define ZSTD_compress ax_zstd_compress   /* the writer's one-shot zstd calls (token chunks, DNA pack frames, lit_fse.cpp) */
-#ifndef AX_ZSTD_NO_CHECKSUM
-#define AX_ZSTD_CHECKSUM(ctx) ZSTD_CCtx_setParameter(ctx, ZSTD_c_checksumFlag, 1)
-#else
-#define AX_ZSTD_CHECKSUM(ctx) ((void)0)
-#endif
+#define AX_ZSTD_CHECKSUM(ctx) do { if (ax_zstd_chk()) ZSTD_CCtx_setParameter(ctx, ZSTD_c_checksumFlag, 1); } while (0)
 #define XXH_STATIC_LINKING_ONLY
 #if !defined(ACEAPEX_NO_XXH) && !defined(XXH_INLINE_ALL)
 #define XXH_INLINE_ALL      // xxHash private to aceapex (static): no global XXH* to clash with a host's copy (lzbench #366)

@@ -3,14 +3,17 @@
 // (aceapex_decompress) - no silent wrong output - at levels 11-14, on text-like and DNA inputs (1 MiB each, fixed).
 // 40 one-byte mutants per archive (20 in the middle half of the literal stream, 20 in the offset stream).
 // Control (-DAX_ZSTD_NO_CHECKSUM, the frames of 2.9): silent wrong outputs appear - the claim must catch that.
+// AX_ZSTD_CHECKSUM=0 is set: the library built without ACEAPEX_ENV_TUNING must ignore it (lzbench #336).
 // Build: g++ -std=c++17 -O2 -Isrc scripts/zstd_checksum_test.cpp src/aceapex_api.cpp -lzstd -lpthread [-DAX_ZSTD_NO_CHECKSUM]
 #include "aceapex.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 static uint64_t r64(const unsigned char* p) { uint64_t v; memcpy(&v, p, 8); return v; }
 static uint32_t r32(const unsigned char* p) { uint32_t v; memcpy(&v, p, 4); return v; }
 int main() {
+    setenv("AX_ZSTD_CHECKSUM", "0", 1);
     const size_t n = 1u << 20; std::vector<unsigned char> in[2]; uint32_t s = 20261217;
     in[0].resize(n); in[1].resize(n);
     static const char* w[] = {"the ", "archive ", "block ", "decoder ", "checksum ", "of ", "and ", "region ", "ACGT", "\n"};
@@ -35,7 +38,7 @@ int main() {
     return 0;
 #else
     const bool ok = silent == 0 && levels_refusing == 4 && total >= 300;
-    printf("head_zstd_checksum\t%s\t%d one-byte mutants in the literal and offset zstd frames (levels 11-14, text and DNA, 1 MiB): aceapex_decompress without XXH3 - silent wrong outputs %d, refused %d, decoded right %d\n",
+    printf("head_zstd_checksum\t%s\t%d one-byte mutants in the literal and offset zstd frames (levels 11-14, text and DNA, 1 MiB): AX_ZSTD_CHECKSUM=0 set and ignored; aceapex_decompress without XXH3 - silent wrong outputs %d, refused %d, decoded right %d\n",
            ok ? "pass" : "fail", total, silent, refused, total - silent - refused);
     return ok ? 0 : 1;
 #endif
