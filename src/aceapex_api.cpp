@@ -746,7 +746,7 @@ static void* st_work(StCtx& c) {
         { std::unique_lock<std::mutex> lk(c.m); c.cv_w.wait(lk, [&] { return c.next_write == g->seq || c.err; });
           if (!c.err) {
               if (bad) c.err = ACEAPEX_ERR_DATA;
-              else { if (c.xs) XXH3_64bits_update(c.xs, out.data(), (size_t)osz);
+              else { if (c.xs) ax_xxh3_update(c.xs, out.data(), (size_t)osz);
                      if (c.wr(c.wctx, out.data(), (size_t)osz)) c.err = ACEAPEX_ERR_BUFFER; }
           }
           c.next_write = g->seq + 1; }
@@ -946,7 +946,7 @@ static int64_t ax_decompress_ex_impl(const void* src, size_t src_size, void* dst
 #ifndef AX_VERIFY_NO_CHECK
     if (!src || src_size < 36) return ACEAPEX_ERR_DATA;   // unreachable after a successful decode; kept as the bound of the read below
     uint64_t want; memcpy(&want, (const uint8_t*)src + 28, 8);
-    if (XXH3_64bits(dst, (size_t)r) != axf_le64(want)) return ACEAPEX_ERR_DATA;
+    if (ax_xxh3_64(dst, (size_t)r) != axf_le64(want)) return ACEAPEX_ERR_DATA;
 #endif
     return r;
 }

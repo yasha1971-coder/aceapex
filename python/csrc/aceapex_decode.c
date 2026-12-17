@@ -26,7 +26,7 @@
  */
 #include "aceapex_decode.h"
 #define XXH_INLINE_ALL   /* 2.6.7: XXH3 for aceapex_decompress_ex, private to this file */
-#include "xxhash.h"
+#include "ax_xxh_dispatch.h"   /* 2.9.3 (XXHD-293): xxhash.h, AVX2 kernel chosen at run time on x86-64; same values */
 #include "ax_env.h"      /* ax_getenv: FSE_CHUNK of legacy archives only with ACEAPEX_ENV_TUNING */
 #include "ax_rans.h"   /* rANS token chunks (entry bit 62); identical copy of src/ax_rans.h */
 #include "ax_lit_open.h" /* zstd-free literal chunks, modes 2/3; identical copy of src/ax_lit_open.h */
@@ -397,24 +397,32 @@ static int dec_block(Dec* d, size_t b, uint8_t* dst){
 /* ---- public API ------------------------------------------------------------------- */
 int64_t aceapex_decoded_size(const void* src, size_t n){ Arc a; int r=open_arc(src,n,&a); return r?r:(int64_t)a.orig; }
 
-int64_t aceapex_decompress(const void* src, size_t n, void* dst, size_t cap){
+/* the whole decode; with st, each block's output is added to the XXH3 state right after it is decoded, while it is still in
+   cache (2.9.3, XXHD-293). One loop for both entry points. */
+static int64_t dec_whole(const void* src, size_t n, void* dst, size_t cap, XXH3_state_t* st){
     Dec d; int r=dec_open(&d,src,n,1); if(r){ dec_close(&d); return r; }
     if(cap<d.a.orig){ dec_close(&d); return ACEAPEX_ERR_BUFFER; }
-    for(size_t b=0;b<d.a.nb && !r;b++) r=dec_block(&d,b,(uint8_t*)dst+(size_t)b*d.a.bs);
+    for(size_t b=0;b<d.a.nb && !r;b++){ uint8_t* o=(uint8_t*)dst+(size_t)b*d.a.bs; r=dec_block(&d,b,o);
+        if(st && !r) ax_xxh3_update(st,o,block_size_of(&d,b)); }
     dec_close(&d); return r?r:(int64_t)d.a.orig;
 }
+int64_t aceapex_decompress(const void* src, size_t n, void* dst, size_t cap){ return dec_whole(src,n,dst,cap,0); }
 
-/* 2.6.7 (API-CHK-1): the whole decode, then XXH3-64 of the output against the header (offset 28 in both profiles).
-   xxHash is included private to this file (XXH_INLINE_ALL: static, no global XXH* symbols). AX_VERIFY_NO_CHECK: negative
-   control of verify/repro/api_verify only (the flag accepted and ignored). */
+/* 2.6.7 (API-CHK-1): the whole decode with XXH3-64 of the output checked against the header (offset 28 in both profiles).
+   2.9.3 (XXHD-293): the output is hashed block by block right after each block is decoded, while it is still in cache
+   (one pass instead of a second pass over the whole output; the same value as before), with the AVX2 kernel where the CPU
+   has it (ax_xxh_dispatch.h). xxHash is private to this file (XXH_INLINE_ALL: static, no global XXH* symbols).
+   AX_VERIFY_NO_CHECK: negative control of verify/repro/api_verify only (the flag accepted and ignored). */
 int64_t aceapex_decompress_ex(const void* src, size_t n, void* dst, size_t cap, int threads, unsigned flags){
     (void)threads;
     if(flags & ~ACEAPEX_VERIFY_XXH3) return ACEAPEX_ERR_BUFFER;
-    const int64_t r=aceapex_decompress(src,n,dst,cap);
-    if(r<0 || !(flags & ACEAPEX_VERIFY_XXH3)) return r;
+    if(!(flags & ACEAPEX_VERIFY_XXH3)) return dec_whole(src,n,dst,cap,0);
+    XXH3_state_t st; XXH3_64bits_reset(&st);
+    const int64_t r=dec_whole(src,n,dst,cap,&st);
+    if(r<0) return r;
 #ifndef AX_VERIFY_NO_CHECK
     if(n<36) return ACEAPEX_ERR_DATA;   /* unreachable after a successful decode: the bound of the read below */
-    if(XXH3_64bits(dst,(size_t)r)!=rd64((const uint8_t*)src+28)) return ACEAPEX_ERR_DATA;
+    if(XXH3_64bits_digest(&st)!=rd64((const uint8_t*)src+28)) return ACEAPEX_ERR_DATA;
 #endif
     return r;
 }
