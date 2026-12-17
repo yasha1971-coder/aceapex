@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from perfguard import approved_levels, archive_verdict, release_round_trip
+from perfguard import approved_levels, approved_speed, archive_verdict, release_round_trip, speed_declarations, speed_result
 
 
 def pull_request(labels, body="PERFGUARD-ARCHIVE-CHANGES: 21, 23"):
@@ -55,3 +55,30 @@ class ArchivePolicyTest(unittest.TestCase):
                                              (raw.read_bytes()[:-1], 0, False), (raw.read_bytes(), 1, False)]:
                 with self.subTest(restored=restored, exit_code=exit_code), patch("perfguard.subprocess.run", run):
                     self.assertEqual(release_round_trip(decoder, archive, raw, work), ok)
+
+
+def rounds(change, aa=0.009, base=1189.0):
+    """5 rounds (base, head, base) with the given A/A spread and paired change of the head."""
+    return [(base * (1 + aa / 2), base * (1 + change), base * (1 - aa / 2)) for _ in range(5)]
+
+
+class SpeedPolicyTest(unittest.TestCase):   # ZCHKD-SPEED-1
+    def test_declaration_needs_label_and_format(self):
+        body = "PERFGUARD-SPEED-CHANGES: 13 D -6.5% reason=zstd-content-checksum"
+        self.assertEqual(approved_speed(pull_request([], body), ""), {})
+        self.assertEqual(approved_speed(pull_request(["speed-change"], body), "")[13]["fraction"], 0.065)
+        self.assertEqual(set(approved_speed({}, "13 D -6.5% reason=x; 21 D -2% reason=y")), {13, 21})
+        for bad in ("13 D -6.5%", "13 C -6.5% reason=x", "14 D -6.5% reason=x", "13 D -60% reason=x",
+                    "13 D -1% reason=x; 13 D -2% reason=y", "13 D +6.5% reason=x"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                speed_declarations(f"PERFGUARD-SPEED-CHANGES: {bad}")
+        with self.assertRaises(ValueError):
+            approved_speed(pull_request(["speed-change"], "no declaration"), "")
+
+    def test_declared_slowdown_passes_only_up_to_its_percent(self):
+        declared = {"fraction": 0.065, "reason": "zstd-content-checksum"}
+        self.assertEqual(speed_result(rounds(-0.0613))["state"], "FAIL")                    # undeclared: as before
+        self.assertEqual(speed_result(rounds(-0.0613), declared=declared)["state"], "DECLARED")
+        self.assertEqual(speed_result(rounds(-0.09), declared=declared)["state"], "FAIL")    # beyond declared + A/A
+        self.assertEqual(speed_result(rounds(-0.0613), declared={"fraction": 0.03, "reason": "x"})["state"], "FAIL")
+        self.assertEqual(speed_result(rounds(-0.01), declared=declared)["state"], "WATCH")   # inside 3 %: unchanged
