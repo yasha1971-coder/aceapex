@@ -11,6 +11,19 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   it on every read, so a damaged literal or offset frame is refused even without the XXH3 check and in a region read
   (FORMAT_ACEPX2 §5). Archive bytes of these levels change; the format does not (old archives read as before, 2.9.x readers
   read the new ones). Claim `head_zstd_checksum` (+ control with the 2.9 frames).
+  Price, accepted by Yakiv (17.12, ZCHKD-SPEED-1):
+  - levels 0, 11-20, 24 and 25: decompression up to 6 % slower — libzstd checks each frame's XXH64; level 13 on silesia
+    is 6.13 % slower on the performance guard, the price declared to it;
+  - size +0.1 % on DNA (chr1 level 12: +0.096 %), +48 B on silesia level 13;
+  - levels 1-10 and 21-23: byte-identical, speed unchanged.
+- **GPU library 2.4 (GPUSAFE-2, Yakiv 17.12): no hang and no unchecked output by default.** Archive bytes unchanged.
+  - `flags = 0` of a full decode now checks the XXH3 of the output on the device (`ACEAPEX_GPU_NO_VERIFY` turns it off;
+    the 2.3 flag `ACEAPEX_GPU_VERIFY_XXH3` still accepted). nvCOMP checks no zstd frame checksum, raw bytes carry none.
+  - `aceapex_gpu_decompress_isolated`: the decode of an untrusted archive in a worker process (`aceapex-gpu-worker`,
+    `make gpu-worker`) killed at the deadline - a hung nvCOMP kernel ends with it, the caller gets
+    `ACEAPEX_GPU_E_TIMEOUT`. `aceapex_gpu_decompress_sync`: a bounded wait in this process; after a timeout every call
+    returns `ACEAPEX_GPU_E_POISONED`. New codes `E_TIMEOUT`, `E_POISONED`, `E_WORKER`, `E_STATUS`.
+  - Claims `head_gpu_isolate` (+ 2 controls); `head_gpu_abi` checks the poisoned process.
 
 ## v2.9.3 — 2026-12-17
 
