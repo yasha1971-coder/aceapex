@@ -13,8 +13,7 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     `make gpu-worker`) killed at the deadline - a hung nvCOMP kernel ends with it, the caller gets
     `ACEAPEX_GPU_E_TIMEOUT`. `aceapex_gpu_decompress_sync`: a bounded wait in this process; after a timeout every call
     returns `ACEAPEX_GPU_E_POISONED`. New codes `E_TIMEOUT`, `E_POISONED`, `E_WORKER`, `E_STATUS`.
-  - The XXH3 chain step on 32-bit halves (`axh_step_k32`). Claims `head_gpu_isolate` (+ 2 controls), `head_xxh_step_k32`
-    (+ control); `head_gpu_abi` checks the poisoned process.
+  - Claims `head_gpu_isolate` (+ 2 controls); `head_gpu_abi` checks the poisoned process.
 
 ## v2.9.3 — 2026-12-17
 

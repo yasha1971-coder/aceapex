@@ -175,5 +175,3 @@ head_bwt_no_libbsc_control	always
 head_gpu_isolate	always
 head_gpu_isolate_control_trust	always
 head_gpu_isolate_control_timeout	always
-head_xxh_step_k32	always
-head_xxh_step_k32_control	always

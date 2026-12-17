@@ -100,8 +100,7 @@ for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_x
 # head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
 bash scripts/c99_xxh_test.sh . 2>/dev/null || true
 # head_gpu_isolate (+ 2 controls): aceapex_gpu_decompress_isolated with a stand-in worker on the CPU - a hung, crashed or
-# lying worker never makes the call wait past its deadline nor gives wrong bytes (GPUSAFE-2, 2.10); head_xxh_step_k32 (+ control):
-# the GPU chain step on 32-bit halves == axh_step_k
+# lying worker never makes the call wait past its deadline nor gives wrong bytes (GPUSAFE-2, 2.10)
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -c src/aceapex_api.cpp -o $T/api_iso.o 2>$T/iso.err \
    && ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_mock scripts/gpu_worker_mock.cpp $T/api_iso.o -lzstd -lpthread 2>>$T/iso.err; then
   for v in "" "-DAX_ISO_TRUST" "-DAX_ISO_NO_TIMEOUT"; do n=head_gpu_isolate; [ "$v" = -DAX_ISO_TRUST ] && n=head_gpu_isolate_control_trust
@@ -111,9 +110,6 @@ if ${CXX:-g++} -std=c++17 -O2 -Isrc -c src/aceapex_api.cpp -o $T/api_iso.o 2>$T/
     else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/iso2.err | tr '\n\t' '  ')"; fi; done
 else for n in head_gpu_isolate head_gpu_isolate_control_trust head_gpu_isolate_control_timeout; do
   printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/iso.err | tr '\n\t' '  ')"; done; fi
-for v in "" "-DAX_STEP_K32_BAD"; do n=head_xxh_step_k32; [ -n "$v" ] && n=head_xxh_step_k32_control
-  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/k32 scripts/xxh_step_k32_test.cpp 2>$T/k32.err; then $T/k32 || true
-  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/k32.err | tr '\n\t' '  ')"; fi; done
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_abi_test scripts/gpu_abi_test.cpp src/aceapex_gpu_abi.cpp 2>$T/gab.err; then
   $T/gpu_abi_test 2>/dev/null || true
 else printf 'head_gpu_abi\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gab.err | tr '\n\t' '  ')"; fi

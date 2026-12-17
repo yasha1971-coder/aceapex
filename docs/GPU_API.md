@@ -118,8 +118,8 @@ wrote gives wrong bytes); `head_gpu_abi` (the poisoned process refuses both plan
   additions do not depend on the accumulators, so the block terms are computed in parallel and only the
   scramble chain (one step per KiB, 8 lanes) runs sequentially (`src/ax_xxh3.h`, judged on the CPU against
   `XXH3_64bits`: claim `head_gpu_xxh3_emu`). Each step needs the previous one (add, xor-shift, multiply), so the
-  chain cannot be split; 2.4 shortens its step on 32-bit halves (`axh_step_k32`, equal to the 64-bit step on every
-  input: claim `head_xxh_step_k32`). A range decode cannot be checked this way: the hash covers the
+  chain cannot be split: on a T4 it costs 1.93 ms per 64 MiB whatever the decode speed (GPUSAFE-2: +2.5 % on text at
+  0.69 GB/s, +27 % on DNA at 8 GB/s). A step on 32-bit halves was tried and was slower (2.04 ms). A range decode cannot be checked this way: the hash covers the
   whole original.
 
 ## Profiles and nvCOMP

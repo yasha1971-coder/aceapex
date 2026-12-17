@@ -86,9 +86,9 @@ __global__ void __launch_bounds__(32) kg_xxh_chain(const uint8_t* __restrict__ i
     uint64_t b=0;
     for(; b+AXH_PF<=nb; b+=AXH_PF){
         #pragma unroll
-        for(int i=0;i<AXH_PF;i++){ const uint64_t v=buf[i], nx=b+AXH_PF+i; buf[i] = nx<nb ? __ldg(Sl+8ull*nx) : 0; acc=axh_step_k32(acc,v,key); } }
+        for(int i=0;i<AXH_PF;i++){ const uint64_t v=buf[i], nx=b+AXH_PF+i; buf[i] = nx<nb ? __ldg(Sl+8ull*nx) : 0; acc=axh_step_k(acc,v,key); } }
     #pragma unroll
-    for(int i=0;i<AXH_PF;i++) if(b+i<nb) acc=axh_step_k32(acc,buf[i],key);
+    for(int i=0;i<AXH_PF;i++) if(b+i<nb) acc=axh_step_k(acc,buf[i],key);
     acc=axh_tail_lane(acc,in,len,axh_secret,lane);
     uint64_t a[8];
     #pragma unroll
