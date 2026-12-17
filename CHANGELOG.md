@@ -4,6 +4,18 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.10.0)
+
+- **GPU library 2.4 (GPUSAFE-2, Yakiv 17.12): no hang and no unchecked output by default.** Archive bytes unchanged.
+  - `flags = 0` of a full decode now checks the XXH3 of the output on the device (`ACEAPEX_GPU_NO_VERIFY` turns it off;
+    the 2.3 flag `ACEAPEX_GPU_VERIFY_XXH3` still accepted). nvCOMP checks no zstd frame checksum, raw bytes carry none.
+  - `aceapex_gpu_decompress_isolated`: the decode of an untrusted archive in a worker process (`aceapex-gpu-worker`,
+    `make gpu-worker`) killed at the deadline - a hung nvCOMP kernel ends with it, the caller gets
+    `ACEAPEX_GPU_E_TIMEOUT`. `aceapex_gpu_decompress_sync`: a bounded wait in this process; after a timeout every call
+    returns `ACEAPEX_GPU_E_POISONED`. New codes `E_TIMEOUT`, `E_POISONED`, `E_WORKER`, `E_STATUS`.
+  - The XXH3 chain step on 32-bit halves (`axh_step_k32`). Claims `head_gpu_isolate` (+ 2 controls), `head_xxh_step_k32`
+    (+ control); `head_gpu_abi` checks the poisoned process.
+
 ## v2.9.3 — 2026-12-17
 
 Archive bytes unchanged.

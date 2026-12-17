@@ -131,6 +131,19 @@ AXH_HD uint64_t axh_block_lane_w(const uint64_t* w, const uint64_t* k64, unsigne
 }
 /* one chain step with the lane's scramble key (axh_k64[16 + lane]) in a register */
 AXH_HD uint64_t axh_step_k(uint64_t acc, uint64_t S, uint64_t key) { acc += S; acc ^= acc >> 47; acc ^= key; return acc * AXH_P32_1; }
+/* axh_step_k on 32-bit halves (GPUSAFE-2, kg_xxh_chain): the chain is the latency of the GPU check (GPUNOHOST-1: 1.9-3.4 ms
+ * per 64 MiB, one step per KiB and lane, sequential by the math). acc >> 47 lands only in the low half (hi >> 15), the key's
+ * xor folds into it, the multiply by the 32-bit prime is lo * P (one wide multiply) + (hi * P) << 32. Same value as
+ * axh_step_k for every input (claim head_xxh_step_k32; AX_STEP_K32_BAD: its negative control). */
+AXH_HD uint64_t axh_step_k32(uint64_t acc, uint64_t S, uint64_t key) {
+    acc += S; const uint32_t lo = (uint32_t)acc, hi = (uint32_t)(acc >> 32);
+#ifndef AX_STEP_K32_BAD
+    const uint32_t l2 = lo ^ (hi >> 15) ^ (uint32_t)key, h2 = hi ^ (uint32_t)(key >> 32);
+#else
+    const uint32_t l2 = lo ^ (hi >> 16) ^ (uint32_t)key, h2 = hi ^ (uint32_t)(key >> 32);
+#endif
+    return (uint64_t)l2 * (uint32_t)AXH_P32_1 + ((uint64_t)(h2 * (uint32_t)AXH_P32_1) << 32);
+}
 AXH_HD uint64_t axh_init(unsigned lane) {
     const uint64_t a[8] = {AXH_P32_3, AXH_P64_1, AXH_P64_2, AXH_P64_3, AXH_P64_4, AXH_P32_2, AXH_P64_5, AXH_P32_1}; return a[lane];
 }

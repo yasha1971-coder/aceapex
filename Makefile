@@ -59,7 +59,7 @@ $(PROG): $(OBJS) $(BWT_OBJS) $(ZSTD_DEP)
 	$(LD) -o $@ $(OBJS) $(BWT_OBJS) -lpthread $(ZSTD_LIBS)
 
 clean:
-	rm -rf $(OBJS) $(BWT_OBJS) $(PROG) axdec libaceapex_decode.so libaceapex_gpu.so.1 libaceapex_gpu.so build/zstd
+	rm -rf $(OBJS) $(BWT_OBJS) $(PROG) axdec libaceapex_decode.so libaceapex_gpu.so.1 libaceapex_gpu.so aceapex-gpu-worker build/zstd
 
 # aceapex_api.cpp #includes aceapex_main.cpp; make must see that edge.
 src/aceapex_api.o: src/aceapex_main.cpp src/aceapex.h src/ax_bwt_cfg.h src/ax_align.h src/ax_fast.h src/ax_fast_enc.h src/ax_fast_glue.h src/ax_fast_wide.h src/ax_zframe.h src/lit_fse.cpp src/ax_cm.h src/ax_cm_model.h src/ax_cm_model_v2.h src/ax_cm_model_v3.h src/ax_cm_contract_r66.inc src/ax_bwt.h src/bwt/archive_h23.hpp
@@ -79,10 +79,15 @@ GPU_ARCH ?= -gencode arch=compute_75,code=sm_75 -gencode arch=compute_75,code=co
 GPU_NV := $(if $(NVCOMP),-DACEAPEX_GPU_NVCOMP -I$(NVCOMP)/include -L$(NVCOMP)/lib64 -l:libnvcomp.so.5 -lzstd,)
 gpu-lib: libaceapex_gpu.so.1
 
-libaceapex_gpu.so.1: src/aceapex_gpu_lib.cu src/aceapex_gpu_abi.cpp src/aceapex_gpu.h src/aceapex_gpu_plan.h src/aceapex_gpu_kernels.cuh src/ax_vec.h src/ax_xxh3.h
+libaceapex_gpu.so.1: src/aceapex_gpu_lib.cu src/aceapex_gpu_abi.cpp src/aceapex_gpu_isolate.cpp src/aceapex_gpu_ipc.h src/aceapex_gpu.h src/aceapex_gpu_plan.h src/aceapex_gpu_kernels.cuh src/ax_vec.h src/ax_xxh3.h
 	$(NVCC) -std=c++17 -O3 $(GPU_ARCH) -Isrc -shared -Xcompiler -fPIC -Xlinker -soname=libaceapex_gpu.so.1 \
-		-o $@ src/aceapex_gpu_lib.cu src/aceapex_gpu_abi.cpp $(GPU_NV)
+		-o $@ src/aceapex_gpu_lib.cu src/aceapex_gpu_abi.cpp src/aceapex_gpu_isolate.cpp $(GPU_NV)
 	ln -sf libaceapex_gpu.so.1 libaceapex_gpu.so
+
+# 2.10 (GPUSAFE-2): the worker process of aceapex_gpu_decompress_isolated (untrusted archives), linked with the library
+gpu-worker: aceapex-gpu-worker
+aceapex-gpu-worker: src/aceapex_gpu_worker.cu src/aceapex_gpu_ipc.h libaceapex_gpu.so.1
+	$(NVCC) -std=c++17 -O2 $(GPU_ARCH) -Isrc -o $@ src/aceapex_gpu_worker.cu -L. -laceapex_gpu -Xlinker -rpath='$$ORIGIN'
 
 test:
 	./verify.sh HEAD

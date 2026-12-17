@@ -19,7 +19,9 @@
 #ifdef ACEAPEX_GPU_NVCOMP
 #include <nvcomp/zstd.h>
 #endif
+#include <chrono>
 #include <new>
+#include <thread>
 
 static_assert(sizeof(agp::Rans) == sizeof(RansDesc), "Rans layout");
 static_assert(sizeof(agp::Open) == sizeof(OpenDesc), "Open layout");
@@ -37,6 +39,7 @@ struct aceapex_gpu_plan {
 aceapex_gpu_plan* agpu_plan_build(const void* h_archive, size_t in_bytes, uint64_t flags, int* err, uint32_t b0, uint32_t b1);
 // test hook (not in the C ABI; scripts/gpu_api_test.cu): called on the host after each phase of a decode is
 // enqueued, so a test can wait for the stream and name the phase a hang is in. nullptr (default): no call
+void agpu_poison(void);                          // src/aceapex_gpu_abi.cpp
 typedef void (*aceapex_gpu_phase_fn)(const char* phase, cudaStream_t s);
 static aceapex_gpu_phase_fn g_phase = nullptr;
 extern "C" void aceapex_gpu_debug_phase_hook(aceapex_gpu_phase_fn f){ g_phase=f; }
@@ -83,9 +86,9 @@ __global__ void __launch_bounds__(32) kg_xxh_chain(const uint8_t* __restrict__ i
     uint64_t b=0;
     for(; b+AXH_PF<=nb; b+=AXH_PF){
         #pragma unroll
-        for(int i=0;i<AXH_PF;i++){ const uint64_t v=buf[i], nx=b+AXH_PF+i; buf[i] = nx<nb ? __ldg(Sl+8ull*nx) : 0; acc=axh_step_k(acc,v,key); } }
+        for(int i=0;i<AXH_PF;i++){ const uint64_t v=buf[i], nx=b+AXH_PF+i; buf[i] = nx<nb ? __ldg(Sl+8ull*nx) : 0; acc=axh_step_k32(acc,v,key); } }
     #pragma unroll
-    for(int i=0;i<AXH_PF;i++) if(b+i<nb) acc=axh_step_k(acc,buf[i],key);
+    for(int i=0;i<AXH_PF;i++) if(b+i<nb) acc=axh_step_k32(acc,buf[i],key);
     acc=axh_tail_lane(acc,in,len,axh_secret,lane);
     uint64_t a[8];
     #pragma unroll
@@ -168,6 +171,7 @@ extern "C" size_t aceapex_gpu_windows_temp_bytes(const aceapex_gpu_plan* p, uint
     return (p && window_len) ? (size_t)agp::win_layout(p->P, max_windows, window_len).total : 0; }
 extern "C" int aceapex_gpu_decompress_windows_async(const aceapex_gpu_plan* pl, const void* d_in, const uint64_t* d_offsets, uint32_t n, uint32_t W,
                                                     void* d_out, void* d_temp, int* d_status, cudaStream_t s){
+    if(aceapex_gpu_device_poisoned()) return ACEAPEX_GPU_E_POISONED;
     if(!pl || !d_in || !d_offsets || !d_out || !d_temp || !d_status || !n || !W || ((uintptr_t)d_temp & 255)) return ACEAPEX_GPU_E_ARGS;
     const agp::Plan& P=pl->P; if(P.partial || !P.nv.empty() || !P.dna.empty() || pl->tile || W>P.orig || !P.contiguous) return ACEAPEX_GPU_E_ARGS;   // open profile, whole plan
     const agp::WinLayout L=agp::win_layout(P,n,W); uint8_t* T=(uint8_t*)d_temp; const uint8_t* M=pl->dmem; const uint8_t* in=(const uint8_t*)d_in;
@@ -262,15 +266,19 @@ static int run(const aceapex_gpu_plan* pl, const agp::Sel* S, const uint8_t* in,
 }
 
 extern "C" int aceapex_gpu_decompress_async(const aceapex_gpu_plan* pl, const void* d_in, void* d_out, void* d_temp, int* d_status, unsigned flags, cudaStream_t s){
+    if(aceapex_gpu_device_poisoned()) return ACEAPEX_GPU_E_POISONED;
     if(!pl || !d_in || !d_out || !d_temp || !d_status || ((uintptr_t)d_temp & 255) || (flags & ~ACEAPEX_GPU_DECODE_FLAGS)) return ACEAPEX_GPU_E_ARGS;
+    if((flags & ACEAPEX_GPU_VERIFY_XXH3) && (flags & ACEAPEX_GPU_NO_VERIFY)) return ACEAPEX_GPU_E_ARGS;
     if((flags & ACEAPEX_GPU_VERIFY_XXH3) && pl->P.partial) return ACEAPEX_GPU_E_ARGS;   // the hash covers the whole original, not a block window
-    if(pl->P.orig==0){   // the empty archive (2.9.2): nothing to decode, no byte written; VERIFY_XXH3 checks the header's XXH3 of zero bytes
-        const uint32_t st = ((flags & ACEAPEX_GPU_VERIFY_XXH3) && pl->P.xxh!=0x2d06800538d394c2ull) ? ACEAPEX_GPU_STATUS_HASH : 0u;
+    // 2.4 (GPUSAFE-2): the hash is the default - nvCOMP checks no zstd checksum, raw bytes carry none (GPUNOHOST-1: 80/80 wrong outputs caught)
+    const bool verify = !(flags & ACEAPEX_GPU_NO_VERIFY) && !pl->P.partial;
+    if(pl->P.orig==0){   // the empty archive (2.9.2): nothing to decode, no byte written; the check compares the header's XXH3 of zero bytes
+        const uint32_t st = (verify && pl->P.xxh!=0x2d06800538d394c2ull) ? ACEAPEX_GPU_STATUS_HASH : 0u;
         kg_set<<<1,1,0,s>>>((uint32_t*)d_status,st);
         return cudaGetLastError()==cudaSuccess ? ACEAPEX_GPU_OK : ACEAPEX_GPU_E_CUDA; }
     int r=run(pl,nullptr,(const uint8_t*)d_in,(uint8_t*)d_out,(uint8_t*)d_temp,d_status,s);
     if(r) return r;
-    if(flags & ACEAPEX_GPU_VERIFY_XXH3){
+    if(verify){
         const agp::Plan& P=pl->P; uint8_t* T=(uint8_t*)d_temp; const uint64_t nb = P.orig>240 ? (P.orig-1)/AXH_BLOCK : 0;
         if(nb) kg_xxh_blocks<<<blocks_for(nb*8),256,0,s>>>((const uint8_t*)d_out,nb,(uint64_t*)(T+P.o_hash));
         phase("XXH3 block terms",s);
@@ -280,8 +288,30 @@ extern "C" int aceapex_gpu_decompress_async(const aceapex_gpu_plan* pl, const vo
     kg_status<<<1,32,0,s>>>((const uint32_t*)((uint8_t*)d_temp+pl->P.o_err),d_status);
     return cudaGetLastError()==cudaSuccess ? ACEAPEX_GPU_OK : ACEAPEX_GPU_E_CUDA;
 }
+// 2.4 (GPUSAFE-2): the async decode, then a bounded wait. A kernel that does not finish cannot be stopped from this process
+// (cudaDeviceReset blocks behind it, GPUSAFE-1): on the deadline the process is marked poisoned and every later call refused.
+extern "C" int aceapex_gpu_decompress_sync(const aceapex_gpu_plan* pl, const void* d_in, void* d_out, void* d_temp, int* d_status,
+                                           unsigned flags, cudaStream_t s, uint32_t timeout_ms, int* h_status){
+    if(aceapex_gpu_device_poisoned()) return ACEAPEX_GPU_E_POISONED;
+    if(!h_status || !timeout_ms) return ACEAPEX_GPU_E_ARGS;
+    *h_status=0;
+    cudaEvent_t ev; if(cudaEventCreateWithFlags(&ev,cudaEventDisableTiming)!=cudaSuccess) return ACEAPEX_GPU_E_CUDA;
+    int r=aceapex_gpu_decompress_async(pl,d_in,d_out,d_temp,d_status,flags,s);
+    if(r){ cudaEventDestroy(ev); return r; }
+    if(cudaEventRecord(ev,s)!=cudaSuccess){ cudaEventDestroy(ev); return ACEAPEX_GPU_E_CUDA; }
+    const auto t0=std::chrono::steady_clock::now();
+    for(;;){ const cudaError_t q=cudaEventQuery(ev);
+        if(q==cudaSuccess) break;
+        if(q!=cudaErrorNotReady){ cudaEventDestroy(ev); return ACEAPEX_GPU_E_CUDA; }
+        if(std::chrono::steady_clock::now()-t0>=std::chrono::milliseconds(timeout_ms)){ agpu_poison(); return ACEAPEX_GPU_E_TIMEOUT; }   // the event stays: the stream still owns it
+        std::this_thread::sleep_for(std::chrono::microseconds(100)); }
+    cudaEventDestroy(ev);
+    int st=0; if(cudaMemcpy(&st,d_status,sizeof st,cudaMemcpyDeviceToHost)!=cudaSuccess) return ACEAPEX_GPU_E_CUDA;
+    *h_status=st; return st ? ACEAPEX_GPU_E_STATUS : ACEAPEX_GPU_OK;
+}
 extern "C" int aceapex_gpu_decompress_range_async(const aceapex_gpu_plan* pl, const void* d_in, uint64_t offset, uint64_t length,
                                                   void* d_out, void* d_temp, int* d_status, cudaStream_t s){
+    if(aceapex_gpu_device_poisoned()) return ACEAPEX_GPU_E_POISONED;
     if(!pl || !d_in || !d_out || !d_temp || !d_status || ((uintptr_t)d_temp & 255)) return ACEAPEX_GPU_E_ARGS;
     agp::Sel S; int e=agp::select(pl->P,offset,length,S);
     if(e==-2) return ACEAPEX_GPU_E_RANGE;

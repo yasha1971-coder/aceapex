@@ -83,14 +83,14 @@ int main(int argc, char** argv){
     CK(cudaMemcpy(d_in,a.data(),a.size(),cudaMemcpyHostToDevice));
     std::vector<uint8_t> out(n); int st=-1;
     // full
-    phase("full decode"); int r=aceapex_gpu_decompress_async(plan,d_in,d_out,d_temp,d_st,0,s);
+    phase("full decode"); int r=aceapex_gpu_decompress_async(plan,d_in,d_out,d_temp,d_st,ACEAPEX_GPU_NO_VERIFY,s);
     wait(s,"full decode"); CK(cudaGetLastError());
     CK(cudaMemcpy(&st,d_st,4,cudaMemcpyDeviceToHost)); CK(cudaMemcpy(out.data(),d_out,n,cudaMemcpyDeviceToHost));
     const bool full_ok = r==0 && st==0 && !memcmp(out.data(),orig.data(),n);
     printf("[api] full decode: return %d, status %d, output %s\n",r,st,full_ok?"MATCHES OK":"DIFFERS X");
     cudaEvent_t e0,e1; CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1));
     std::vector<float> tf; phase("full decode timed");
-    for(int i=0;i<reps;i++){ CK(cudaEventRecord(e0,s)); aceapex_gpu_decompress_async(plan,d_in,d_out,d_temp,d_st,0,s); CK(cudaEventRecord(e1,s)); wait(s,"full decode timed");
+    for(int i=0;i<reps;i++){ CK(cudaEventRecord(e0,s)); aceapex_gpu_decompress_async(plan,d_in,d_out,d_temp,d_st,ACEAPEX_GPU_NO_VERIFY,s); CK(cudaEventRecord(e1,s)); wait(s,"full decode timed");
         float ms; CK(cudaEventElapsedTime(&ms,e0,e1)); tf.push_back(ms); }
     const float api_ms=med(tf);
     printf("[api] full decode on-device %.3f ms (median of %d) -> %.1f GB/s\n",api_ms,reps,n/api_ms/1e6);
@@ -108,10 +108,10 @@ int main(int argc, char** argv){
     float tile_ms=-1; bool tile_ok=false;
     { setenv("AX_GPU_TILE","1",1); aceapex_gpu_plan* tp=aceapex_gpu_plan_create(a.data(),a.size(),0); unsetenv("AX_GPU_TILE");
       if(tp && aceapex_gpu_temp_bytes(tp)<=tb){ phase("full decode AX_GPU_TILE=1"); CK(cudaMemset(d_out,0,n));
-          r=aceapex_gpu_decompress_async(tp,d_in,d_out,d_temp,d_st,0,s); wait(s,"full decode AX_GPU_TILE"); CK(cudaGetLastError());
+          r=aceapex_gpu_decompress_async(tp,d_in,d_out,d_temp,d_st,ACEAPEX_GPU_NO_VERIFY,s); wait(s,"full decode AX_GPU_TILE"); CK(cudaGetLastError());
           CK(cudaMemcpy(&st,d_st,4,cudaMemcpyDeviceToHost)); CK(cudaMemcpy(out.data(),d_out,n,cudaMemcpyDeviceToHost));
           tile_ok = r==0 && st==0 && !memcmp(out.data(),orig.data(),n);
-          std::vector<float> tt; for(int i=0;i<reps;i++){ CK(cudaEventRecord(e0,s)); aceapex_gpu_decompress_async(tp,d_in,d_out,d_temp,d_st,0,s); CK(cudaEventRecord(e1,s)); wait(s,"full decode AX_GPU_TILE timed");
+          std::vector<float> tt; for(int i=0;i<reps;i++){ CK(cudaEventRecord(e0,s)); aceapex_gpu_decompress_async(tp,d_in,d_out,d_temp,d_st,ACEAPEX_GPU_NO_VERIFY,s); CK(cudaEventRecord(e1,s)); wait(s,"full decode AX_GPU_TILE timed");
               float ms; CK(cudaEventElapsedTime(&ms,e0,e1)); tt.push_back(ms); }
           tile_ms=med(tt);
           printf("[api] AX_GPU_TILE=1 full decode on-device %.3f ms (default %.3f ms, %+.1f %%): return %d, status %d, output %s\n",tile_ms,api_ms,100.0*(tile_ms/api_ms-1),r,st,tile_ok?"MATCHES OK":"DIFFERS X"); }
@@ -182,7 +182,7 @@ int main(int argc, char** argv){
         for(int v=0;v<2;v++){ const double tf0=now_s(); g_flip=i+1; g_flipv=v?" + XXH3":"";
             if(fref){ caught[v]++; printf("[+%.1f s] flip %d/%d at %zu (%s stream)%s: refused by the plan, caught (no launch)\n",now_s(),i+1,NF,at,SN[sx],v?" + XXH3":""); continue; }
             aceapex_gpu_debug_phase_hook(on_phase);
-            r=aceapex_gpu_decompress_async(fp,d_bad,d_out,d_temp,d_st,v?ACEAPEX_GPU_VERIFY_XXH3:0,s); wait(s,v?"flip decode + XXH3":"flip decode"); CK(cudaGetLastError());
+            r=aceapex_gpu_decompress_async(fp,d_bad,d_out,d_temp,d_st,v?ACEAPEX_GPU_VERIFY_XXH3:ACEAPEX_GPU_NO_VERIFY,s); wait(s,v?"flip decode + XXH3":"flip decode"); CK(cudaGetLastError());
             aceapex_gpu_debug_phase_hook(nullptr);
             CK(cudaMemcpy(&st,d_st,4,cudaMemcpyDeviceToHost)); CK(cudaMemcpy(out.data(),d_out,n,cudaMemcpyDeviceToHost));
             const char* k; if(r||st){ caught[v]++; k="caught"; } else if(memcmp(out.data(),orig.data(),n)){ silent[v]++; k="SILENT"; } else { same[v]++; k="harmless"; }
