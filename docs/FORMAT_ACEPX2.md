@@ -316,6 +316,27 @@ they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 
 error, not a hint. Compatibility rule: a reader of version N reads every archive of
 version <= N; a writer writes only the version it declares.
 
+### 6.1 Which decoder reads which version (2.9.2)
+
+Each version of the format has a list of the decoders of this project that read it. Inside the list every decoder gives
+the same bytes as the C++ library; outside it a decoder refuses the archive with an error code before decoding anything,
+and never outputs bytes. Measured at v2.9.2 on an empty input and on 4 MiB of silesia at levels 0 … 25 (yasha-context
+`BUS/reports/ACEAPEX/ACEAPEX-LEVELMAP-1.md`); the GPU column is the plan builder's decision (`aceapex_gpu_plan_create`),
+the FPGA column is the host program of the FPGA decoder (repository xqbpb, branch fpga1).
+
+| version | written by levels | C++ library, CLI | C99 decoder, `axdec`, Python | GPU library | FPGA decoder |
+|---|---|---|---|---|---|
+| 2, the empty archive (1.2) | every level, for an empty input | reads | reads | reads | reads |
+| 2 | 11-14 (0 = 12; 15-20 and 24, 25 = 14) | reads | reads | reads; zstd chunks need nvCOMP, else `ACEAPEX_GPU_E_NVCOMP` | refuses |
+| 3 (FAST) | 1-10 | reads | reads | refuses, `ACEAPEX_GPU_E_ARCHIVE` | reads |
+| 4 (CM) | 21, 23 | reads | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+| 5 (BWT) | 22 | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+
+So one format on the CPU and the GPU is version 2 (levels 11-14); one format on the CPU and the FPGA is version 3
+(levels 1-10). Inside a list, damaged data is refused only where the XXH3 of the original is checked (5): the CLIs and
+the FPGA host check it by default, the library functions with a flag, the GPU library with `ACEAPEX_GPU_VERIFY_XXH3`;
+region reads check the structure only.
+
 ## 7. Conformance
 
 An implementation conforms if it decodes every file in `verify/fixtures/` to the
