@@ -6,7 +6,7 @@
 blocks — on the CPU or on the GPU — without touching the rest of the file.**
 
 ```bash
-V=2.9.2   # Linux x86-64 release package: a static binary
+V=2.9.3   # Linux x86-64 release package: a static binary
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
@@ -443,8 +443,8 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 
 ## Citation
 
-Software release v2.9.1 (2026-12-14): [10.5281/zenodo.25181343](https://doi.org/10.5281/zenodo.25181343);
-the DOIs of earlier releases (v2.2.0 … v2.9.0) are listed in [CITATION.cff](CITATION.cff).
+Software release v2.9.2 (2026-12-17): [10.5281/zenodo.25316397](https://doi.org/10.5281/zenodo.25316397);
+the DOIs of earlier releases (v2.2.0 … v2.9.1) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result
 comes from a paper, cite the paper (table above).

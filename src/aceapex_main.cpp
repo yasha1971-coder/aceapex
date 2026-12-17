@@ -54,8 +54,8 @@
 #if !defined(ACEAPEX_NO_XXH) && !defined(XXH_INLINE_ALL)
 #define XXH_INLINE_ALL      // xxHash private to aceapex (static): no global XXH* to clash with a host's copy (lzbench #366)
 #endif
-#include "xxhash.h"
-#define OUR_CHECKSUM(buf,sz) XXH3_64bits(buf,sz)
+#include "ax_xxh_dispatch.h"   // xxhash.h with the AVX2 kernel chosen at run time on x86-64 (2.9.3, XXHD-293); same values
+#define OUR_CHECKSUM(buf,sz) ax_xxh3_64(buf,sz)
 #include "ax_zframe.h"   // 2.6.5: only zstd v1 frames reach libzstd (no legacy v0.x decoder on archive bytes)
 // 2.8.0 (TurboBench #78): the public level numbers swap 1..10 and 11..20 - 1-8 the fast profile, 11-14 the default
 // profile - and 0 or below is 12 (= 2.7.x level 2, the bytes of a call that sets no level); 21 (CM) and above unchanged.
@@ -2120,7 +2120,7 @@ static int ax_cli_lm_decompress(const char* in, const char* out, int threads) {
     uint64_t orig; memcpy(&orig, z.data() + 8, 8); std::vector<uint8_t> o(orig + 64); const double t0 = now_sec();
     const int64_t n = aceapex_decompress_mt(z.data(), z.size(), o.data(), o.size(), threads);
     if (n != (int64_t)orig) { fprintf(stderr, "decode failed (%lld)\n", (long long)n); return 1; }
-    uint64_t want; memcpy(&want, z.data() + 16, 8); const bool h = XXH3_64bits(o.data(), orig) == want;
+    uint64_t want; memcpy(&want, z.data() + 16, 8); const bool h = ax_xxh3_64(o.data(), orig) == want;
     FILE* f = strcmp(out, "-") ? fopen(out, "wb") : stdout; if (!f || fwrite(o.data(), 1, orig, f) != orig) { fprintf(stderr, "Cannot write: %s\n", out); if (f && f != stdout) fclose(f); return 1; } if (f != stdout ? fclose(f) != 0 : fflush(f) != 0) { fprintf(stderr, "Cannot write: %s\n", out); return 1; }
     fprintf(stderr, "  AX_LINEMODEL: %llu bytes in %.2f s, hash %s\n", (unsigned long long)orig, now_sec() - t0, h ? "OK" : "MISMATCH"); return h ? 0 : 1; }
 #endif

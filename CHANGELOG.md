@@ -4,6 +4,19 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.9.3 — 2026-12-17
+
+Archive bytes unchanged.
+
+- **The XXH3 check costs less (CHK293 path (a), XXHD-293):** on x86-64 (GCC, Clang) the AVX2 kernel of XXH3 is chosen at run
+  time beside the SSE2 one the x86-64-v2 builds compile (`src/ax_xxh_dispatch.h`, one copy in `c/` and `python/csrc/`; no
+  global XXH symbol); aarch64 already uses NEON. The C99 verified decode (`aceapex_decompress_ex` with the flag, `axdec`, the
+  Python `verify=True`) hashes each block right after decoding it, while it is in cache, instead of a second pass over the
+  output. Same XXH3 values, so archives and checks do not change. C99, 1 thread, ace-core, silesia levels 1 / 3 / 12: the check
+  costs +18 / +13 / +3 % of the decode (2.9.2: +48 / +35 / +5 %). The C++ library hashes the encoder input and the
+  verified outputs with the same kernel choice; its multi-threaded `aceapex_decompress_ex` still hashes after the decode.
+  Claim head_xxh_dispatch (+ control): 600 buffers, one-shot and streamed, equal to XXH3_64bits.
+
 ## v2.9.2 — 2026-12-16
 
 Archive bytes unchanged: every level writes the bytes of 2.9.1, and 2.9.1 and 2.9.2 read each other's archives.

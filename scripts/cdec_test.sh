@@ -53,8 +53,9 @@ if cmp -s c/aceapex_decode.c python/csrc/aceapex_decode.c && cmp -s c/aceapex_de
    && cmp -s src/ax_lit_open.h c/ax_lit_open.h && cmp -s src/ax_lit_open.h python/csrc/ax_lit_open.h \
    && cmp -s src/ax_fast.h c/ax_fast.h && cmp -s src/ax_fast.h python/csrc/ax_fast.h \
    && cmp -s src/ax_zframe.h c/ax_zframe.h && cmp -s src/ax_zframe.h python/csrc/ax_zframe.h \
-   && cmp -s src/xxhash.h c/xxhash.h && cmp -s src/xxhash.h python/csrc/xxhash.h; then r=pass; else r=fail; fi
-printf 'head_python_csrc_in_sync\t%s\tpython/csrc == c/ (aceapex_decode.c, .h); ax_rans.h, ax_lit_open.h, ax_fast.h, ax_zframe.h and xxhash.h identical in src/, c/, python/csrc/\n' "$r"
+   && cmp -s src/xxhash.h c/xxhash.h && cmp -s src/xxhash.h python/csrc/xxhash.h \
+   && cmp -s src/ax_xxh_dispatch.h c/ax_xxh_dispatch.h && cmp -s src/ax_xxh_dispatch.h python/csrc/ax_xxh_dispatch.h; then r=pass; else r=fail; fi
+printf 'head_python_csrc_in_sync\t%s\tpython/csrc == c/ (aceapex_decode.c, .h); ax_rans.h, ax_lit_open.h, ax_fast.h, ax_zframe.h, xxhash.h and ax_xxh_dispatch.h identical in src/, c/, python/csrc/\n' "$r"
 # the GPU rANS chunk decoder (k_rans, per-lane steps in src/ax_rans_warp.h) run on the CPU
 # lane by lane against axr_decode: round-trips, the conformance rANS chunks, mutations
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/rans_emu scripts/rans_warp_emu.cpp 2>$T/emu.err; then
@@ -92,6 +93,10 @@ for v in "" "-DAX_GPU_EMPTY_NO_ACCEPT"; do n=head_gpu_plan_empty; [ -n "$v" ] &&
   if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/gpu_plan_empty scripts/gpu_plan_empty.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/gpm.err; then
     $T/gpu_plan_empty 2>/dev/null || printf '%s\tfail\trun failed\n' $n
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/gpm.err | tr '\n\t' '  ')"; fi; done
+# head_xxh_dispatch (+ control): XXH3 with the AVX2 kernel chosen at run time gives xxHash's default values (2.9.3, XXHD-293)
+for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_xxh_dispatch_control
+  if ${CC:-gcc} -std=c99 -O2 $v -Isrc -o $T/xxh_dispatch scripts/xxh_dispatch_test.c 2>$T/xxd.err; then $T/xxh_dispatch || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi; done
 # head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
 bash scripts/c99_xxh_test.sh . 2>/dev/null || true
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_abi_test scripts/gpu_abi_test.cpp src/aceapex_gpu_abi.cpp 2>$T/gab.err; then
