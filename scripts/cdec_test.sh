@@ -99,6 +99,12 @@ for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_x
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi; done
 # head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
 bash scripts/c99_xxh_test.sh . 2>/dev/null || true
+# head_zstd_checksum (+ control): the writer's zstd frames carry their content checksum - a damaged literal/offset frame is refused
+# by aceapex_decompress without XXH3, levels 11-14, text and DNA (2.10, ZCHKD-210); control = the 2.9 frames, silent damage
+for v in "" "-DAX_ZSTD_NO_CHECKSUM"; do n=head_zstd_checksum; [ -n "$v" ] && n=head_zstd_checksum_control
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/zstd_checksum scripts/zstd_checksum_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/zck.err; then
+    $T/zstd_checksum 2>/dev/null || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/zck.err | tr '\n\t' '  ')"; fi; done
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_abi_test scripts/gpu_abi_test.cpp src/aceapex_gpu_abi.cpp 2>$T/gab.err; then
   $T/gpu_abi_test 2>/dev/null || true
 else printf 'head_gpu_abi\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gab.err | tr '\n\t' '  ')"; fi

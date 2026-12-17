@@ -4,6 +4,14 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.10.0)
+
+- **zstd frames carry their content checksum (ZCHKD-210, Yakiv 17.12):** every zstd frame the writer makes (default profile
+  levels 0, 11-14 and their synonyms; DNA pack frames) sets zstd's `Content_Checksum_flag` (4 bytes per frame). libzstd checks
+  it on every read, so a damaged literal or offset frame is refused even without the XXH3 check and in a region read
+  (FORMAT_ACEPX2 §5). Archive bytes of these levels change; the format does not (old archives read as before, 2.9.x readers
+  read the new ones). Claim `head_zstd_checksum` (+ control with the 2.9 frames).
+
 ## v2.9.3 — 2026-12-17
 
 Archive bytes unchanged.
