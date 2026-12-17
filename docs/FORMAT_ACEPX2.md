@@ -332,8 +332,10 @@ the FPGA column is the host program of the FPGA decoder (repository xqbpb, branc
 | 4 (CM) | 21, 23 | reads | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 5 (BWT) | 22 | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 
-So one format on the CPU and the GPU is version 2 (levels 11-14); one format on the CPU and the FPGA is version 3
-(levels 1-10). Inside a list, damaged data is refused only where the XXH3 of the original is checked (5): the CLIs and
+The default format, version 2 (level 0 = 12, levels 11-14), is one file that decodes byte for byte the same on the CPU and
+the GPU. The other profiles - version 3 (fast, levels 1-10; CPU and FPGA), 4 (CM) and 5 (BWT; C++ library and CLI) - are
+read by the decoders of their row; every other decoder refuses them with a code. Inside a list, damaged data is refused
+only where the XXH3 of the original is checked (5): the CLIs and
 the FPGA host check it by default, the library functions with a flag, the GPU library with `ACEAPEX_GPU_VERIFY_XXH3`;
 region reads check the structure only.
 
