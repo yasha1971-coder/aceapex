@@ -62,6 +62,13 @@ __global__ void kg_fix_dna(const agp::Dna* t, DnaDesc* d, uint32_t n, uint8_t* b
 __global__ void kg_fix_nv(const agp::Nv* t, uint32_t n, const uint8_t* in, uint8_t* base, const void** cp, void** op, size_t* cs, size_t* os){
     for(uint32_t i=blockIdx.x*blockDim.x+threadIdx.x;i<n;i+=gridDim.x*blockDim.x){ agp::Nv j=t[i];
         cp[i]=in+j.in_off; op[i]=base+j.out_off; cs[i]=(size_t)j.csz; os[i]=(size_t)j.osz; } }
+// 2.10 (ARCH-GPU-1C, Yakiv 18.12 "one nvCOMP call per region"): the zstd frames a range selects lie in up to 4 runs of the
+// frame table (3 token streams, literals); their descriptors are written one after another from index 0, so one nvCOMP
+// call decodes them all (before: one call per run - on a T4 each call costs about a millisecond, ADR-010)
+struct NvRuns { uint32_t lo[4], base[5]; };
+__global__ void kg_fix_nv_sel(const agp::Nv* t, NvRuns g, const uint8_t* in, uint8_t* base, const void** cp, void** op, size_t* cs, size_t* os){
+    for(uint32_t i=blockIdx.x*blockDim.x+threadIdx.x;i<g.base[4];i+=gridDim.x*blockDim.x){ int k=0; while(k<3 && i>=g.base[k+1]) k++;
+        const agp::Nv j=t[g.lo[k]+(i-g.base[k])]; cp[i]=in+j.in_off; op[i]=base+j.out_off; cs[i]=(size_t)j.csz; os[i]=(size_t)j.osz; } }
 __global__ void kg_raw(const agp::Raw* t, const uint8_t* in, uint8_t* base){       // one block per stored chunk
     const agp::Raw r=t[blockIdx.x]; for(uint64_t i=threadIdx.x;i<r.n;i+=blockDim.x) base[r.dst+i]=in[r.src+i]; }
 __global__ void kg_nvcheck(const int* st, const size_t* act, const size_t* os, uint32_t n, uint32_t* e){   // nvcompStatus_t is an int enum, success = 0
@@ -215,7 +222,12 @@ static int run(const aceapex_gpu_plan* pl, const agp::Sel* S, const uint8_t* in,
     if(ND) kg_fix_dna<<<blocks_for(ND),256,0,s>>>((const agp::Dna*)(M+pl->o_dna),dD,ND,T);
     const void** cp=(const void**)(T+P.o_nvcp); void** op=(void**)(T+P.o_nvop); size_t* cs=(size_t*)(T+P.o_nvcs); size_t* os=(size_t*)(T+P.o_nvos);
     size_t* act=(size_t*)(T+P.o_nvact); int* nst=(int*)(T+P.o_nvst);
-    if(NN) kg_fix_nv<<<blocks_for(NN),256,0,s>>>((const agp::Nv*)(M+pl->o_nv),NN,in,T,cp,op,cs,os);
+    // the whole decode: every frame's descriptor at its own index; a range: only the selected frames, packed from 0
+    NvRuns nr={}; uint32_t NS=0;
+    if(S){ const agp::Seg sg[4]={S->nv_tok[1],S->nv_tok[2],S->nv_tok[3],S->nv_lit};
+        for(int k=0;k<4;k++){ nr.lo[k]=sg[k].lo; nr.base[k]=NS; NS+= sg[k].hi>sg[k].lo ? sg[k].hi-sg[k].lo : 0; } nr.base[4]=NS;
+        if(NS) kg_fix_nv_sel<<<blocks_for(NS),256,0,s>>>((const agp::Nv*)(M+pl->o_nv),nr,in,T,cp,op,cs,os); }
+    else if(NN) kg_fix_nv<<<blocks_for(NN),256,0,s>>>((const agp::Nv*)(M+pl->o_nv),NN,in,T,cp,op,cs,os);
     auto raws=[&](agp::Seg g){ if(g.hi>g.lo) kg_raw<<<g.hi-g.lo,256,0,s>>>((const agp::Raw*)(M+pl->o_raw)+g.lo,in,T); };
     auto zstd=[&](agp::Seg g)->bool{ if(g.hi<=g.lo) return true;
 #ifdef ACEAPEX_GPU_NVCOMP
@@ -241,12 +253,12 @@ static int run(const aceapex_gpu_plan* pl, const agp::Sel* S, const uint8_t* in,
     uint32_t b0=0, b1=P.nb; uint8_t* mout=out;
     phase("init + fixups",s);
     if(!S){ raws(all_w); phase("stored chunks",s);
-        if(!zstd(agp::Seg{0,(uint32_t)P.NT})) return ACEAPEX_GPU_E_NVCOMP; phase("nvCOMP zstd token frames",s);
-        if(!zstd(agp::Seg{(uint32_t)P.NT,NN})) return ACEAPEX_GPU_E_NVCOMP; phase("nvCOMP zstd literal frames",s);
+        if(!zstd(agp::Seg{0,NN})) return ACEAPEX_GPU_E_NVCOMP; phase("nvCOMP zstd frames",s);   // tokens and literals: one call (2.10)
         pieces(all_r); phase("rANS pieces",s); dna(all_d); phase("DNA unpack",s); open(all_o); phase("open DNA pack",s); }
     else {
-        for(int st=1;st<4;st++){ raws(S->raw[st]); if(!zstd(S->nv_tok[st])) return ACEAPEX_GPU_E_NVCOMP; pieces(S->rans_tok[st]); }
-        if(!zstd(S->nv_lit)) return ACEAPEX_GPU_E_NVCOMP;
+        for(int st=1;st<4;st++) raws(S->raw[st]);
+        if(!zstd(agp::Seg{0,NS})) return ACEAPEX_GPU_E_NVCOMP;          // the selected token and literal frames: one call (2.10)
+        for(int st=1;st<4;st++) pieces(S->rans_tok[st]);
         for(int q=agp::C_SEQ;q<agp::C_N;q++) pieces(S->rans_cls[q]);
         dna(S->dna); open(S->open);
         b0=S->b0; b1=S->b1; mout=T+P.temp_bytes-(uint64_t)b0*P.bs;          // window after the temp layout

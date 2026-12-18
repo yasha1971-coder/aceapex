@@ -6,6 +6,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (2.10.0)
 
+- **GPU: one nvCOMP call per region and per whole decode (ARCH-GPU-1C P2, Yakiv 18.12).** A range read decoded each run of
+  selected zstd frames (3 token streams, literals) with its own nvCOMP call; the selected frames are now packed and decoded
+  by one call, and the whole decode passes tokens and literals in one call. chr1, 4 KiB region p50, 1 MiB blocks: T4
+  9.27 -> 7.08 ms, L4 7.04 -> 5.62 ms; 64 KiB blocks (`--ra`): -0.06 ms; whole decode 3-7 % faster. Every window and
+  whole decode byte for byte (Colab, `ACEAPEX/archgpu` research logs).
 - **Region-access mode (ARCH-GPU-1C, Yakiv 18.12): `aceapex_compress_ra`, CLI `c --ra`.** The default profile with 64 KiB
   blocks, 64 KiB literal chunks and 4 KiB token chunks, so a small region read decodes about 64 KiB instead of a 1 MiB block.
   - Same format v2: 2.9.3 readers (C++ and C99) restore it.
