@@ -32,6 +32,7 @@ struct aceapex_gpu_plan {
     uint8_t* dmem = nullptr;                      // device: block table + descriptor templates
     size_t o_bo = 0, o_rans = 0, o_open = 0, o_dna = 0, o_nv = 0, o_raw = 0, o_cmap = 0, o_rkey = 0, o_okey = 0, o_wkey = 0;   // keys: windows batch
     unsigned grid = 1;                            // match kernel: resident blocks of 128 threads
+    unsigned grid_h = 1;                          // the same for k_decode_gh (the XXH3 overlap, 2.10)
     bool tile = false; unsigned grid_t = 1;       // AX_GPU_TILE (env at plan_create, plan tile_ok): k_decode_t, its resident blocks
 };
 // plan_create, last_error and version are in src/aceapex_gpu_abi.cpp (host C++, judged without CUDA:
@@ -102,6 +103,70 @@ __global__ void __launch_bounds__(32) kg_xxh_chain(const uint8_t* __restrict__ i
     for(int i=0;i<8;i++) a[i]=__shfl_sync(0xffu,acc,i);
     if(threadIdx.x==0 && axh_merge(a,len,axh_secret)!=want) e[6]=1; }
 __global__ void kg_set(uint32_t* p, uint32_t v){ *p=v; }
+// 2.10 (ARCH-GPU-2 p.2, Yakiv 18.12: overlap the XXH3 chain with the decode). The match kernel writes the XXH3 terms of each
+// block's KiB blocks right after decoding it (the block is in L2) and raises the block's flag; kg_xxh_follow, started
+// before it on a second stream, runs the chain behind the flags. Blocks are taken in order (atomicAdd), so they finish
+// nearly in order. The chain itself stays sequential (each step needs the last): the check is no faster than the chain,
+// but no longer adds to the decode (T4/L4 chr1: decode + 7.4 ms -> about max(decode, 7.4 ms)).
+template<int G>
+__global__ void k_decode_gh(const uint8_t* __restrict__ LIT, const uint8_t* __restrict__ OFF,
+                            const uint8_t* __restrict__ LEN, const uint8_t* __restrict__ CMD,
+                            const BlockOffsets* __restrict__ boffs, uint64_t orig_size, uint32_t block_size,
+                            uint8_t* __restrict__ out, uint32_t* __restrict__ blk_ctr, uint32_t blk_end, uint32_t* __restrict__ err,
+                            uint64_t* __restrict__ S, uint32_t* __restrict__ done, uint64_t nkb)
+{
+    uint32_t lane=threadIdx.x&31, lg=lane&(G-1), leader=lane&~(uint32_t)(G-1);
+    uint32_t gmask=((G==32)?0xffffffffu:((1u<<G)-1u)<<leader);
+    const bool al=((uintptr_t)out&7)==0;
+    for(;;){
+        uint32_t b=0; if(lg==0) b=atomicAdd(blk_ctr,1u); b=__shfl_sync(gmask,b,leader); if(b>=blk_end) return;
+        BlockOffsets bo=boffs[b];
+        uint64_t base=(uint64_t)b*block_size, rem=orig_size-base;
+        uint32_t dst_size=(uint32_t)(rem<(uint64_t)block_size?rem:(uint64_t)block_size);
+        decode_block<G>(LIT+bo.lit_off,OFF+bo.off_off,LEN+bo.len_off,CMD+bo.cmd_off,(uint32_t)bo.lit_sz,(uint32_t)bo.off_sz,(uint32_t)bo.len_sz,(uint32_t)bo.cmd_sz,
+                        out+base,dst_size,lg,leader,gmask,err);
+        __syncwarp(gmask);                                       // the block's bytes from every lane of the group
+        const uint64_t k0=base/AXH_BLOCK, ke=(base+dst_size)/AXH_BLOCK, k1= ke<nkb ? ke : nkb;   // block_size is a multiple of 1 KiB here
+        for(uint64_t t=k0*8+lg;t<k1*8;t+=G){ const unsigned ln=(unsigned)(t&7); const uint8_t* blk=out+(t>>3)*AXH_BLOCK;
+            S[t]= al ? axh_block_lane_w((const uint64_t*)blk,axh_k64,ln) : axh_block_lane(blk,axh_secret,ln); }
+        __syncwarp(gmask);
+        if(lg==0){ __threadfence(); atomicExch(done+b,1u); }
+    }
+}
+__global__ void __launch_bounds__(32) kg_xxh_follow(const uint8_t* __restrict__ in, uint64_t len, const uint64_t* S, uint64_t want, uint32_t* e,
+                                                    const uint32_t* done, uint32_t nblk, uint32_t per){
+    const unsigned lane=threadIdx.x&7;
+    const uint64_t nb=(len-1)/AXH_BLOCK, key=axh_k64[16+lane]; uint64_t acc=axh_init(lane), buf[AXH_PF], avail=0; uint32_t nd=0;
+    // wait until the KiB term `need` (exclusive bound) is written: the flags of the blocks are passed in order
+    auto upto=[&](uint64_t need){ while(avail<need && nd<nblk){
+            if(threadIdx.x==0){
+#ifndef AX_XXH_FOLLOW_NOWAIT   /* negative control of the overlap (Colab check only): the chain does not wait - good archives must fail */
+                while(*(volatile const uint32_t*)(done+nd)==0){
+#if __CUDA_ARCH__ >= 700
+                __nanosleep(128);
+#endif
+                }
+#endif
+            }
+            __syncwarp(0xffu); __threadfence(); nd++; { const uint64_t a2=(uint64_t)nd*per; avail= a2<nb ? a2 : nb; } } };
+    #pragma unroll
+    for(int i=0;i<AXH_PF;i++){ if((uint64_t)i<nb){ upto(i+1); buf[i]=__ldcg((const unsigned long long*)(S+8ull*i+lane)); } else buf[i]=0; }
+    uint64_t b=0;
+    for(; b+AXH_PF<=nb; b+=AXH_PF){
+        #pragma unroll
+        for(int i=0;i<AXH_PF;i++){ const uint64_t v=buf[i], nx=b+AXH_PF+i; if(nx<nb){ if(nx>=avail) upto(nx+1); buf[i]=__ldcg((const unsigned long long*)(S+8ull*nx+lane)); } acc=axh_step_k(acc,v,key); } }
+    #pragma unroll
+    for(int i=0;i<AXH_PF;i++) if(b+i<nb) acc=axh_step_k(acc,buf[i],key);
+    upto(nb+1); __syncwarp(0xffu);                     // every block, also the last partial one the tail reads
+#ifndef AX_XXH_FOLLOW_NOWAIT
+    if(threadIdx.x==0) while(nd<nblk){ while(*(volatile const uint32_t*)(done+nd)==0){} nd++; }
+#endif
+    __syncwarp(0xffu); __threadfence();
+    acc=axh_tail_lane(acc,in,len,axh_secret,lane);
+    uint64_t a[8];
+    #pragma unroll
+    for(int i=0;i<8;i++) a[i]=__shfl_sync(0xffu,acc,i);
+    if(threadIdx.x==0 && axh_merge(a,len,axh_secret)!=want) e[6]=1; }
 // ---- windows batch: the selection on the device (aceapex_gpu_decompress_windows_async)
 struct WinArgs { uint64_t cb[4], ch[4]; };
 __global__ void kw_mark(const uint64_t* off, uint32_t n, uint32_t W, uint32_t bs, uint64_t orig, uint8_t* need, uint32_t* err){
@@ -163,10 +228,11 @@ aceapex_gpu_plan* agpu_plan_build(const void* h_archive, size_t in_bytes, uint64
     int dev=0,nsm=1,maxblk=1;
     if(ok) ok = cudaGetDevice(&dev)==cudaSuccess && cudaDeviceGetAttribute(&nsm,cudaDevAttrMultiProcessorCount,dev)==cudaSuccess
              && cudaOccupancyMaxActiveBlocksPerMultiprocessor(&maxblk,k_decode_g<G>,TPB,0)==cudaSuccess;
-    int maxblk_t=1;
-    if(ok) ok = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&maxblk_t,k_decode_t,32*AXT_SLOTS,0)==cudaSuccess;
+    int maxblk_t=1, maxblk_h=1;
+    if(ok) ok = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&maxblk_t,k_decode_t,32*AXT_SLOTS,0)==cudaSuccess
+             && cudaOccupancyMaxActiveBlocksPerMultiprocessor(&maxblk_h,k_decode_gh<G>,TPB,0)==cudaSuccess;
     if(!ok){ if(pl->dmem) cudaFree(pl->dmem); delete pl; g_last=ACEAPEX_GPU_E_CUDA; return nullptr; }
-    pl->grid=(unsigned)std::max(1,nsm*maxblk); pl->grid_t=(unsigned)std::max(1,nsm*maxblk_t);
+    pl->grid=(unsigned)std::max(1,nsm*maxblk); pl->grid_t=(unsigned)std::max(1,nsm*maxblk_t); pl->grid_h=(unsigned)std::max(1,nsm*maxblk_h);
     { const char* e=ax_getenv("AX_GPU_TILE"); pl->tile = e && atoi(e) && P.tile_ok; }
     return pl;
 }
@@ -211,7 +277,8 @@ extern "C" int aceapex_gpu_decompress_windows_async(const aceapex_gpu_plan* pl, 
 extern "C" void   aceapex_gpu_plan_destroy(aceapex_gpu_plan* p){ if(p){ if(p->dmem) cudaFree(p->dmem); delete p; } }
 
 // the whole schedule; S == nullptr: every job and every block into d_out; S: the range selection into the window
-static int run(const aceapex_gpu_plan* pl, const agp::Sel* S, const uint8_t* in, uint8_t* out, uint8_t* T, int* d_status, cudaStream_t s){
+struct HashArgs { uint64_t* S; uint32_t* done; uint64_t nkb; };
+static int run(const aceapex_gpu_plan* pl, const agp::Sel* S, const uint8_t* in, uint8_t* out, uint8_t* T, int* d_status, cudaStream_t s, const HashArgs* H=nullptr){
     const agp::Plan& P=pl->P; const uint8_t* M=pl->dmem;
     uint32_t* err=(uint32_t*)(T+P.o_err);
     RansDesc* dR=(RansDesc*)(T+P.o_rans); OpenDesc* dO=(OpenDesc*)(T+P.o_open); DnaDesc* dD=(DnaDesc*)(T+P.o_dna);
@@ -270,6 +337,9 @@ static int run(const aceapex_gpu_plan* pl, const agp::Sel* S, const uint8_t* in,
     if(pl->tile){ const unsigned want_t=(unsigned)std::min<uint64_t>((uint64_t)(b1-b0)/AXT_SLOTS+1,0x7fffffffull);
         k_decode_t<<<std::max(1u,std::min(pl->grid_t,want_t)),32*AXT_SLOTS,0,s>>>(T+P.o_s[1],T+P.o_s[2],T+P.o_s[3],(const BlockOffsets*)(M+pl->o_bo),
             P.orig,P.bs,mout,ctr,b1,err+4,dO,(const uint32_t*)(M+pl->o_cmap),T+P.o_s[0],(uint32_t)P.cmap.size(),P.chunk[0],P.ssz[0]); }
+    else if(H)                                    // the whole decode with the XXH3 overlap: terms and flags from the match kernel
+    k_decode_gh<G><<<std::max(1u,std::min(pl->grid_h,want)),TPB,0,s>>>(T+P.o_s[0],T+P.o_s[1],T+P.o_s[2],T+P.o_s[3],(const BlockOffsets*)(M+pl->o_bo),
+        P.orig,P.bs,mout,ctr,b1,err+4,H->S,H->done,H->nkb);
     else
     k_decode_g<G><<<std::max(1u,std::min(pl->grid,want)),TPB,0,s>>>(T+P.o_s[0],T+P.o_s[1],T+P.o_s[2],T+P.o_s[3],(const BlockOffsets*)(M+pl->o_bo),
         P.orig,P.bs,mout,ctr,b1,err+4);           // err[4] bad blocks, err[7] step limit
@@ -287,6 +357,28 @@ extern "C" int aceapex_gpu_decompress_async(const aceapex_gpu_plan* pl, const vo
     if(pl->P.orig==0){   // the empty archive (2.9.2): nothing to decode, no byte written; the check compares the header's XXH3 of zero bytes
         const uint32_t st = (verify && pl->P.xxh!=0x2d06800538d394c2ull) ? ACEAPEX_GPU_STATUS_HASH : 0u;
         kg_set<<<1,1,0,s>>>((uint32_t*)d_status,st);
+        return cudaGetLastError()==cudaSuccess ? ACEAPEX_GPU_OK : ACEAPEX_GPU_E_CUDA; }
+    const agp::Plan& PP=pl->P; const uint64_t nkb = PP.orig>240 ? (PP.orig-1)/AXH_BLOCK : 0;
+    // the overlap needs whole KiB blocks per block and the plain match kernel (not AX_GPU_TILE); AX_GPU_XXH_SERIAL (tuning
+    // builds) keeps the serial check after the decode, to measure both
+    const char* xs=ax_getenv("AX_GPU_XXH_SERIAL");
+    if(verify && nkb && !pl->tile && PP.bs%AXH_BLOCK==0 && !(xs && atoi(xs))){
+        uint8_t* T=(uint8_t*)d_temp; uint32_t* done=(uint32_t*)(T+PP.o_done);
+        cudaEvent_t fork=nullptr, join=nullptr; cudaStream_t side=nullptr;
+        if(cudaMemsetAsync(done,0,4*(size_t)PP.nb,s)!=cudaSuccess || cudaEventCreateWithFlags(&fork,cudaEventDisableTiming)!=cudaSuccess ||
+           cudaEventCreateWithFlags(&join,cudaEventDisableTiming)!=cudaSuccess || cudaStreamCreateWithFlags(&side,cudaStreamNonBlocking)!=cudaSuccess){
+            if(fork) cudaEventDestroy(fork); if(join) cudaEventDestroy(join); if(side) cudaStreamDestroy(side); return ACEAPEX_GPU_E_CUDA; }
+        cudaEventRecord(fork,s); cudaStreamWaitEvent(side,fork,0);
+        kg_xxh_follow<<<1,8,0,side>>>((const uint8_t*)d_out,PP.orig,(const uint64_t*)(T+PP.o_hash),PP.xxh,(uint32_t*)(T+PP.o_err),done,(uint32_t)PP.nb,(uint32_t)(PP.bs/AXH_BLOCK));
+        cudaEventRecord(join,side);
+        const HashArgs H{(uint64_t*)(T+PP.o_hash),done,nkb};
+        const int r=run(pl,nullptr,(const uint8_t*)d_in,(uint8_t*)d_out,T,d_status,s,&H);
+        if(r) cudaMemsetAsync(done,1,4*(size_t)PP.nb,s);   // no match kernel ran: release the chain (its verdict is moot) - no hang on an error
+        cudaStreamWaitEvent(s,join,0);                 // the chain's verdict before the status word (also after an early error return below)
+        cudaEventDestroy(fork); cudaEventDestroy(join); cudaStreamDestroy(side);   // released once their work completes
+        if(r) return r;
+        phase("match + XXH3 (overlapped)",s);
+        kg_status<<<1,32,0,s>>>((const uint32_t*)(T+PP.o_err),d_status);
         return cudaGetLastError()==cudaSuccess ? ACEAPEX_GPU_OK : ACEAPEX_GPU_E_CUDA; }
     int r=run(pl,nullptr,(const uint8_t*)d_in,(uint8_t*)d_out,(uint8_t*)d_temp,d_status,s);
     if(r) return r;

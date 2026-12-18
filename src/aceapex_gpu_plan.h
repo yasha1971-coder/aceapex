@@ -70,7 +70,7 @@ struct Plan {
     uint64_t max_osz = 0, nv_out_total = 0, nv_temp = 0;
     /* temp layout */
     uint64_t o_s[4], o_scr, o_os, o_ends, o_nrun, o_epos, o_err, o_ctr, o_nvcp, o_nvop, o_nvcs, o_nvos, o_nvact, o_nvst, o_nvtmp,
-             o_rans, o_open, o_dna, o_hash, temp_bytes;
+             o_rans, o_open, o_dna, o_hash, o_done, temp_bytes;
 };
 static inline uint64_t key(uint32_t st, uint64_t chunk) { return ((uint64_t)st << 48) | chunk; }
 static inline uint64_t rd64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }
@@ -335,6 +335,7 @@ static inline int build(const uint8_t* a, size_t in_bytes, Plan& P, NvTempFn nvt
     P.o_rans = t; t += al(sizeof(Rans) * (P.rans.size() + 1)); P.o_open = t; t += al(sizeof(Open) * (P.open.size() + 1));
     P.o_dna = t; t += al(sizeof(Dna) * (P.dna.size() + 1));
     P.o_hash = t; t += al(64 * (P.orig > 240 ? (P.orig - 1) / 1024 : 0) + 64);   /* XXH3 block terms (verify flag) */
+    P.o_done = t; t += al(4 * (uint64_t)P.nb + 64);                               /* 2.10: per-block "terms written" flags (XXH3 overlap) */
     P.temp_bytes = t;
     /* resolve region tags into temp offsets (still relative to d_temp) */
     auto res = [&](uint64_t v) -> uint64_t { if (v == NUL) return NUL; uint64_t tag = v >> 56, o = v & ((1ull << 56) - 1);
