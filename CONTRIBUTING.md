@@ -37,6 +37,12 @@ on a line such as `PERFGUARD-ARCHIVE-CHANGES: 1, 3`. A changed archive at a list
 increases by at most 0.05% and the latest stable release restores the original bytes exactly. Remaining levels require
 the same archive SHA-256. Decompression speed and round-trip checks still apply. When the decompression A/A gap
 exceeds 5%, the summary reports noise and the archive check still runs.
+An accepted decode slowdown (a decision of the maintainer, e.g. zstd content checksums in 2.10) is declared the same way:
+the `speed-change` label and one line such as `PERFGUARD-SPEED-CHANGES: 13 D -6.5% reason=zstd-content-checksum`
+(several levels separated by `;`). A listed level passes as `DECLARED` only while its paired decode change stays within
+the declared percent plus that run's A/A gap; a larger loss, or a slowdown at an unlisted level, fails as before
+(max(3%, 2 x A/A)). The limit itself does not change. Judge: claim `head_perfguard_speed` (+ control: -3% declared for a
+-6.13% loss fails).
 
 ## License
 

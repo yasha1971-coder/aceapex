@@ -99,6 +99,8 @@ for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_x
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi; done
 # head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
 bash scripts/c99_xxh_test.sh . 2>/dev/null || true
+# head_perfguard_speed (+ control): a declared decode slowdown passes the performance guard only up to its declared percent (ZCHKD-SPEED-1)
+python3 scripts/perfguard_speed_claim.py 2>/dev/null || printf 'head_perfguard_speed\tfail\trun failed\n'
 # head_gpu_isolate (+ 2 controls): aceapex_gpu_decompress_isolated with a stand-in worker on the CPU - a hung, crashed or
 # lying worker never makes the call wait past its deadline nor gives wrong bytes (GPUSAFE-2, 2.10)
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -c src/aceapex_api.cpp -o $T/api_iso.o 2>$T/iso.err \

@@ -175,3 +175,5 @@ head_bwt_no_libbsc_control	always
 head_gpu_isolate	always
 head_gpu_isolate_control_trust	always
 head_gpu_isolate_control_timeout	always
+head_perfguard_speed	always
+head_perfguard_speed_control	always
