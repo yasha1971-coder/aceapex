@@ -105,6 +105,8 @@ for v in "" "-DAX_ZSTD_NO_CHECKSUM"; do n=head_zstd_checksum; [ -n "$v" ] && n=h
   if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/zstd_checksum scripts/zstd_checksum_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/zck.err; then
     $T/zstd_checksum 2>/dev/null || true
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/zck.err | tr '\n\t' '  ')"; fi; done
+# head_perfguard_speed (+ control): a declared decode slowdown passes the performance guard only up to its declared percent (ZCHKD-SPEED-1)
+python3 scripts/perfguard_speed_claim.py 2>/dev/null || printf 'head_perfguard_speed\tfail\trun failed\n'
 # head_gpu_isolate (+ 2 controls): aceapex_gpu_decompress_isolated with a stand-in worker on the CPU - a hung, crashed or
 # lying worker never makes the call wait past its deadline nor gives wrong bytes (GPUSAFE-2, 2.10)
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -c src/aceapex_api.cpp -o $T/api_iso.o 2>$T/iso.err \
