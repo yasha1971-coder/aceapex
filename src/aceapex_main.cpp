@@ -98,12 +98,15 @@ static thread_local size_t g_block_size = BLOCK_SIZE; // runtime adaptive, set i
 // the calling thread for one compress call and handed to the encoder's threads (AxSpawn). It only supplies encoder
 // parameters the environment could already give in tuning builds: 64 KiB blocks, 64 KiB literal chunks, 4 KiB token
 // chunks (ax_cfg). The format is unchanged; without it every byte is as before (claim head_ra_profile).
+// g_ra = 2 (aceapex_compress_ra_gpu, CLI --ra-gpu; Yakiv 18.12, ARCH-GPU-1 step 3): the same plus the open profile of v2
+// (AX_PROFILE=open: no zstd frame - the GPU reads a 4 KiB region in 0.62 ms on an L4, 0.76 ms on a T4; chr1 +4.9 %).
 static thread_local int g_ra = 0;
 static const char* ax_cfg(const char* name) {
     const char* e = ax_getenv(name);
     if (e || !g_ra) return e;
     if (!strcmp(name, "ACEAPEX_BS") || !strcmp(name, "LIT_CHUNK")) return "65536";
     if (!strcmp(name, "FSE_CHUNK")) return "4096";
+    if (!strcmp(name, "AX_PROFILE") && g_ra == 2) return "open";
     return nullptr; }
 extern thread_local int g_input_is_dna;
 extern thread_local int g_enc_level;
@@ -1434,7 +1437,7 @@ static inline size_t ax_ce_size(uint64_t e){ return (size_t)(e & (((uint64_t)1<<
 static inline bool   ax_ce_raw (uint64_t e){ return (e >> 63) != 0; }
 static inline bool   ax_ce_rans(uint64_t e){ return ((e >> 62) & 1) != 0; }
 static inline bool   ax_ce_bad (uint64_t e){ return ((e >> 48) & 0x3FFF) != 0 || (ax_ce_raw(e) && ax_ce_rans(e)); }
-static inline bool   ax_profile_open(){ const char* e=ax_getenv("AX_PROFILE"); return e && !strcmp(e,"open"); }
+static inline bool   ax_profile_open(){ const char* e=ax_cfg("AX_PROFILE"); return e && !strcmp(e,"open"); }
 static inline bool   ax_tok_rans(){ const char* e=ax_getenv("AX_TOK"); return (e && !strcmp(e,"rans")) || ax_profile_open(); }
 // zstd-free literal chunks (ax_lit_open.h, ADR-019): mode 2 open DNA pack, mode 3 open plain
 static inline bool   ax_lit_open(){ const char* e=ax_getenv("AX_LIT"); return (e && !strcmp(e,"open")) || ax_profile_open(); }
@@ -3039,11 +3042,12 @@ int main(int argc, char** argv) {
             "  %s r --in <f.aet> --out <f> --region OFFSET LENGTH   (bytes of the original)\n"
             "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n"
             "  c, t: --level N (1-9 fast, 11-14 default, 21 CM, 22 BWT; none = 12) or --profile fast|default|cm|bwt [--level k]\n"
-            "        --ra: region access (default profile only): 64 KiB blocks for fast reads of small regions, same format\n",
+            "        --ra: region access (default profile only): 64 KiB blocks for fast reads of small regions, same format\n"
+            "        --ra-gpu: --ra with the open profile (no zstd frame) for region reads on the GPU, same format\n",
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
-    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dflt=false, lvset=false, ra=false;
+    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dflt=false, lvset=false; int ra=0;
     uint64_t reg_off=0,reg_len=0;
     for(int i=2;i<argc;i++) {
         if (!strcmp(argv[i],"--in")&&i+1<argc) in=argv[++i];
@@ -3053,7 +3057,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"--max-out")&&i+1<argc) g_max_out=strtoull(argv[++i],nullptr,10);   // 2.7.1: d refuses a larger declared original
         else if (!strcmp(argv[i],"--level")&&i+1<argc) { level=atoi(argv[++i]); lvset=true; }
         else if (!strcmp(argv[i],"--fast")) { level=11; lvset=true; }
-        else if (!strcmp(argv[i],"--ra")) ra=true;   // 2.10 (ARCH-GPU-1C): aceapex_compress_ra   // the default profile's fast level (2.7.x level 1)
+        else if (!strcmp(argv[i],"--ra")) ra=1;   // 2.10 (ARCH-GPU-1C): aceapex_compress_ra
+        else if (!strcmp(argv[i],"--ra-gpu")) ra=2;   // 2.10: aceapex_compress_ra_gpu (open profile + 64 KiB blocks)   // the default profile's fast level (2.7.x level 1)
         else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"bwt")) bwt=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm, bwt)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
@@ -3066,8 +3071,8 @@ int main(int argc, char** argv) {
     else if (cm) { if (level == 0 || level == 1) level = 21; else if (level == 2) level = 23; else if (level != 21 && level != 23) { fprintf(stderr,"--profile cm has levels 1 (= 21) and 2 (= 23)\n"); return 1; } }   // 2.9.0: cm 2 = library 23 (model 4)
     else if (bwt) { if (level == 0 || level == 1) level = 22; else if (level != 22) { fprintf(stderr,"--profile bwt has level 1 only\n"); return 1; } }   // BWT (2.8.0) = library level 22
     level = ax_level_internal(level);   // the encoders keep the 2.7.x numbers (0 -> 2.7.x level 2 = library 12)
-    if (ra) { if (ax_fast_level(level) || ax_cm_level(level) || ax_bwt_level(level)) { fprintf(stderr,"--ra: default profile levels only (11-14)\n"); return 1; }
-              g_ra = 1; }   // this thread and the encoder threads it starts (AxSpawn)
+    if (ra) { if (ax_fast_level(level) || ax_cm_level(level) || ax_bwt_level(level)) { fprintf(stderr,"--ra / --ra-gpu: default profile levels only (11-14)\n"); return 1; }
+              g_ra = ra; }   // this thread and the encoder threads it starts (AxSpawn)
     if (!in) { fprintf(stderr,"--in required\n"); return 1; }
 #ifndef _WIN32
     if ((!strcmp(cmd,"c") || !strcmp(cmd,"d")) && ax_cli_stdin(in)) return 1;

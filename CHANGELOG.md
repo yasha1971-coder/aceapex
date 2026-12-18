@@ -6,6 +6,12 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (2.10.0)
 
+- **GPU region mode (ARCH-GPU-1D, Yakiv 18.12): `aceapex_compress_ra_gpu`, CLI `c --ra-gpu`.** `--ra` with the open profile of
+  v2 (no zstd frame, own GPU kernels).
+  - Same format: 2.9.3 readers (C++, C99) restore it; default bytes of every level unchanged.
+  - chr1: 62 364 802 B (+4.84 % against level 12); 4 KiB GPU region p50 0.62 ms on an L4, 0.76 ms on a T4 (zstd `--ra`:
+    1.22 / 2.17 ms); whole decode on an L4 without the check 41 GB/s.
+  - Claims `head_ra_profile` and `head_ra_c99` cover both modes.
 - **GPU: one nvCOMP call per region and per whole decode (ARCH-GPU-1C P2, Yakiv 18.12).** A range read decoded each run of
   selected zstd frames (3 token streams, literals) with its own nvCOMP call; the selected frames are now packed and decoded
   by one call, and the whole decode passes tokens and literals in one call. chr1, 4 KiB region p50, 1 MiB blocks: T4
