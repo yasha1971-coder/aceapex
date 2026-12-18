@@ -125,6 +125,9 @@ int64_t aceapex_decompress_ranges(
    block (chr1: 4 KiB read p50 443 -> 49 us on one core, archive +0.43 %). Same format: every reader of the default
    profile reads it. Other levels: ACEAPEX_ERR_DATA. CLI: c --ra. */
 int64_t aceapex_compress_ra(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
+/* 2.10: aceapex_compress_ra with the open profile of v2 (no zstd frame; its own GPU kernels): GPU region reads without
+   nvCOMP - 4 KiB p50 0.62 ms on an L4, 0.76 ms on a T4 (chr1, archive +4.9 % against level 12). Same format. CLI: c --ra-gpu. */
+int64_t aceapex_compress_ra_gpu(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
 
 /* Bound for output buffer */
 size_t aceapex_compress_bound(size_t src_size);
