@@ -99,6 +99,11 @@ for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_x
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi; done
 # head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
 bash scripts/c99_xxh_test.sh . 2>/dev/null || true
+# head_fastq_roundtrip, head_fastq_reject (+ control): the FASTQ record-block profile, header version 6 (FQPROF-1)
+for v in "" "-DAX_FASTQ_NO_CHECKSUM"; do n=head_fastq_roundtrip; [ -n "$v" ] && n=head_fastq_reject_control
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/fq_test scripts/fastq_profile_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/fq.err; then
+    timeout 600 $T/fq_test 2>/dev/null || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/fq.err | tr '\n\t' '  ')"; fi; done
 # head_ra_profile (+ control): aceapex_compress_ra - the default profile with 64 KiB blocks, same format, default bytes untouched
 # (2.10, ARCH-GPU-1C); head_ra_c99: the C99 decoder (axdec above) reads those archives byte for byte
 for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profile_control

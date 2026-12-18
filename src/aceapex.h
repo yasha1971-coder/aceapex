@@ -125,6 +125,11 @@ int64_t aceapex_decompress_ranges(
    block (chr1: 4 KiB read p50 443 -> 49 us on one core, archive +0.43 %). Same format: every reader of the default
    profile reads it. Other levels: ACEAPEX_ERR_DATA. CLI: c --ra. */
 int64_t aceapex_compress_ra(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
+/* FQPROF-1 (planned 2.11): the FASTQ record-block profile, header version 6 (docs/FORMAT_FASTQ.md): blocks of about 32 KiB
+   made of whole records, five zstd frames per block (names, sequences, plus lines, qualities, lengths); what does not
+   parse as FASTQ is stored in raw blocks, so any input round-trips. Read by aceapex_decompress*, region, ranges and
+   stream; older readers refuse version 6. aceapex_compress_bound(n) bounds the archive. CLI: c --profile fastq. */
+int64_t aceapex_compress_fastq(const void* src, size_t src_size, void* dst, size_t dst_capacity, int threads);
 /* 2.10: aceapex_compress_ra with the open profile of v2 (no zstd frame; its own GPU kernels): GPU region reads without
    nvCOMP - 4 KiB p50 0.62 ms on an L4, 0.76 ms on a T4 (chr1, archive +4.9 % against level 12). Same format. CLI: c --ra-gpu. */
 int64_t aceapex_compress_ra_gpu(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
