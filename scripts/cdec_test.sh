@@ -105,8 +105,8 @@ for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profi
   if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING $v -Isrc -o $T/ra_test scripts/ra_profile_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/ra.err; then
     mkdir -p $T/ra; $T/ra_test $T/ra 2>/dev/null || true
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/ra.err | tr '\n\t' '  ')"; fi; done
-ok=0; for k in dna txt; do env -i PATH="$PATH" $T/axdec $T/ra/ra_$k.aet $T/ra/ra_$k.out >/dev/null 2>&1 && cmp -s $T/ra/ra_$k.out $T/ra/ra_$k.raw && ok=$((ok+1)); done
-[ $ok = 2 ] && r=pass || r=fail; printf 'head_ra_c99\t%s\tC99 axdec (XXH3 checked) restores %d/2 aceapex_compress_ra archives (DNA, text, 64 KiB blocks) byte for byte\n' "$r" $ok
+ok=0; for k in dna txt dna-gpu txt-gpu; do env -i PATH="$PATH" $T/axdec $T/ra/ra_$k.aet $T/ra/ra_$k.out >/dev/null 2>&1 && cmp -s $T/ra/ra_$k.out $T/ra/ra_$k.raw && ok=$((ok+1)); done
+[ $ok = 4 ] && r=pass || r=fail; printf 'head_ra_c99\t%s\tC99 axdec (XXH3 checked) restores %d/4 aceapex_compress_ra and _ra_gpu archives (DNA, text, 64 KiB blocks) byte for byte\n' "$r" $ok
 # head_zstd_checksum (+ control): the writer's zstd frames carry their content checksum - a damaged literal/offset frame is refused
 # by aceapex_decompress without XXH3, levels 11-14, text and DNA (2.10, ZCHKD-210); control = the 2.9 frames, silent damage
 for v in "" "-DAX_ZSTD_NO_CHECKSUM"; do n=head_zstd_checksum; [ -n "$v" ] && n=head_zstd_checksum_control
