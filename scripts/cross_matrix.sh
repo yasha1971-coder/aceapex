@@ -71,7 +71,7 @@ for T in $TARGETS; do
   [ $ok = $n ] && r=pass || r=fail; say $T slice $r "$ok/$n (C99 + CLI, fixtures of every libzstd line)"
   # det: chain encoder, interactive profile == fixture of this libzstd line
   if [ -f $F/chr1_4MiB.zstd-$ZV.aet ]; then
-    X AX_ENC=chain ACEAPEX_BS=16384 LIT_CHUNK=65536 FSE_CHUNK=4096 ${RUN:+$RUN} $D/aceapex c --in $SLICE --out $D/re.aet --threads 2 >/dev/null 2>&1
+    X AX_ENC=chain AX_ZSTD_CHECKSUM=0 ACEAPEX_BS=16384 LIT_CHUNK=65536 FSE_CHUNK=4096 ${RUN:+$RUN} $D/aceapex c --in $SLICE --out $D/re.aet --threads 2 >/dev/null 2>&1
     cmp -s $D/re.aet $F/chr1_4MiB.zstd-$ZV.aet && r=pass || r=fail; say $T det $r "chain re-encode == chr1_4MiB.zstd-$ZV.aet"
   else say $T det declared "no fixture for libzstd $ZV"; fi
   # l1: default encoder bytes == x86-64 of this tree, default and open profile (reference built above as x86_64)

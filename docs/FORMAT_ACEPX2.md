@@ -293,10 +293,12 @@ does not depend on either.
 ## 5. Integrity
 
 `xxhash` is the XXH3-64 of the whole original input and lets a full decode be verified.
-It does not cover a region read; the per-chunk zstd frames carry their own checksums
-only if the writer enabled them (the reference writer does not), so a region reader's
-guarantees are: every frame decoded to exactly the expected length, every bound above
-held. An input that breaks a rule of this document (§8) MUST produce an error, never bytes. A damage that breaks no rule
+It does not cover a region read. The per-chunk zstd frames carry their own content checksum (XXH64, zstd's
+`Content_Checksum_flag`) only if the writer enabled it: the reference writer does since 2.10 for every zstd frame it makes
+(archives of 2.9 and earlier have none; both read the same, the flag is per frame). A reader whose zstd decoder checks it
+(libzstd does; nvCOMP 5.x does not) refuses a damaged frame even in a region read. Chunks that are not zstd frames (raw,
+rANS, the fast and CM profiles) have no such check. Beyond that a region reader's guarantees are: every frame decoded to
+exactly the expected length, every bound above held. An input that breaks a rule of this document (§8) MUST produce an error, never bytes. A damage that breaks no rule
 (a changed literal byte inside a raw chunk, a flipped bit inside a zstd block) decodes to the declared size with other
 bytes; only `xxhash` sees it. A reader that offers a whole decode SHOULD offer it with this check - the reference library:
 `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3` (C++ and C99, 2.6.7), the streaming decoder with
