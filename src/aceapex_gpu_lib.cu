@@ -111,31 +111,34 @@ __global__ void kg_set(uint32_t* p, uint32_t v){ *p=v; }
 // streams may share a hardware queue, the match kernel then waits behind the spinning chain (Colab 18.12).
 // The chain itself stays sequential (each step needs the last): the check costs no less than the chain, but runs during
 // the decode instead of after it.
+// wait for block nd's flag (lane 0 spins, the warp then reads what that block wrote)
+__device__ __forceinline__ void axh_wait(const uint32_t* done, uint32_t nd, unsigned lane){
+#ifndef AX_XXH_FOLLOW_NOWAIT   /* negative control (Colab check only): the chain does not wait - good archives must fail */
+    if(lane==0) while(*(volatile const uint32_t*)(done+nd)==0){
+#if __CUDA_ARCH__ >= 700
+        __nanosleep(64);
+#endif
+    }
+#endif
+    __syncwarp(0xffu); __threadfence(); }
+// pass flags until term `need` (exclusive) is written; avail / nd stay in registers (a lambda capturing them by reference
+// put them in local memory: the chain ran about 5x slower, Colab T4 18.12)
+#define AXH_UPTO(need) do { while(avail<(need) && nd<nblk){ axh_wait(done,nd,lane); nd++; const uint64_t a2_=(uint64_t)nd*per; avail= a2_<nb ? a2_ : nb; } } while(0)
 __device__ static void axh_follow(const uint8_t* __restrict__ in, uint64_t len, const uint64_t* S, uint64_t want, uint32_t* e,
                                   const uint32_t* done, uint32_t nblk, uint32_t per){
     const unsigned lane=threadIdx.x&7;
     const uint64_t nb=(len-1)/AXH_BLOCK, key=axh_k64[16+lane]; uint64_t acc=axh_init(lane), buf[AXH_PF], avail=0; uint32_t nd=0;
-    auto upto=[&](uint64_t need){ while(avail<need && nd<nblk){
-            if(lane==0){
-#ifndef AX_XXH_FOLLOW_NOWAIT   /* negative control (Colab check only): the chain does not wait - good archives must fail */
-                while(*(volatile const uint32_t*)(done+nd)==0){
-#if __CUDA_ARCH__ >= 700
-                    __nanosleep(128);
-#endif
-                }
-#endif
-            }
-            __syncwarp(0xffu); __threadfence(); nd++; { const uint64_t a2=(uint64_t)nd*per; avail= a2<nb ? a2 : nb; } } };
+    AXH_UPTO(AXH_PF < nb ? (uint64_t)AXH_PF : nb);
     #pragma unroll
-    for(int i=0;i<AXH_PF;i++){ if((uint64_t)i<nb){ upto(i+1); buf[i]=__ldcg((const unsigned long long*)(S+8ull*i+lane)); } else buf[i]=0; }
+    for(int i=0;i<AXH_PF;i++) buf[i] = (uint64_t)i<nb ? __ldcg((const unsigned long long*)(S+8ull*i+lane)) : 0;
     uint64_t b=0;
     for(; b+AXH_PF<=nb; b+=AXH_PF){
+        { const uint64_t need=b+2*AXH_PF; AXH_UPTO(need<nb ? need : nb); }   // the next 32 terms, one check per 32 steps
         #pragma unroll
-        for(int i=0;i<AXH_PF;i++){ const uint64_t v=buf[i], nx=b+AXH_PF+i; if(nx<nb){ if(nx>=avail) upto(nx+1); buf[i]=__ldcg((const unsigned long long*)(S+8ull*nx+lane)); } acc=axh_step_k(acc,v,key); } }
+        for(int i=0;i<AXH_PF;i++){ const uint64_t v=buf[i], nx=b+AXH_PF+i; buf[i] = nx<nb ? __ldcg((const unsigned long long*)(S+8ull*nx+lane)) : 0; acc=axh_step_k(acc,v,key); } }
     #pragma unroll
     for(int i=0;i<AXH_PF;i++) if(b+i<nb) acc=axh_step_k(acc,buf[i],key);
-    upto(~0ull);                                       // every block, also the last partial one the tail reads
-    __syncwarp(0xffu); __threadfence();
+    AXH_UPTO(~0ull);                                   // every block, also the last partial one the tail reads
     acc=axh_tail_lane(acc,in,len,axh_secret,lane);
     uint64_t a[8];
     #pragma unroll
