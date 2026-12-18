@@ -99,6 +99,14 @@ for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_x
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi; done
 # head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
 bash scripts/c99_xxh_test.sh . 2>/dev/null || true
+# head_ra_profile (+ control): aceapex_compress_ra - the default profile with 64 KiB blocks, same format, default bytes untouched
+# (2.10, ARCH-GPU-1C); head_ra_c99: the C99 decoder (axdec above) reads those archives byte for byte
+for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profile_control
+  if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING $v -Isrc -o $T/ra_test scripts/ra_profile_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/ra.err; then
+    mkdir -p $T/ra; $T/ra_test $T/ra 2>/dev/null || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/ra.err | tr '\n\t' '  ')"; fi; done
+ok=0; for k in dna txt; do env -i PATH="$PATH" $T/axdec $T/ra/ra_$k.aet $T/ra/ra_$k.out >/dev/null 2>&1 && cmp -s $T/ra/ra_$k.out $T/ra/ra_$k.raw && ok=$((ok+1)); done
+[ $ok = 2 ] && r=pass || r=fail; printf 'head_ra_c99\t%s\tC99 axdec (XXH3 checked) restores %d/2 aceapex_compress_ra archives (DNA, text, 64 KiB blocks) byte for byte\n' "$r" $ok
 # head_zstd_checksum (+ control): the writer's zstd frames carry their content checksum - a damaged literal/offset frame is refused
 # by aceapex_decompress without XXH3, levels 11-14, text and DNA (2.10, ZCHKD-210); control = the 2.9 frames, silent damage
 for v in "" "-DAX_ZSTD_NO_CHECKSUM"; do n=head_zstd_checksum; [ -n "$v" ] && n=head_zstd_checksum_control
