@@ -102,8 +102,12 @@ bash scripts/c99_xxh_test.sh . 2>/dev/null || true
 # head_fastq_roundtrip, head_fastq_reject (+ control): the FASTQ record-block profile, header version 6 (FQPROF-1)
 for v in "" "-DAX_FASTQ_NO_CHECKSUM"; do n=head_fastq_roundtrip; [ -n "$v" ] && n=head_fastq_reject_control
   if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/fq_test scripts/fastq_profile_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/fq.err; then
-    timeout 600 $T/fq_test 2>/dev/null || true
+    mkdir -p $T/fq; if [ -z "$v" ]; then timeout 600 $T/fq_test $T/fq 2>/dev/null || true; else timeout 600 $T/fq_test 2>/dev/null || true; fi
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/fq.err | tr '\n\t' '  ')"; fi; done
+# head_fastq_c99: the C99 decoder reads the FASTQ profile (FQPROF-1 gate 5) - the archives the C++ claim wrote
+if ${CC:-gcc} -std=c99 -O2 -Ic -o $T/fq_c99 scripts/fastq_c99_test.c c/aceapex_decode.c -lzstd 2>$T/fqc.err; then
+  timeout 600 $T/fq_c99 $T/fq reads2M one longread crlf plusname noplus nofinallf emptyseq text onebyte 2>/dev/null || true
+else printf 'head_fastq_c99\tfail\tbuild failed: %s\n' "$(head -c 150 $T/fqc.err | tr '\n\t' '  ')"; fi
 # head_ra_profile (+ control): aceapex_compress_ra - the default profile with 64 KiB blocks, same format, default bytes untouched
 # (2.10, ARCH-GPU-1C); head_ra_c99: the C99 decoder (axdec above) reads those archives byte for byte
 for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profile_control

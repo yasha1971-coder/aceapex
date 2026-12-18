@@ -1,7 +1,9 @@
 /* aceapex_decode.c - standalone C99 decoder for ACEPX2 archives. See aceapex_decode.h.
  *
  * Header version 3 (the FAST profile, 2.4.0) is read through ax_fast.h: header, u64 block table, independent
- * token blocks, no entropy streams; docs/FORMAT_FAST.md. Below: header version 2, the four-stream layout.
+ * token blocks, no entropy streams; docs/FORMAT_FAST.md. Header version 6 (the FASTQ record-block profile, FQPROF-1):
+ * blocks of whole records, five zstd frames each (docs/FORMAT_FASTQ.md; fq_* below). Below: header version 2, the
+ * four-stream layout.
  *
  * Archive layout (all little-endian, packed):
  *   Empty input = one AetHeader: num_blocks 0, orig_size 0, stream sizes 0, block_size nonzero.
@@ -41,6 +43,8 @@ typedef struct {
     uint64_t orig; uint32_t bs, nb; const uint8_t* bo;   /* table bytes, 4-aligned: read via memcpy */
     const uint8_t *zl, *zo, *zn, *zc; uint64_t zls, zos, zns, zcs;
     int fast; axf_arc_t fa;                               /* header version 3: the FAST profile, no streams */
+    int fq; uint32_t maxb; uint64_t *R, *P; const uint8_t *ftab, *pay;   /* header version 6 (FQPROF-1): prefix sums of raw and
+                                                                         stored block sizes (nb + 1 each, malloc'd: arc_free) */
 } Arc;
 static uint64_t rd64(const uint8_t* p){ uint64_t v; memcpy(&v,p,8); return v; }
 static uint32_t rd32(const uint8_t* p){ uint32_t v; memcpy(&v,p,4); return v; }
@@ -57,10 +61,37 @@ static int zdec(ZSTD_DCtx* x, void* d, size_t raw, const void* s, size_t n){
 #ifndef ACEAPEX_MAX_BLOCK
 #define ACEAPEX_MAX_BLOCK ((uint64_t)64 << 20)
 #endif
+/* ---- header version 6: the FASTQ record-block profile (FQPROF-1, docs/FORMAT_FASTQ.md) ---------------------------- */
+/* CRC-32C (Castagnoli, reflected 0x82F63B78; "123456789" -> 0xE3069283), bitwise: the header and table only */
+static uint32_t fq_crc32c(const uint8_t* p, size_t n){
+    uint32_t c=0xFFFFFFFFu; while(n--){ c^=*p++; for(int k=0;k<8;k++) c=(c>>1)^(0x82F63B78u&(0u-(c&1u))); } return ~c; }
+static void arc_free(Arc* a){ free(a->R); free(a->P); a->R=a->P=0; }
+static int open_fq(const uint8_t* p, size_t n, Arc* a){
+    uint8_t h[68]; memcpy(h,p,68); memset(h+48,0,4);
+    if(fq_crc32c(h,68)!=rd32(p+48)) return ACEAPEX_ERR_DATA;
+    a->orig=rd64(p+12); a->bs=rd32(p+20); a->nb=rd32(p+24); a->maxb=rd32(p+40);
+    const uint64_t payload=rd64(p+52);
+    if(!a->orig || a->bs<4096 || a->bs>(1u<<24) || !a->nb || rd32(p+36)!=4) return ACEAPEX_ERR_DATA;
+    if(!a->maxb || a->maxb>(1u<<26) || rd64(p+60)!=0 || (uint64_t)a->nb>a->orig) return ACEAPEX_ERR_DATA;
+    const uint64_t head=68+8*(uint64_t)a->nb;   /* nb <= orig and the table must fit: no allocation beyond the input below */
+    if(head>n || payload!=(uint64_t)n-head || payload<a->nb) return ACEAPEX_ERR_DATA;
+    a->ftab=p+68; a->pay=p+head;
+    if(fq_crc32c(a->ftab,8*(size_t)a->nb)!=rd32(p+44)) return ACEAPEX_ERR_DATA;
+    a->R=(uint64_t*)malloc(((size_t)a->nb+1)*8); a->P=(uint64_t*)malloc(((size_t)a->nb+1)*8);
+    if(!a->R || !a->P){ arc_free(a); return ACEAPEX_ERR_MEMORY; }
+    a->R[0]=0; a->P[0]=0;
+    for(uint32_t b=0;b<a->nb;b++){ const uint32_t rs=rd32(a->ftab+8*(size_t)b), ss=rd32(a->ftab+8*(size_t)b+4);
+        if(!rs || rs>a->maxb || !ss || rs>a->orig-a->R[b] || ss>payload-a->P[b]){ arc_free(a); return ACEAPEX_ERR_DATA; }
+        a->R[b+1]=a->R[b]+rs; a->P[b+1]=a->P[b]+ss; }
+    if(a->R[a->nb]!=a->orig || a->P[a->nb]!=payload){ arc_free(a); return ACEAPEX_ERR_DATA; }
+    a->fq=1; return ACEAPEX_OK;
+}
 static int open_arc(const void* src, size_t n, Arc* a){
     const uint8_t* p=(const uint8_t*)src;
+    a->fq=0; a->R=a->P=0;
     if(!src || n<68 || memcmp(p,"ACEPX2\0\0",8)) return ACEAPEX_ERR_DATA;
     a->fast=0;
+    if(rd32(p+8)==6) return open_fq(p,n,a);
     if(rd32(p+8)==AXF_VERSION){ /* FAST profile: header + block table + blocks; validated by axf_open */
         if(axf_open(p,n,&a->fa)) return ACEAPEX_ERR_DATA;
         a->fast=1; a->orig=a->fa.orig; a->bs=a->fa.bs; a->nb=a->fa.nb; a->bo=0;
@@ -358,13 +389,15 @@ static int decode_block(uint8_t* dst, size_t dsz, const uint8_t* lit, size_t ls,
 }
 
 /* ---- a decoder over the four cursors -------------------------------------------- */
-typedef struct { Arc a; Cur l,o,n,c; } Dec;
+typedef struct { Arc a; Cur l,o,n,c; uint8_t* fs[5]; size_t fcap[5]; ZSTD_DCtx* fdc; } Dec;   /* fs, fcap, fdc: version 6 */
 static int dec_open(Dec* d, const void* src, size_t n, int index){
+    memset(d->fs,0,sizeof d->fs); memset(d->fcap,0,sizeof d->fcap); d->fdc=0;
     /* cursors zeroed first: every caller runs dec_close on failure (2.6.4; until 2.6.3 a header the decoder refused left
        them uninitialised and dec_close freed stack bytes) */
     memset(&d->l,0,sizeof(Cur)); memset(&d->o,0,sizeof(Cur)); memset(&d->n,0,sizeof(Cur)); memset(&d->c,0,sizeof(Cur));
     int r=open_arc(src,n,&d->a); if(r) return r;
     if(d->a.fast) return ACEAPEX_OK;                      /* no stream cursors in the FAST profile */
+    if(d->a.fq) return ax_lz_mem_ok((uint64_t)d->a.maxb+64) ? ACEAPEX_OK : ACEAPEX_ERR_DATA;   /* version 6: no cursors either */
     if((r=cur_open(&d->l,d->a.zl,(size_t)d->a.zls,1,index))) return r;
     if((r=cur_open(&d->o,d->a.zo,(size_t)d->a.zos,0,index))) return r;
     if((r=cur_open(&d->n,d->a.zn,(size_t)d->a.zns,0,index))) return r;
@@ -377,12 +410,64 @@ static int dec_open(Dec* d, const void* src, size_t n, int index){
     if(!ax_lz_mem_ok((uint64_t)(d->a.orig<d->a.bs?d->a.orig:d->a.bs)+64)) return ACEAPEX_ERR_DATA;   /* LZ-TINY-1: the block buffer */
     return ACEAPEX_OK;
 }
-static void dec_close(Dec* d){ cur_close(&d->l); cur_close(&d->o); cur_close(&d->n); cur_close(&d->c); }
+static void dec_close(Dec* d){ cur_close(&d->l); cur_close(&d->o); cur_close(&d->n); cur_close(&d->c);
+    for(int k=0;k<5;k++){ free(d->fs[k]); d->fs[k]=0; } if(d->fdc){ ZSTD_freeDCtx(d->fdc); d->fdc=0; } arc_free(&d->a); }
 static size_t block_size_of(const Dec* d, size_t b){
+    if(d->a.fq) return b<d->a.nb ? (size_t)(d->a.R[b+1]-d->a.R[b]) : 0;
     uint64_t st=(uint64_t)b*d->a.bs; return (size_t)(st>=d->a.orig?0:(d->a.orig-st<d->a.bs?d->a.orig-st:d->a.bs)); }
+/* where block b starts in the original, and the block holding byte pos (pos < orig): fixed blocks, or (version 6) the prefix sums */
+static uint64_t blk_start(const Dec* d, size_t b){ return d->a.fq ? d->a.R[b] : (uint64_t)b*d->a.bs; }
+static size_t blk_index(const Dec* d, uint64_t pos){
+    if(!d->a.fq) return (size_t)(pos/d->a.bs);
+    size_t lo=0, hi=d->a.nb; while(hi-lo>1){ const size_t m=lo+(hi-lo)/2; if(d->a.R[m]<=pos) lo=m; else hi=m; } return lo; }
+/* version 6: one zstd frame of exactly want bytes (the frame alone fills its z bytes, declares want) */
+static int fq_unframe(ZSTD_DCtx* x, const uint8_t* f, size_t z, uint8_t* dst, size_t want){
+    if(!ax_zframes_ok(f,z) || ZSTD_findFrameCompressedSize(f,z)!=z) return 0;
+    const unsigned long long cs=ZSTD_getFrameContentSize(f,z);
+    if(cs==ZSTD_CONTENTSIZE_UNKNOWN || cs==ZSTD_CONTENTSIZE_ERROR || cs!=(unsigned long long)want) return 0;
+    const size_t r=ZSTD_decompressDCtx(x,dst,want,f,z); return !ZSTD_isError(r) && r==want; }
+static uint64_t fq_fsize(const uint8_t* f, size_t z){
+    if(!z) return 0;
+    if(!ax_zframes_ok(f,z) || ZSTD_findFrameCompressedSize(f,z)!=z) return ~(uint64_t)0;
+    const unsigned long long cs=ZSTD_getFrameContentSize(f,z);
+    return (cs==ZSTD_CONTENTSIZE_UNKNOWN || cs==ZSTD_CONTENTSIZE_ERROR) ? ~(uint64_t)0 : (uint64_t)cs; }
+/* version 6: block b -> exactly its raw size at dst (FORMAT_FASTQ 2, refusals 4) */
+static int fq_dec_block(Dec* d, size_t b, uint8_t* dst){
+    const uint8_t* blk=d->a.pay+d->a.P[b]; const size_t len=(size_t)(d->a.P[b+1]-d->a.P[b]); const uint32_t rs=(uint32_t)(d->a.R[b+1]-d->a.R[b]);
+    if(!d->fdc){ d->fdc=ZSTD_createDCtx(); if(!d->fdc) return ACEAPEX_ERR_MEMORY; }
+    if(blk[0]==1) return fq_unframe(d->fdc,blk+1,len-1,dst,rs) ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
+    if(blk[0]!=0 || len<25) return ACEAPEX_ERR_DATA;
+    const uint32_t nrec=rd32(blk+1); uint32_t z[5]; uint64_t sum=25, dsz[5];
+    for(int k=0;k<5;k++){ z[k]=rd32(blk+5+4*k); sum+=z[k]; }
+    if(!nrec || nrec>rs/6 || sum!=len) return ACEAPEX_ERR_DATA;
+    { const uint64_t bound[5]={rs,rs,rs,rs,4ull*nrec}; const uint8_t* f=blk+25;
+      for(int k=0;k<5;k++){ dsz[k]=fq_fsize(f,z[k]); if(dsz[k]>bound[k]) return ACEAPEX_ERR_DATA; f+=z[k]; } }
+    if(dsz[1]!=dsz[3]) return ACEAPEX_ERR_DATA;
+    { const uint8_t* f=blk+25;
+      for(int k=0;k<5;k++){
+          if(d->fcap[k]<dsz[k]+1){ uint8_t* nb=(uint8_t*)realloc(d->fs[k],(size_t)dsz[k]+1); if(!nb) return ACEAPEX_ERR_MEMORY; d->fs[k]=nb; d->fcap[k]=(size_t)dsz[k]+1; }
+          if(z[k] && !fq_unframe(d->fdc,f,z[k],d->fs[k],(size_t)dsz[k])) return ACEAPEX_ERR_DATA;
+          f+=z[k]; } }
+    const uint8_t *nm=d->fs[0], *sq=d->fs[1], *pl=d->fs[2], *ql=d->fs[3], *ln=d->fs[4];
+    const uint8_t *nme=nm+dsz[0], *ple=pl+dsz[2], *lne=ln+dsz[4]; uint64_t sqo=0; uint8_t* o=dst; uint8_t* const oe=dst+rs;
+    for(uint32_t r=0;r<nrec;r++){
+        uint32_t L=0; int sh=0;
+        for(;;){ if(ln>=lne || sh>21) return ACEAPEX_ERR_DATA; const uint8_t c=*ln++; L|=(uint32_t)(c&0x7f)<<sh; if(!(c&0x80)) break; sh+=7; }
+        if(L>=(1u<<26) || L>dsz[1]-sqo) return ACEAPEX_ERR_DATA;
+        const uint8_t* ne=(const uint8_t*)memchr(nm,'\n',(size_t)(nme-nm)); if(!ne) return ACEAPEX_ERR_DATA;
+        const uint8_t* pe=(const uint8_t*)memchr(pl,'\n',(size_t)(ple-pl)); if(!pe) return ACEAPEX_ERR_DATA;
+        const size_t a1=(size_t)(ne-nm), a3=(size_t)(pe-pl);
+        const uint64_t need=1+(uint64_t)a1+1+L+1+1+(uint64_t)a3+1+L+1;
+        if(need>(uint64_t)(oe-o)) return ACEAPEX_ERR_DATA;
+        *o++='@'; memcpy(o,nm,a1); o+=a1; *o++='\n'; memcpy(o,sq+sqo,L); o+=L; *o++='\n';
+        *o++='+'; memcpy(o,pl,a3); o+=a3; *o++='\n'; memcpy(o,ql+sqo,L); o+=L; *o++='\n';
+        nm=ne+1; pl=pe+1; sqo+=L; }
+    return (ln==lne && nm==nme && pl==ple && sqo==dsz[1] && o==oe) ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
+}
 static int dec_block(Dec* d, size_t b, uint8_t* dst){
     if(b>=d->a.nb) return ACEAPEX_ERR_DATA;
     if(d->a.fast) return axf_dec_block_of(&d->a.fa,(uint32_t)b,dst) ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
+    if(d->a.fq) return fq_dec_block(d,b,dst);
     BO bov=bo_at(d->a.bo,b); const BO* bo=&bov; size_t sz=block_size_of(d,b); int err=0;
     { const uint64_t tmax=4*(uint64_t)d->a.bs+4096;   /* a block's token slices: at most 4 x block_size + 4 KiB (2.6.4, FORMAT_ACEPX2.md) */
       if(bo->off_sz>tmax || bo->len_sz>tmax || bo->cmd_sz>tmax) return ACEAPEX_ERR_DATA; }
@@ -395,14 +480,14 @@ static int dec_block(Dec* d, size_t b, uint8_t* dst){
 }
 
 /* ---- public API ------------------------------------------------------------------- */
-int64_t aceapex_decoded_size(const void* src, size_t n){ Arc a; int r=open_arc(src,n,&a); return r?r:(int64_t)a.orig; }
+int64_t aceapex_decoded_size(const void* src, size_t n){ Arc a; int r=open_arc(src,n,&a); arc_free(&a); return r?r:(int64_t)a.orig; }
 
 /* the whole decode; with st, each block's output is added to the XXH3 state right after it is decoded, while it is still in
    cache (2.9.3, XXHD-293). One loop for both entry points. */
 static int64_t dec_whole(const void* src, size_t n, void* dst, size_t cap, XXH3_state_t* st){
     Dec d; int r=dec_open(&d,src,n,1); if(r){ dec_close(&d); return r; }
     if(cap<d.a.orig){ dec_close(&d); return ACEAPEX_ERR_BUFFER; }
-    for(size_t b=0;b<d.a.nb && !r;b++){ uint8_t* o=(uint8_t*)dst+(size_t)b*d.a.bs; r=dec_block(&d,b,o);
+    for(size_t b=0;b<d.a.nb && !r;b++){ uint8_t* o=(uint8_t*)dst+(size_t)blk_start(&d,b); r=dec_block(&d,b,o);
         if(st && !r) ax_xxh3_update(st,o,block_size_of(&d,b)); }
     dec_close(&d); return r?r:(int64_t)d.a.orig;
 }
@@ -430,7 +515,7 @@ int64_t aceapex_decompress_ex(const void* src, size_t n, void* dst, size_t cap, 
 /* ranges are served from a block cache: each distinct block decoded once */
 typedef struct { size_t b; uint8_t* buf; } Cached;
 /* a block never holds more than the original: the buffer is min(bs, orig) (2.6.4: was bs, up to 4 GiB for any archive) */
-static size_t blk_cap(const Dec* d){ return (size_t)(d->a.orig<d->a.bs?d->a.orig:d->a.bs); }
+static size_t blk_cap(const Dec* d){ const uint64_t m = d->a.fq ? d->a.maxb : d->a.bs; return (size_t)(d->a.orig<m?d->a.orig:m); }
 static int64_t serve(Dec* d, aceapex_range_t* rg, size_t count){
     uint8_t* blk=(uint8_t*)malloc(blk_cap(d)+64); if(!blk) return ACEAPEX_ERR_MEMORY;
     size_t cur=(size_t)-1; int64_t okn=0;
@@ -452,9 +537,9 @@ static int64_t serve(Dec* d, aceapex_range_t* rg, size_t count){
         if(!r->dst || r->offset>d->a.orig || r->length>d->a.orig-r->offset){ r->written=ACEAPEX_ERR_DATA; continue; }
         uint64_t pos=r->offset, end=r->offset+r->length; uint8_t* out=(uint8_t*)r->dst; int64_t st=ACEAPEX_OK;
         while(pos<end){
-            size_t b=(size_t)(pos/d->a.bs);
+            size_t b=blk_index(d,pos);
             if(b!=cur){ int e=dec_block(d,b,blk); if(e){ st=e; break; } cur=b; }
-            uint64_t bst=(uint64_t)b*d->a.bs, take=bst+d->a.bs-pos; if(take>end-pos) take=end-pos;
+            uint64_t bst=blk_start(d,b), take=bst+block_size_of(d,b)-pos; if(take>end-pos) take=end-pos;
             memcpy(out,blk+(pos-bst),(size_t)take); out+=take; pos+=take;
         }
         r->written= st? st : (int64_t)r->length; if(!st) okn++;
@@ -465,7 +550,7 @@ int64_t aceapex_decompress_region(const void* src, size_t n, void* dst, size_t c
 #ifndef AX_REGION0_NO_CHECK
     /* SPEC-VAL-1 (2.6.7, D13): a read of 0 bytes still checks the archive (FORMAT 1.2 / 4), as the C++ library; until
        2.6.6 it returned 0 for any input. AX_REGION0_NO_CHECK: negative control of verify/repro/region0 only. */
-    if(len==0){ Arc a; return open_arc(src,n,&a) ? ACEAPEX_ERR_DATA : 0; }
+    if(len==0){ Arc a; const int r=open_arc(src,n,&a); arc_free(&a); return r ? ACEAPEX_ERR_DATA : 0; }
 #else
     if(len==0) return 0;
 #endif
@@ -501,9 +586,9 @@ static int64_t serve_h(aceapex_dec_t* h, aceapex_range_t* rg, size_t count){
         if(!r->dst || r->offset>d->a.orig || r->length>d->a.orig-r->offset){ r->written=ACEAPEX_ERR_DATA; continue; }
         uint64_t pos=r->offset, end=r->offset+r->length; uint8_t* out=(uint8_t*)r->dst; int64_t st=ACEAPEX_OK;
         while(pos<end){
-            size_t b=(size_t)(pos/d->a.bs);
+            size_t b=blk_index(d,pos);
             if(b!=h->cur){ h->cur=(size_t)-1; int e=dec_block(d,b,h->blk); if(e){ st=e; break; } h->cur=b; }
-            uint64_t bst=(uint64_t)b*d->a.bs, take=bst+d->a.bs-pos; if(take>end-pos) take=end-pos;
+            uint64_t bst=blk_start(d,b), take=bst+block_size_of(d,b)-pos; if(take>end-pos) take=end-pos;
             memcpy(out,h->blk+(pos-bst),(size_t)take); out+=take; pos+=take;
         }
         r->written= st? st : (int64_t)r->length; if(!st) okn++;

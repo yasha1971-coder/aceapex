@@ -9,7 +9,7 @@
 //             aceapex_decompress WITHOUT the XXH3 check: no flip may decode to success with other bytes (refused, or the
 //             original); plus truncations. Control -DAX_FASTQ_NO_CHECKSUM (frames written without their checksum): silent
 //             wrong outputs appear -> head_fastq_reject_control.
-// Usage: fastq_profile_test
+// Usage: fastq_profile_test [dir]   (dir: every case's archive and original are written there for the C99 check, head_fastq_c99)
 #include "aceapex.h"
 #include <cstdio>
 #include <cstdlib>
@@ -28,7 +28,7 @@ static void rec(std::string& o, uint64_t& s, size_t L, const char* nl = "\n", bo
 struct StrIn { const B* a; };
 static int64_t rd_cb(void* c, uint64_t off, void* buf, size_t n) { const B& a = *((StrIn*)c)->a; if (off >= a.size()) return 0; const size_t k = std::min<size_t>(n, a.size() - off); memcpy(buf, a.data() + off, k); return (int64_t)k; }
 static int wr_cb(void* c, const void* buf, size_t n) { B& o = *(B*)c; o.insert(o.end(), (const unsigned char*)buf, (const unsigned char*)buf + n); return 0; }
-int main() {
+int main(int argc, char** argv) {
     uint64_t s = 20261218; std::vector<std::pair<std::string, std::string>> cs;
     { std::string o; while (o.size() < (2u << 20)) rec(o, s, 100 + rnd(s) % 60); cs.push_back({"reads2M", o}); }
     { std::string o; rec(o, s, 150); cs.push_back({"one", o}); }
@@ -61,6 +61,9 @@ int main() {
         g = g && before == after && !before.empty();
         if (g) ok++; else bad += " " + c.first;
         if (c.first == "reads2M") a0 = a;
+        if (argc > 1 && z > 0) { const std::string base = std::string(argv[1]) + "/fq_" + c.first;
+            FILE* fa = fopen((base + ".aet").c_str(), "wb"); if (fa) { fwrite(a.data(), 1, a.size(), fa); fclose(fa); }
+            FILE* fr = fopen((base + ".raw").c_str(), "wb"); if (fr) { fwrite(in.data(), 1, n, fr); fclose(fr); } }
     }
     // reject: flips and truncations of the 2 MiB archive, decoded without the XXH3 check
     const B in(cs[0].second.begin(), cs[0].second.end()); const size_t n = in.size(); int silent = 0, refused = 0, same = 0; uint64_t q = 31337; B o(n + 1);

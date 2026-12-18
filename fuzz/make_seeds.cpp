@@ -43,6 +43,20 @@ int main(int argc, char** argv) {
         put(std::string(argv[1]) + "/verify" + std::to_string(k), v);
         k++;
     }
-    printf("%d raw + %d verify seeds\n", k, k);
+    // FQPROF-1: raw-path seeds of the FASTQ record-block profile (header version 6): FASTQ-like reads and a text (raw blocks)
+    for (size_t n : sz) for (int t = 0; t < 2; t++) {
+        std::vector<uint8_t> in; uint32_t x = 7 + (uint32_t)n + (uint32_t)t;
+        while (in.size() < n) { x = x * 1103515245u + 12345u; const int L = 20 + (int)(x >> 24) % 100; char h[32];
+            const int hl = snprintf(h, sizeof h, t ? "line %d of a text\n" : "@read%d\n", (int)in.size()); in.insert(in.end(), h, h + hl);
+            if (t) continue;
+            for (int i = 0; i < L; i++) { x = x * 1103515245u + 12345u; in.push_back((uint8_t)"ACGT"[(x >> 16) & 3]); }
+            in.push_back('\n'); in.push_back('+'); in.push_back('\n');
+            for (int i = 0; i < L; i++) { x = x * 1103515245u + 12345u; in.push_back((uint8_t)('#' + (x >> 16) % 40)); } in.push_back('\n'); }
+        std::vector<uint8_t> z(aceapex_compress_bound(in.size()));
+        const int64_t zs = aceapex_compress_fastq(in.data(), in.size(), z.data(), z.size(), 1);
+        if (zs <= 0) return 1;
+        std::vector<uint8_t> r(1, 0); r.insert(r.end(), z.begin(), z.begin() + zs);
+        put(std::string(argv[1]) + "/raw_fastq" + std::to_string(n) + "_" + std::to_string(t), r); }
+    printf("%d raw + %d verify seeds + 4 FASTQ-profile seeds\n", k, k);
     return 0;
 }

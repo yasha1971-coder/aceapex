@@ -185,3 +185,4 @@ head_ra_c99	always
 head_fastq_roundtrip	always
 head_fastq_reject	always
 head_fastq_reject_control	always
+head_fastq_c99	always
