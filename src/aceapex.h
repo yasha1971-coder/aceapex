@@ -120,6 +120,12 @@ int64_t aceapex_decompress_ranges(
     int               threads
 );
 
+/* 2.10 (ARCH-GPU-1C): aceapex_compress for region access - the default profile (levels 0, 11-20, 24, 25) with 64 KiB
+   blocks, 64 KiB literal chunks and 4 KiB token chunks, so a small region read decodes about 64 KiB instead of a 1 MiB
+   block (chr1: 4 KiB read p50 443 -> 49 us on one core, archive +0.43 %). Same format: every reader of the default
+   profile reads it. Other levels: ACEAPEX_ERR_DATA. CLI: c --ra. */
+int64_t aceapex_compress_ra(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
+
 /* Bound for output buffer */
 size_t aceapex_compress_bound(size_t src_size);
 
