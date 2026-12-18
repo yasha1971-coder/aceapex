@@ -94,6 +94,17 @@ static inline int ax_level_internal(int level) { if (level <= 0) return 2; if (l
 // size, the decode error flag and the DNA hint, and 2 of 4569 files came back as errors; 2.1.0 gave
 // wrong bytes on 22). A thread started inside a call inherits its caller's state through AxThreads::spawn.
 static thread_local size_t g_block_size = BLOCK_SIZE; // runtime adaptive, set in encode_file
+// 2.10 (ARCH-GPU-1C, Yakiv 18.12): the region-access mode of the default profile (aceapex_compress_ra, CLI --ra) - set on
+// the calling thread for one compress call and handed to the encoder's threads (AxSpawn). It only supplies encoder
+// parameters the environment could already give in tuning builds: 64 KiB blocks, 64 KiB literal chunks, 4 KiB token
+// chunks (ax_cfg). The format is unchanged; without it every byte is as before (claim head_ra_profile).
+static thread_local int g_ra = 0;
+static const char* ax_cfg(const char* name) {
+    const char* e = ax_getenv(name);
+    if (e || !g_ra) return e;
+    if (!strcmp(name, "ACEAPEX_BS") || !strcmp(name, "LIT_CHUNK")) return "65536";
+    if (!strcmp(name, "FSE_CHUNK")) return "4096";
+    return nullptr; }
 extern thread_local int g_input_is_dna;
 extern thread_local int g_enc_level;
 static thread_local std::atomic<int> t_dec_err_own{0};
@@ -111,9 +122,9 @@ static inline bool ax_oom(){ return t_oom && t_oom->load(); }
 static void* ax_guard(void* (*fn)(void*), void* arg){
     try { return fn(arg); } catch (...) { if (!t_oom) throw; ax_nomem(); return nullptr; } }
 template <class F> static void ax_guarded(F&& f){ try { f(); } catch (...) { if (!t_oom) throw; ax_nomem(); } }
-struct AxSpawn { void* (*fn)(void*); void* arg; std::atomic<int>* err; std::atomic<int>* oom; size_t bs; int dna, lvl; };
+struct AxSpawn { void* (*fn)(void*); void* arg; std::atomic<int>* err; std::atomic<int>* oom; size_t bs; int dna, lvl, ra; };
 static void* ax_tramp(void* p){ AxSpawn s=*(AxSpawn*)p; delete (AxSpawn*)p;
-    t_dec_err=s.err; t_oom=s.oom; g_block_size=s.bs; g_input_is_dna=s.dna; g_enc_level=s.lvl; return ax_guard(s.fn,s.arg); }
+    t_dec_err=s.err; t_oom=s.oom; g_block_size=s.bs; g_input_is_dna=s.dna; g_enc_level=s.lvl; g_ra=s.ra; return ax_guard(s.fn,s.arg); }
 static std::atomic<long> g_ax_spawned{0};             // threads started by the codec (claim head_enc_threads)
 // The threads of one parallel step: spawn(i, ...) starts thread i, join() (or the destructor) joins those started. The
 // table is allocated without throwing; a thread that cannot be started (no memory for the table or its AxSpawn,
@@ -125,7 +136,7 @@ struct AxThreads {
     AxThreads(const AxThreads&) = delete; AxThreads& operator=(const AxThreads&) = delete;
     ~AxThreads() { join(); delete[] p; }
     void spawn(size_t i, void* (*fn)(void*), void* arg) {
-        AxSpawn* s = i < n ? new (std::nothrow) AxSpawn{fn,arg,&ax_dec_err(),t_oom,g_block_size,g_input_is_dna,g_enc_level} : nullptr;
+        AxSpawn* s = i < n ? new (std::nothrow) AxSpawn{fn,arg,&ax_dec_err(),t_oom,g_block_size,g_input_is_dna,g_enc_level,g_ra} : nullptr;
         if (s && pthread_create(&p[i].t, nullptr, ax_tramp, s) == 0) { p[i].ok = true; g_ax_spawned.fetch_add(1); return; }
         delete s;
         if (t_oom) ax_nomem(); else fn(arg);
@@ -1251,7 +1262,7 @@ static void* dec_worker(void* arg) {
 }
  
 static size_t compute_block_size(size_t src_size, int threads) {
-    { const char* _e=ax_getenv("ACEAPEX_BS"); if(_e){ size_t _v=strtoull(_e,0,10); if(_v>=4096 && _v<=(size_t)ACEAPEX_MAX_BLOCK) return _v; } }   // never above the decoders' bound (2.6.4)
+    { const char* _e=ax_cfg("ACEAPEX_BS"); if(_e){ size_t _v=strtoull(_e,0,10); if(_v>=4096 && _v<=(size_t)ACEAPEX_MAX_BLOCK) return _v; } }   // never above the decoders' bound (2.6.4)
     const size_t MIN_BS = 256*1024, MAX_BS = 1*1024*1024;
     if (threads < 1) threads = 1;
     size_t want_blocks = (size_t)threads * 4;
@@ -1279,7 +1290,7 @@ static bool encode_file(const uint8_t* src, size_t src_size, int threads, int le
     g_block_size = compute_block_size(src_size, threads);
     g_enc_level = level;                                    // lit_chunk_size(): W5 only for levels 1-2 (2.6.2)
     // Подсказка для lit_chunk_size(): проверяем сам вход, не литералы.
-    if(!ax_getenv("LIT_CHUNK"))
+    if(!ax_cfg("LIT_CHUNK"))
         g_input_is_dna = dna_worth(src, src_size < (1u<<22) ? src_size : (1u<<22)) ? 1 : -1;
     num_blocks = (src_size + g_block_size - 1) / g_block_size;
     boffs.resize(num_blocks);
@@ -1435,7 +1446,7 @@ static inline bool ax_tok_chunk(uint64_t e, uint8_t* dst, size_t raw, const uint
     return zdec_ok(dst, raw, p, z);
 }
 static size_t fse_chunk_size(){
-    const char* e=ax_getenv("FSE_CHUNK");
+    const char* e=ax_cfg("FSE_CHUNK");
     if(e){ size_t v=strtoull(e,0,10); if(v>=4096){ v&=~(size_t)4095; if(v>((size_t)16<<20)) v=(size_t)16<<20; return v; } }
     return 512*1024;
 }
@@ -1743,7 +1754,7 @@ thread_local int g_input_is_dna = 0;
 thread_local int g_enc_level = 0;
 
 static size_t lit_chunk_size(){
-    const char* e=ax_getenv("LIT_CHUNK");
+    const char* e=ax_cfg("LIT_CHUNK");
     if(e){ size_t v=strtoull(e,0,10); return v<(1u<<16) ? 0 : v; }
     // Дефолт по данным (11.09). Чанкование литералов стоит таблиц zstd на кусок,
     // но открывает DNA-трансформ, который на чистой ДНК с лихвой окупает:
@@ -2085,7 +2096,7 @@ static void entropy_encode(
         // (02.10, the user's decision): a region decodes 3 token chunks, one rANS chunk is sequential (32 lanes,
         // one warp on the GPU) - 16 KiB chunks cut the region path 4x for +452 B on T2T
         // (results/th3-phases-2026-10-02.log); archives with 64 KiB chunks decode as before (the size is in the stream)
-        const size_t CHUNK=ax_getenv("FSE_CHUNK") ? fse_chunk_size() : ax_profile_open() ? (size_t)16384 : rans ? (size_t)65536 : fse_chunk_size();
+        const size_t CHUNK=ax_cfg("FSE_CHUNK") ? fse_chunk_size() : ax_profile_open() ? (size_t)16384 : rans ? (size_t)65536 : fse_chunk_size();
         size_t nc=(e->isz+CHUNK-1)/CHUNK;
         size_t hdrsz=8+nc*8;
         size_t cap=hdrsz+e->isz+nc*(64+axr_bound(0));
@@ -3027,11 +3038,12 @@ int main(int argc, char** argv) {
             "  %s d --in <f.aet> --out <f> [--max-out BYTES]   (--in -: stdin; --out - or -c: streaming decode to stdout)\n  %s t --in <f> [--threads N]\n"
             "  %s r --in <f.aet> --out <f> --region OFFSET LENGTH   (bytes of the original)\n"
             "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n"
-            "  c, t: --level N (1-9 fast, 11-14 default, 21 CM, 22 BWT; none = 12) or --profile fast|default|cm|bwt [--level k]\n",
+            "  c, t: --level N (1-9 fast, 11-14 default, 21 CM, 22 BWT; none = 12) or --profile fast|default|cm|bwt [--level k]\n"
+            "        --ra: region access (default profile only): 64 KiB blocks for fast reads of small regions, same format\n",
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
-    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dflt=false, lvset=false;
+    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dflt=false, lvset=false, ra=false;
     uint64_t reg_off=0,reg_len=0;
     for(int i=2;i<argc;i++) {
         if (!strcmp(argv[i],"--in")&&i+1<argc) in=argv[++i];
@@ -3040,7 +3052,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"--threads")&&i+1<argc) thr=atoi(argv[++i]);
         else if (!strcmp(argv[i],"--max-out")&&i+1<argc) g_max_out=strtoull(argv[++i],nullptr,10);   // 2.7.1: d refuses a larger declared original
         else if (!strcmp(argv[i],"--level")&&i+1<argc) { level=atoi(argv[++i]); lvset=true; }
-        else if (!strcmp(argv[i],"--fast")) { level=11; lvset=true; }   // the default profile's fast level (2.7.x level 1)
+        else if (!strcmp(argv[i],"--fast")) { level=11; lvset=true; }
+        else if (!strcmp(argv[i],"--ra")) ra=true;   // 2.10 (ARCH-GPU-1C): aceapex_compress_ra   // the default profile's fast level (2.7.x level 1)
         else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"bwt")) bwt=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm, bwt)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
@@ -3053,6 +3066,8 @@ int main(int argc, char** argv) {
     else if (cm) { if (level == 0 || level == 1) level = 21; else if (level == 2) level = 23; else if (level != 21 && level != 23) { fprintf(stderr,"--profile cm has levels 1 (= 21) and 2 (= 23)\n"); return 1; } }   // 2.9.0: cm 2 = library 23 (model 4)
     else if (bwt) { if (level == 0 || level == 1) level = 22; else if (level != 22) { fprintf(stderr,"--profile bwt has level 1 only\n"); return 1; } }   // BWT (2.8.0) = library level 22
     level = ax_level_internal(level);   // the encoders keep the 2.7.x numbers (0 -> 2.7.x level 2 = library 12)
+    if (ra) { if (ax_fast_level(level) || ax_cm_level(level) || ax_bwt_level(level)) { fprintf(stderr,"--ra: default profile levels only (11-14)\n"); return 1; }
+              g_ra = 1; }   // this thread and the encoder threads it starts (AxSpawn)
     if (!in) { fprintf(stderr,"--in required\n"); return 1; }
 #ifndef _WIN32
     if ((!strcmp(cmd,"c") || !strcmp(cmd,"d")) && ax_cli_stdin(in)) return 1;

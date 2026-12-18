@@ -6,6 +6,13 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased (2.10.0)
 
+- **Region-access mode (ARCH-GPU-1C, Yakiv 18.12): `aceapex_compress_ra`, CLI `c --ra`.** The default profile with 64 KiB
+  blocks, 64 KiB literal chunks and 4 KiB token chunks, so a small region read decodes about 64 KiB instead of a 1 MiB block.
+  - Same format v2: 2.9.3 readers (C++ and C99) restore it.
+  - chr1, ace-core, C99 handle, 1 thread, 1000 random 4 KiB reads: p50 468 -> 51.3 us, p99 729 -> 84 us; archive +0.43 %
+    (59 485 965 -> 59 739 191 B).
+  - Other levels refused. Default bytes of every level unchanged (silesia and chr1 4 MiB, levels 0-25 compared with dev).
+  - Claims `head_ra_profile` (+ control), `head_ra_c99`.
 - **zstd frames carry their content checksum (ZCHKD-210, Yakiv 17.12):** every zstd frame the writer makes (default profile
   levels 0, 11-14 and their synonyms; DNA pack frames) sets zstd's `Content_Checksum_flag` (4 bytes per frame). libzstd checks
   it on every read, so a damaged literal or offset frame is refused even without the XXH3 check and in a region read
