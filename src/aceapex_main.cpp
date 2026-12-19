@@ -2618,6 +2618,26 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         if (!mapped) free(dst);
         return ok ? 0 : 1;
     }
+    if (axq::is_v6((const uint8_t*)&hdr, sizeof hdr)) {   // FASTQ profile (FQPROF-1, header version 6): the whole file in memory, blocks on
+        // the pool, then the XXH3 of the original. 2.11 candidate gate: until this branch the CLI refused its own FASTQ archives
+        // ("Unsupported format version 6") - the library, region and stream paths already read them
+        fprintf(stderr,"[*] Decompress: %s -> %s (FASTQ profile)\n",in_path,out_path);
+        fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
+        if (fsz < 68) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        const size_t ssz = (size_t)fsz; std::vector<uint8_t> arc(ssz);
+        if (fread(arc.data(), 1, ssz, fin) != ssz) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        fclose(fin);
+        axq::Arc a; if (axq::open(arc.data(), ssz, a) != 0) { fprintf(stderr,"Corrupt archive (header or block table)\n"); return 1; }
+        if (!ax_cli_out_ok(a.orig)) return 1;
+        uint8_t* dst = ax_big_malloc((size_t)a.orig); if (!dst) return 1;
+        const int T = ax_decode_budget(threads, a.orig);
+        const double t0 = now_sec(); const int dr = ax_fastq_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
+        const bool ok = dr == 0 && OUR_CHECKSUM(dst, (size_t)a.orig) == a.xxh;
+        if (ok) { FILE* fout = fopen(out_path, "wb"); if (!fout || fwrite(dst, 1, (size_t)a.orig, fout) != (size_t)a.orig) { fprintf(stderr,"Cannot write: %s\n",out_path); if (fout) fclose(fout); free(dst); return 1; } if (fclose(fout)) { free(dst); return 1; } }
+        fprintf(stderr,"  Profile: FASTQ, %u blocks, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", a.nb, T, a.orig / dec_time / 1e6, dec_time);
+        if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
+        free(dst); return ok ? 0 : 1;
+    }
     if (axb::is_v5((const uint8_t*)&hdr, sizeof hdr)) {   // BWT profile (2.8.0): the whole file in memory, blocks on the pool
         fprintf(stderr,"[*] Decompress: %s -> %s (BWT profile)\n",in_path,out_path);
         fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
@@ -2655,7 +2675,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         free(dst); return ok ? 0 : 1;
     }
     if (axf_le32(hdr.version) != 2) {
-        fprintf(stderr,"Unsupported format version %u (this build reads 2, 3, 4 and 5)\n", axf_le32(hdr.version));
+        fprintf(stderr,"Unsupported format version %u (this build reads 2 to 6)\n", axf_le32(hdr.version));
         return 1;
     }
     fprintf(stderr,"[*] Decompress: %s -> %s\n",in_path,out_path);
