@@ -17,6 +17,9 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     (TRINITY's run): 25.81 % of the input, p50 33.15 us.
   - Claims `head_fastq_roundtrip`, `head_fastq_reject` (+ control), `head_fastq_c99`; FASTQ archives in api_fuzz and the
     ClusterFuzzLite seeds.
+  - The CLI decodes version 6 to a file (`aceapex d`): until this fix it refused its own FASTQ archives ("Unsupported format
+    version 6"), found on the 2.11 candidate; `r` and `d --out -` already read them. Claim `head_fastq_cli` (+ control),
+    regression input `verify/repro/fastq_cli/`.
 
 ## v2.10.0 — 2026-12-19
 
