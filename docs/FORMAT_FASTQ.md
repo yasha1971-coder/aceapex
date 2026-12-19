@@ -1,6 +1,7 @@
 # ACEPX2 header version 6 — the FASTQ record-block profile (FQPROF-1, planned for 2.11)
 
-Status: specification, gate 1 of ACEAPEX-FQPROF-1 (written before any code). Branch `profile-fastq`; not in a release.
+Status: in dev for 2.11, not in a release. FQPROF-1 gates 1-6 (specification first, then code: encoder, C++ and C99
+readers, claims, fuzzing); the GPU library refuses version 6.
 Prior art and numbers: TRINITY-RA-FASTQ-1 (prototype xqbpb `rafastq1` 5901b6b, frozen; this profile is a clean
 reimplementation): blocks of about 32 KiB made of whole records, five streams per block, each a zstd frame - ERR194147
 −14.2 % against level 12, 4 KiB region p50 22 µs (ace-core, prototype's passport).
