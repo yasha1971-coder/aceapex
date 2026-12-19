@@ -99,6 +99,33 @@ for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_x
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi; done
 # head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
 bash scripts/c99_xxh_test.sh . 2>/dev/null || true
+# head_ra_profile (+ control): aceapex_compress_ra - the default profile with 64 KiB blocks, same format, default bytes untouched
+# (2.10, ARCH-GPU-1C); head_ra_c99: the C99 decoder (axdec above) reads those archives byte for byte
+for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profile_control
+  if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING $v -Isrc -o $T/ra_test scripts/ra_profile_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/ra.err; then
+    mkdir -p $T/ra; $T/ra_test $T/ra 2>/dev/null || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/ra.err | tr '\n\t' '  ')"; fi; done
+ok=0; for k in dna txt dna-gpu txt-gpu; do env -i PATH="$PATH" $T/axdec $T/ra/ra_$k.aet $T/ra/ra_$k.out >/dev/null 2>&1 && cmp -s $T/ra/ra_$k.out $T/ra/ra_$k.raw && ok=$((ok+1)); done
+[ $ok = 4 ] && r=pass || r=fail; printf 'head_ra_c99\t%s\tC99 axdec (XXH3 checked) restores %d/4 aceapex_compress_ra and _ra_gpu archives (DNA, text, 64 KiB blocks) byte for byte\n' "$r" $ok
+# head_zstd_checksum (+ control): the writer's zstd frames carry their content checksum - a damaged literal/offset frame is refused
+# by aceapex_decompress without XXH3, levels 11-14, text and DNA (2.10, ZCHKD-210); control = the 2.9 frames, silent damage
+for v in "" "-DAX_ZSTD_NO_CHECKSUM"; do n=head_zstd_checksum; [ -n "$v" ] && n=head_zstd_checksum_control
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/zstd_checksum scripts/zstd_checksum_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/zck.err; then
+    $T/zstd_checksum 2>/dev/null || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/zck.err | tr '\n\t' '  ')"; fi; done
+# head_perfguard_speed (+ control): a declared decode slowdown passes the performance guard only up to its declared percent (ZCHKD-SPEED-1)
+python3 scripts/perfguard_speed_claim.py 2>/dev/null || printf 'head_perfguard_speed\tfail\trun failed\n'
+# head_gpu_isolate (+ 2 controls): aceapex_gpu_decompress_isolated with a stand-in worker on the CPU - a hung, crashed or
+# lying worker never makes the call wait past its deadline nor gives wrong bytes (GPUSAFE-2, 2.10)
+if ${CXX:-g++} -std=c++17 -O2 -Isrc -c src/aceapex_api.cpp -o $T/api_iso.o 2>$T/iso.err \
+   && ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_mock scripts/gpu_worker_mock.cpp $T/api_iso.o -lzstd -lpthread 2>>$T/iso.err; then
+  for v in "" "-DAX_ISO_TRUST" "-DAX_ISO_NO_TIMEOUT"; do n=head_gpu_isolate; [ "$v" = -DAX_ISO_TRUST ] && n=head_gpu_isolate_control_trust
+    [ "$v" = -DAX_ISO_NO_TIMEOUT ] && n=head_gpu_isolate_control_timeout
+    if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/gpu_iso scripts/gpu_isolate_test.cpp src/aceapex_gpu_isolate.cpp $T/api_iso.o -lzstd -lpthread 2>$T/iso2.err; then
+      mkdir -p $T/iso_s; timeout 120 $T/gpu_iso $T/gpu_mock $T/iso_s 2>/dev/null || [ $? != 124 ] || printf '%s\tfail\tthe claim itself hung (120 s)\n' $n
+    else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/iso2.err | tr '\n\t' '  ')"; fi; done
+else for n in head_gpu_isolate head_gpu_isolate_control_trust head_gpu_isolate_control_timeout; do
+  printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/iso.err | tr '\n\t' '  ')"; done; fi
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_abi_test scripts/gpu_abi_test.cpp src/aceapex_gpu_abi.cpp 2>$T/gab.err; then
   $T/gpu_abi_test 2>/dev/null || true
 else printf 'head_gpu_abi\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gab.err | tr '\n\t' '  ')"; fi

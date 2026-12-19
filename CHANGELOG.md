@@ -4,6 +4,60 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.10.0 — 2026-12-19
+
+Region reads without decoding the file, on the CPU and on the GPU, in the same format v2.
+- New: two writer options, `--ra` (CPU region reads) and `--ra-gpu` (GPU region reads); zstd frames carry their content
+  checksum; the GPU library does not hang and does not output unchecked bytes by default (GPUSAFE-2); one nvCOMP call per
+  region; the version tree `docs/VERSIONS.md`.
+- Unchanged: the format (version 2 for the default levels; 2.9.3 readers read every 2.10.0 archive, 2.10.0 reads every older
+  one); the bytes of levels 1-10 and 21-23; the default writer (no option = the 2.9.3 block layout).
+- Price: decompression of levels 0, 11-20, 24, 25 up to about 6 % slower (zstd checks each frame's XXH64; level 13 on
+  silesia -6.13 %, declared to the performance guard); their archives +0.1 % on DNA; `--ra` +0.43 % size on chr1, `--ra-gpu`
+  +4.84 % against level 12.
+
+- **GPU region mode (ARCH-GPU-1D, Yakiv 18.12): `aceapex_compress_ra_gpu`, CLI `c --ra-gpu`.** `--ra` with the open profile of
+  v2 (no zstd frame, own GPU kernels).
+  - Same format: 2.9.3 readers (C++, C99) restore it; default bytes of every level unchanged.
+  - chr1: 62 364 802 B (+4.84 % against level 12); 4 KiB GPU region p50 0.62 ms on an L4, 0.76 ms on a T4 (zstd `--ra`:
+    1.22 / 2.17 ms); whole decode on an L4 without the check 41 GB/s.
+  - Claims `head_ra_profile` and `head_ra_c99` cover both modes.
+- **GPU: one nvCOMP call per region and per whole decode (ARCH-GPU-1C P2, Yakiv 18.12).** A range read decoded each run of
+  selected zstd frames (3 token streams, literals) with its own nvCOMP call; the selected frames are now packed and decoded
+  by one call, and the whole decode passes tokens and literals in one call. chr1, 4 KiB region p50, 1 MiB blocks: T4
+  9.27 -> 7.08 ms, L4 7.04 -> 5.62 ms; 64 KiB blocks (`--ra`): -0.06 ms; whole decode 3-7 % faster. Every window and
+  whole decode byte for byte (Colab, `ACEAPEX/archgpu` research logs).
+- **Region-access mode (ARCH-GPU-1C, Yakiv 18.12): `aceapex_compress_ra`, CLI `c --ra`.** The default profile with 64 KiB
+  blocks, 64 KiB literal chunks and 4 KiB token chunks, so a small region read decodes about 64 KiB instead of a 1 MiB block.
+  - Same format v2: 2.9.3 readers (C++ and C99) restore it.
+  - chr1, ace-core, C99 handle, 1 thread, 1000 random 4 KiB reads: p50 468 -> 51.3 us, p99 729 -> 84 us; archive +0.43 %
+    (59 485 965 -> 59 739 191 B).
+  - Other levels refused. Default bytes of every level unchanged (silesia and chr1 4 MiB, levels 0-25 compared with dev).
+  - Claims `head_ra_profile` (+ control), `head_ra_c99`.
+- **zstd frames carry their content checksum (ZCHKD-210, Yakiv 17.12):** every zstd frame the writer makes (default profile
+  levels 0, 11-14 and their synonyms; DNA pack frames) sets zstd's `Content_Checksum_flag` (4 bytes per frame). libzstd checks
+  it on every read, so a damaged literal or offset frame is refused even without the XXH3 check and in a region read
+  (FORMAT_ACEPX2 §5). Archive bytes of these levels change; the format does not (old archives read as before, 2.9.x readers
+  read the new ones). Claim `head_zstd_checksum` (+ control with the 2.9 frames).
+  Price, accepted by Yakiv (17.12, ZCHKD-SPEED-1):
+  - levels 0, 11-20, 24 and 25: decompression up to 6 % slower — libzstd checks each frame's XXH64; level 13 on silesia
+    is 6.13 % slower on the performance guard, the price declared to it;
+  - size +0.1 % on DNA (chr1 level 12: +0.096 %), +48 B on silesia level 13;
+  - levels 1-10 and 21-23: byte-identical, speed unchanged.
+- **GPU library 2.4 (GPUSAFE-2, Yakiv 17.12): no hang and no unchecked output by default.** Archive bytes unchanged.
+  - `flags = 0` of a full decode now checks the XXH3 of the output on the device (`ACEAPEX_GPU_NO_VERIFY` turns it off;
+    the 2.3 flag `ACEAPEX_GPU_VERIFY_XXH3` still accepted). nvCOMP checks no zstd frame checksum, raw bytes carry none.
+  - `aceapex_gpu_decompress_isolated`: the decode of an untrusted archive in a worker process (`aceapex-gpu-worker`,
+    `make gpu-worker`) killed at the deadline - a hung nvCOMP kernel ends with it, the caller gets
+    `ACEAPEX_GPU_E_TIMEOUT`. `aceapex_gpu_decompress_sync`: a bounded wait in this process; after a timeout every call
+    returns `ACEAPEX_GPU_E_POISONED`. New codes `E_TIMEOUT`, `E_POISONED`, `E_WORKER`, `E_STATUS`.
+  - Claims `head_gpu_isolate` (+ 2 controls); `head_gpu_abi` checks the poisoned process.
+- **Docs and CI:** `docs/VERSIONS.md` and `scripts/versions.py` - every release with its commit, Release files, sha256 and DOI,
+  from git and the GitHub API (#136); README opens with one measured table and its receipts, the install version set by
+  `scripts/readme_version.sh` (#137); FORMAT_ACEPX2 reserves header version 6 for the FASTQ profile planned for 2.11 - no
+  2.10 code writes or reads it (#138); the performance guard accepts a declared speed change (`PERFGUARD-SPEED-CHANGES`, #132);
+  the CI byte comparison of gcc and clang builds runs levels 5-8 on the first 16 MiB of chr1 (#139).
+
 ## v2.9.3 — 2026-12-17
 
 Archive bytes unchanged.

@@ -172,3 +172,13 @@ head_bwt_embed	always
 head_bwt_embed_control	always
 head_bwt_no_libbsc	always
 head_bwt_no_libbsc_control	always
+head_zstd_checksum	always
+head_zstd_checksum_control	always
+head_gpu_isolate	always
+head_gpu_isolate_control_trust	always
+head_gpu_isolate_control_timeout	always
+head_perfguard_speed	always
+head_perfguard_speed_control	always
+head_ra_profile	always
+head_ra_profile_control	always
+head_ra_c99	always

@@ -34,6 +34,7 @@ static int64_t ax_compress_impl(
     if (!src || !dst) return ACEAPEX_ERR_DATA;
     if (threads <= 0) threads = 8;
     level = ax_level_internal(level);                  // 2.8.0 public numbering -> the 2.7.x numbers the encoders use
+    if (g_ra && (ax_bwt_level(level) || ax_cm_level(level) || ax_fast_level(level))) return ACEAPEX_ERR_DATA;   // --ra: default profile only
 #ifdef ACEAPEX_ENV_TUNING
     if (axlm::wanted()) return axlm::compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, level, threads);
 #endif
@@ -932,6 +933,19 @@ template <class R, class F> static R ax_api(F&& f) noexcept {
 
 int64_t aceapex_compress(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads) {
     return ax_api<int64_t>([&] { return ax_compress_impl(src, src_size, dst, dst_capacity, level, threads); }); }
+// 2.10 (ARCH-GPU-1C): the default profile with 64 KiB blocks for region access (g_ra, ax_cfg in aceapex_main.cpp);
+// _ra_gpu: the same with the open profile (g_ra = 2)
+static int64_t ax_compress_ra_mode(int mode, const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads) {
+    struct RaScope { explicit RaScope(int m) { g_ra = m; } ~RaScope() {
+#ifndef AX_RA_LEAK
+        g_ra = 0;   // AX_RA_LEAK: negative control of head_ra_profile only (the mode stays on for the next call)
+#endif
+    } } scope(mode);
+    return ax_api<int64_t>([&] { return ax_compress_impl(src, src_size, dst, dst_capacity, level, threads); }); }
+int64_t aceapex_compress_ra(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads) {
+    return ax_compress_ra_mode(1, src, src_size, dst, dst_capacity, level, threads); }
+int64_t aceapex_compress_ra_gpu(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads) {
+    return ax_compress_ra_mode(2, src, src_size, dst, dst_capacity, level, threads); }
 int64_t aceapex_decompress(const void* src, size_t src_size, void* dst, size_t dst_capacity) {
     return ax_api<int64_t>([&] { return ax_decompress_mt_impl(src, src_size, dst, dst_capacity, 0); }); }
 int64_t aceapex_decompress_mt(const void* src, size_t src_size, void* dst, size_t dst_capacity, int threads) {

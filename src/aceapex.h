@@ -7,9 +7,9 @@ extern "C" {
 #endif
 
 #define ACEAPEX_VERSION_MAJOR 2
-#define ACEAPEX_VERSION_MINOR 9
-#define ACEAPEX_VERSION_PATCH 3
-#define ACEAPEX_VERSION_STRING "2.9.3"
+#define ACEAPEX_VERSION_MINOR 10
+#define ACEAPEX_VERSION_PATCH 0
+#define ACEAPEX_VERSION_STRING "2.10.0"
 
 /* One-shot compression */
 int64_t aceapex_compress(
@@ -119,6 +119,15 @@ int64_t aceapex_decompress_ranges(
     aceapex_range_t*  ranges, size_t count,
     int               threads
 );
+
+/* 2.10 (ARCH-GPU-1C): aceapex_compress for region access - the default profile (levels 0, 11-20, 24, 25) with 64 KiB
+   blocks, 64 KiB literal chunks and 4 KiB token chunks, so a small region read decodes about 64 KiB instead of a 1 MiB
+   block (chr1: 4 KiB read p50 443 -> 49 us on one core, archive +0.43 %). Same format: every reader of the default
+   profile reads it. Other levels: ACEAPEX_ERR_DATA. CLI: c --ra. */
+int64_t aceapex_compress_ra(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
+/* 2.10: aceapex_compress_ra with the open profile of v2 (no zstd frame; its own GPU kernels): GPU region reads without
+   nvCOMP - 4 KiB p50 0.62 ms on an L4, 0.76 ms on a T4 (chr1, archive +4.9 % against level 12). Same format. CLI: c --ra-gpu. */
+int64_t aceapex_compress_ra_gpu(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
 
 /* Bound for output buffer */
 size_t aceapex_compress_bound(size_t src_size);

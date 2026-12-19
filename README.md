@@ -5,8 +5,19 @@
 **A block-parallel LZ77 codec: match search never leaves its block, so any region of the original decodes from its own
 blocks — on the CPU or on the GPU — without touching the rest of the file.**
 
+| Measured (released code) | ACEAPEX v2 / 12 | BGZF / 3 | Zstd-seekable / 3 | nvCOMP Zstd | Receipt |
+|---|---:|---:|---:|---:|---|
+| chr1.fa stored, % of input | 23.397 | 31.716 | 31.777 | 31.551 | [HW-TRUNK-GPU-1](https://github.com/yasha1971-coder/hw-apex-bench/blob/48397711738966e4cd7bea977ee8d6095a5eaac2/evidence/hw-trunk-gpu-1/RESULTS.md) |
+| clean.fastq stored, % of input | 25.012 | 27.443 | 25.982 | 26.887 | [HW-TRUNK-GPU-1](https://github.com/yasha1971-coder/hw-apex-bench/blob/48397711738966e4cd7bea977ee8d6095a5eaac2/evidence/hw-trunk-gpu-1/RESULTS.md) |
+| one archive (one SHA-256) decoded byte for byte on the CPU and on an H100 | yes (both corpora) | — | — | — | [HW-TRUNK-GPU-1](https://github.com/yasha1971-coder/hw-apex-bench/blob/48397711738966e4cd7bea977ee8d6095a5eaac2/evidence/hw-trunk-gpu-1/RESULTS.md) |
+
+*ACEAPEX 2.9.2 `e2cb046` (2.9.3 writes the same bytes; 2.10.0 adds the zstd frame checksums, chr1 level 12 +0.096 %), default v2 level 12, one encoder thread; AMD EPYC 4344P (ace-core) and
+NVIDIA H100 80GB; chr1.fa 253,935,557 B (sha256 04ee6db2…), clean.fastq 1,339,040,170 B (sha256 4904f539…); stored bytes
+include the required indexes; full decode and 4/64 KiB section timings of every codec are in the receipt.*
+Region-access modes `--ra` (CPU) and `--ra-gpu` (GPU), new in 2.10.0: results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
+
 ```bash
-V=2.9.3   # Linux x86-64 release package: a static binary
+V=2.10.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
@@ -54,30 +65,6 @@ The format is specified in [`docs/FORMAT_ACEPX2.md`](docs/FORMAT_ACEPX2.md) and 
 Python: `pip install ./python` (needs libzstd-dev), then `aceapex.open("x.aet").read(offset, length)` or `.ranges([...])`.
 GPU: [`aceapex_gpu.cu`](aceapex_gpu.cu) reads the same archive on the device through nvCOMP's zstd, two unpack kernels and the match kernel.
 
-## Known limitations
-
-- The raw API (`aceapex_decompress`, `_mt`, region, ranges) does not check the content of what it decodes; for
-  untrusted archives use a checked path - see [Integrity](#integrity).
-- Region and range reads are not fuzzed yet; the streaming decoder on default levels 13-14 (3-4 before 2.8.0) of
-  non-DNA input holds about half of the literal stream in memory.
-- Vulnerabilities fixed in 2.6.4 - 2.6.7 and who was affected: [SECURITY.md](SECURITY.md#fixed-in-earlier-releases).
-
-Nine axes against bgzip and zstd-seekable, every answer verified byte for byte, in
-[hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/). ACEAPEX does not lead every column there, and the
-ones it loses are printed as they came out.
-
-**Every published claim is answered with a number and a way to check it — see [CLAIMS.md](docs/research/CLAIMS.md).**
-
-```bash
-git clone https://github.com/yasha1971-coder/aceapex.git && cd aceapex
-sudo apt-get install -y libzstd-dev g++
-g++ -O3 -march=native -funroll-loops -std=c++17 -DACEAPEX_CLI \
-    -o aceapex src/aceapex_api.cpp -lpthread -lzstd                    # or: make
-./aceapex c --in myfile --out myfile.aet --threads 8
-```
-
----
-
 ## What this is
 
 ACEAPEX is a research-grade LZ77 codec built around one design decision: **match search never leaves the current block**. That makes every block self-contained and independently decodable, which unlocks parallel decode on CPU and GPU and **position-invariant random access** — decoding an arbitrary region without decompressing the whole file. Inside a block, the encoder additionally redirects explicit references to their earlier originating position where the substitution validates byte for byte, shortening dependency chains; the rest is resolved by the decoder.
@@ -99,6 +86,30 @@ ACEAPEX takes the second branch and works on the price of it:
 - **Decode:** block-parallel reconstruction — each block is self-contained and independently decodable
 
 Two separate mechanisms, not one. Confining the search is what removes cross-block dependency and makes a block independently decodable; flattening only shortens dependency chains inside a block, and what remains is handled by the decoder — by wavefront ordering, or in closed form where a match is a periodic fill. The price is paid in ratio, and we state it: under an equal 16 KB independent-block constraint the match layer recovers about three quarters of what blocking costs (see [CLAIMS.md](docs/research/CLAIMS.md)).
+
+---
+
+## Known limitations
+
+- The raw API (`aceapex_decompress`, `_mt`, region, ranges) does not check the content of what it decodes; for
+  untrusted archives use a checked path - see [Integrity](#integrity).
+- Region and range reads are not fuzzed yet; the streaming decoder on default levels 13-14 (3-4 before 2.8.0) of
+  non-DNA input holds about half of the literal stream in memory.
+- Vulnerabilities fixed in 2.6.4 - 2.6.7 and who was affected: [SECURITY.md](SECURITY.md#fixed-in-earlier-releases).
+
+Nine axes against bgzip and zstd-seekable, every answer verified byte for byte, in
+[hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/). ACEAPEX does not lead every column there, and the
+ones it loses are printed as they came out.
+
+**Every published claim is answered with a number and a way to check it — see [CLAIMS.md](docs/research/CLAIMS.md).**
+
+```bash
+git clone https://github.com/yasha1971-coder/aceapex.git && cd aceapex
+sudo apt-get install -y libzstd-dev g++
+g++ -O3 -march=native -funroll-loops -std=c++17 -DACEAPEX_CLI \
+    -o aceapex src/aceapex_api.cpp -lpthread -lzstd                    # or: make
+./aceapex c --in myfile --out myfile.aet --threads 8
+```
 
 ---
 
@@ -446,6 +457,7 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 Software release v2.9.2 (2026-12-17): [10.5281/zenodo.25316397](https://doi.org/10.5281/zenodo.25316397);
 the DOIs of earlier releases (v2.2.0 … v2.9.1) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
+Every release with its commit, DOI, Release files (sha256), format profiles, branches and how to roll back: [docs/VERSIONS.md](docs/VERSIONS.md).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result
 comes from a paper, cite the paper (table above).
 

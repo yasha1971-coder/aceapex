@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
             tsum += t; } }
     printf("[cohort] full decode of all %d genomes, XXH3 checked on the card: %.1f ms total, %.1f GB/s; %d of %d verified\n", G, tsum * 1e3, O / tsum / 1e9, G - bad, G);
     // keep genome 0 decoded for the window check
-    CK(cudaMemset(dst, 0, 4)); aceapex_gpu_decompress_async(pl[0], din[0], dout, dtmp, dst, 0, 0); CK(cudaDeviceSynchronize());
+    CK(cudaMemset(dst, 0, 4)); aceapex_gpu_decompress_async(pl[0], din[0], dout, dtmp, dst, ACEAPEX_GPU_NO_VERIFY, 0); CK(cudaDeviceSynchronize());
 
     // 2) loader across the cohort
     const uint32_t Ws[2] = {1024, 8192}; const uint32_t Ns[2] = {4096, 65536}; const int NB = 10;
