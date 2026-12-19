@@ -108,6 +108,28 @@ for v in "" "-DAX_FASTQ_NO_CHECKSUM"; do n=head_fastq_roundtrip; [ -n "$v" ] && 
 if ${CC:-gcc} -std=c99 -O2 -Ic -o $T/fq_c99 scripts/fastq_c99_test.c c/aceapex_decode.c -lzstd 2>$T/fqc.err; then
   timeout 600 $T/fq_c99 $T/fq reads2M one longread crlf plusname noplus nofinallf emptyseq text onebyte 2>/dev/null || true
 else printf 'head_fastq_c99\tfail\tbuild failed: %s\n' "$(head -c 150 $T/fqc.err | tr '\n\t' '  ')"; fi
+# head_fastq_cli (+ control): the CLI built by make reads its own FASTQ archives (2.11 candidate gate, REL211-1: until then
+# `aceapex d --in <v6> --out <file>` refused them, "Unsupported format version 6"). verify/repro/fastq_cli/reads.aet (2 blocks)
+# and every archive head_fastq_roundtrip wrote: d to a file == the original; reads.fq through c --profile fastq and d == reads.fq;
+# d --out - (stream) and r (a region across the block boundary) == the original. Control: one flipped byte in the last frame
+# of reads.aet - d must exit non-zero and leave no output file.
+if [ -x ./aceapex ]; then R=verify/repro/fastq_cli; fqn=0; fqbad=""
+  fqn=$((fqn+1)); env -i PATH="$PATH" ./aceapex d --in $R/reads.aet --out $T/fqcli_r.out >/dev/null 2>&1 && cmp -s $T/fqcli_r.out $R/reads.fq || fqbad="$fqbad d:reads"
+  # c then d (not the bytes of reads.aet: zstd frames differ between libzstd versions, CLAUDE.md 1; reads.aet is libzstd 1.4.8)
+  fqn=$((fqn+1)); env -i PATH="$PATH" ./aceapex c --in $R/reads.fq --out $T/fqcli_c.aet --profile fastq --threads 2 >/dev/null 2>&1 && [ "$(od -An -tu4 -j8 -N4 $T/fqcli_c.aet | tr -d ' ')" = 6 ] \
+    && env -i PATH="$PATH" ./aceapex d --in $T/fqcli_c.aet --out $T/fqcli_cd.out >/dev/null 2>&1 && cmp -s $T/fqcli_cd.out $R/reads.fq || fqbad="$fqbad c:reads"
+  fqn=$((fqn+1)); env -i PATH="$PATH" ./aceapex d --in $R/reads.aet --out - 2>/dev/null | cmp -s - $R/reads.fq || fqbad="$fqbad stream:reads"
+  fqn=$((fqn+1)); tail -c +30001 $R/reads.fq | head -c 8000 > $T/fqcli_g.ref
+  env -i PATH="$PATH" ./aceapex r --in $R/reads.aet --out $T/fqcli_g.out --region 30000 8000 >/dev/null 2>&1 && cmp -s $T/fqcli_g.out $T/fqcli_g.ref || fqbad="$fqbad region:reads"
+  for a in $T/fq/fq_*.aet; do fqn=$((fqn+1)); b=${a%.aet}
+    env -i PATH="$PATH" ./aceapex d --in $a --out $T/fqcli_x.out >/dev/null 2>&1 && cmp -s $T/fqcli_x.out $b.raw || fqbad="$fqbad d:$(basename $b)"; done
+  [ $fqn -ge 14 ] && [ -z "$fqbad" ] && printf 'head_fastq_cli\tpass\t%d/%d: d to a file on verify/repro/fastq_cli/reads.aet and the %d archives of head_fastq_roundtrip == originals; c --profile fastq then d == reads.fq (version 6); d --out - and a region across the block boundary == the original\n' $fqn $fqn $((fqn-4)) \
+    || printf 'head_fastq_cli\tfail\t%d checks, failed:%s\n' $fqn "$fqbad"
+  cp $R/reads.aet $T/fqcli_flip.aet; z=$(stat -c%s $T/fqcli_flip.aet); printf '\x5a' | dd of=$T/fqcli_flip.aet bs=1 seek=$((z-10)) conv=notrunc 2>/dev/null
+  if env -i PATH="$PATH" ./aceapex d --in $T/fqcli_flip.aet --out $T/fqcli_f.out >/dev/null 2>&1; then fr=fail; m="exit 0 on a flipped archive"
+  elif [ -e $T/fqcli_f.out ]; then fr=fail; m="refused but left an output file"; else fr=pass; m="refused (exit non-zero), no output file"; fi
+  printf 'head_fastq_cli_control\t%s\tone flipped byte in the last frame of reads.aet: %s\n' $fr "$m"
+else printf 'head_fastq_cli\tfail\t./aceapex missing (built by make in the judge)\nhead_fastq_cli_control\tfail\t./aceapex missing\n'; fi
 # head_ra_profile (+ control): aceapex_compress_ra - the default profile with 64 KiB blocks, same format, default bytes untouched
 # (2.10, ARCH-GPU-1C); head_ra_c99: the C99 decoder (axdec above) reads those archives byte for byte
 for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profile_control
