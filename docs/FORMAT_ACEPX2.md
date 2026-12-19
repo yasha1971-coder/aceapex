@@ -312,7 +312,7 @@ output.
 2 means. Version 3 (ACEAPEX 2.4.0) is the FAST profile, a different block layout under the
 same magic and the same first 36 header bytes: [FORMAT_FAST.md](FORMAT_FAST.md). Version 4 (ACEAPEX 2.7.0) is the CM
 profile, the same way: [FORMAT_CM.md](FORMAT_CM.md). Version 5 (ACEAPEX 2.8.0) is the BWT profile:
-[FORMAT_BWT.md](FORMAT_BWT.md) (read and written by builds with `AX_BWT`; refused elsewhere). Version 6 (planned for 2.11)
+[FORMAT_BWT.md](FORMAT_BWT.md) (read and written by builds with `AX_BWT`; refused elsewhere). Version 6 (ACEAPEX 2.11.0)
 is the FASTQ record-block profile: [FORMAT_FASTQ.md](FORMAT_FASTQ.md) (written by `--profile fastq`; read by the C++ library
 and the C99 decoder; the GPU library refuses it). No release up to 2.10 writes it, and their readers reject it by the rule below. A future
 incompatible change increments `version`; readers MUST reject versions
@@ -320,7 +320,7 @@ they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 
 error, not a hint. Compatibility rule: a reader of version N reads every archive of
 version <= N; a writer writes only the version it declares.
 
-### 6.1 Which decoder reads which version (2.10.0)
+### 6.1 Which decoder reads which version (2.11.0)
 
 Each version of the format has a list of the decoders of this project that read it. Inside the list every decoder gives
 the same bytes as the C++ library; outside it a decoder refuses the archive with an error code before decoding anything,

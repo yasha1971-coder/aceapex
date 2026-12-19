@@ -14,6 +14,18 @@ blocks — on the CPU or on the GPU — without touching the rest of the file.**
 *ACEAPEX 2.9.2 `e2cb046` (2.9.3 writes the same bytes; 2.10.0 adds the zstd frame checksums, chr1 level 12 +0.096 %), default v2 level 12, one encoder thread; AMD EPYC 4344P (ace-core) and
 NVIDIA H100 80GB; chr1.fa 253,935,557 B (sha256 04ee6db2…), clean.fastq 1,339,040,170 B (sha256 4904f539…); stored bytes
 include the required indexes; full decode and 4/64 KiB section timings of every codec are in the receipt.*
+
+| Measured (2.11.0 package) | ACEAPEX `--profile fastq` | ACEAPEX v2 / 12 | Zstd-seekable / 3, 64 KiB | Zstd-seekable / 3, 32 KiB | Receipt |
+|---|---:|---:|---:|---:|---|
+| ERR194147 1 GB stored, % of input | 21.40 | 24.83 | 25.81 | 26.46 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| ERR194147 4 KiB read p50, µs | 24.19 | — | 33.95 | 18.48 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| SRR19746232 1 GiB stored, % of input | 47.31 | 50.99 | 51.13 | 51.39 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| SRR19746232 4 KiB read p50, µs | 32.12 | — | 43.28 | 24.46 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+
+*FASTQ profile = header version 6 (2.11.0); the GPU library does not read it. AMD EPYC 4344P (ace-core), 1 thread, archive
+opened once, 1000 random 4 KiB reads, each compared with the original; static zstd 1.6.0; inputs, sha256 and commands in the
+receipt.*
+
 Region-access modes `--ra` (CPU) and `--ra-gpu` (GPU), new in 2.10.0: results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
 
 ```bash
