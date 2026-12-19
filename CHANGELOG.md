@@ -4,6 +4,20 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased (2.11.0)
+
+- **FASTQ record-block profile (FQPROF-1, header version 6, `docs/FORMAT_FASTQ.md`): `aceapex_compress_fastq`, CLI
+  `c --profile fastq`.** Blocks of whole records (about 32 KiB), five zstd-12 frames each (names, sequences, plus lines,
+  qualities, lengths), with their content checksums; what does not parse as FASTQ goes into raw blocks, so every input
+  round-trips. Header and table carry CRC32C; a region read finds its blocks by binary search.
+  - Readers: the C++ library and CLI (whole, region, ranges, stream) and the C99 decoder (Python); the GPU library refuses
+    version 6; releases up to 2.10 refuse it with an error code. Default bytes of every level unchanged.
+  - ace-core, static zstd 1.6.0, 1 thread, archive opened once, 1000 random 4 KiB reads: ERR194147 1 GB -15.20 % against
+    level 12, p50 25.16 us; SRR19746232 1 GB -7.58 %, p50 31.87 us. Beside it on ERR194147, zstd-seekable/3 with 64 KiB frames
+    (TRINITY's run): 25.81 % of the input, p50 33.15 us.
+  - Claims `head_fastq_roundtrip`, `head_fastq_reject` (+ control), `head_fastq_c99`; FASTQ archives in api_fuzz and the
+    ClusterFuzzLite seeds.
+
 ## v2.10.0 — 2026-12-19
 
 Region reads without decoding the file, on the CPU and on the GPU, in the same format v2.

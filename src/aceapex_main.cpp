@@ -2224,6 +2224,7 @@ static int ax_cli_close_out(FILE* f, const char* out_path) {
 #include "ax_fast_glue.h"   // FAST profile (header version 3): levels 11..18, ax_fast_* (2.4.0)
 #include "ax_cm.h"          // CM profile (header version 4): level 21, ax_cm_* (2.7.0, docs/CM-1.md)
 #include "ax_bwt.h"         // BWT profile (header version 5): level 22, ax_bwt_* (2.8.0, docs/FORMAT_BWT.md; codec only with AX_BWT)
+#include "ax_fastq.h"       // FASTQ record-block profile (header version 6): ax_fastq_* (FQPROF-1, docs/FORMAT_FASTQ.md)
 // the fast profile in the CLI: src -> archive file; level 11..18
 static int ax_cli_fast_compress(const char* in_path, const char* out_path, const uint8_t* src, size_t src_size, int threads, int level) {
     const double t0 = now_sec();
@@ -2241,6 +2242,7 @@ static int ax_cli_fast_compress(const char* in_path, const char* out_path, const
     fprintf(stderr, "  Encode: %.2f MB/s  (%.3fs, %d threads)\n  XXH3:   %016llx\n", src_size / t_enc / 1e6, t_enc, threads, (unsigned long long)hv);
     return 0;
 }
+static bool g_cli_fastq = false;   // CLI --profile fastq (FQPROF-1): header version 6, ax_fastq_compress
 static int do_compress(const char* in_path, const char* out_path, int threads, int level=2) {
 #ifdef ACEAPEX_ENV_TUNING
     if (ax_getenv("AX_LINEMODEL") && atoi(ax_getenv("AX_LINEMODEL"))) return ax_cli_lm_compress(in_path, out_path, threads, level);
@@ -2273,6 +2275,25 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
     t_fread=now_sec()-t_fread;
 
     fprintf(stderr,"[*] Compress: %s (%.2f MB) threads=%d\n",in_path,src_size/1e6,threads);
+    if (g_cli_fastq) {                                // FASTQ record-block profile (header version 6, FQPROF-1)
+        const double t0 = now_sec(); std::vector<uint8_t> arc(aceapex_compress_bound(src_size));
+        const int64_t total = ax_fastq_compress(src, src_size, arc.data(), arc.size(), threads); const double t_enc = now_sec() - t0;
+        int rc = 1;
+        if (total < 0) fprintf(stderr, "FASTQ encode failed (%lld)\n", (long long)total);
+        else { FILE* fout = ax_cli_open_out(out_path);
+            if (!fout) fprintf(stderr, "Cannot write: %s\n", out_path);
+            else { fwrite(arc.data(), 1, (size_t)total, fout); rc = ax_cli_close_out(fout, out_path);
+                uint32_t raw = 0; const uint32_t nb = axq::rd32(arc.data() + 24); const uint8_t* pay = arc.data() + 68 + 8 * (size_t)nb;
+                for (uint32_t b = 0, po = 0; b < nb; b++) { if (pay[po] == 1) raw++; po += axq::rd32(arc.data() + 68 + 8 * (size_t)b + 4); }
+                fprintf(stderr, "  Profile:    FASTQ, %u blocks (%u raw: not FASTQ records)%s\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx\n  Encode: %.2f MB/s  (%.3fs, %d threads)\n",
+                        nb, raw, raw == nb ? " - the input is not FASTQ, no gain from this profile" : "", src_size, (long long)total, (double)src_size / (double)total, src_size / t_enc / 1e6, t_enc, threads); } }
+#ifdef _WIN32
+        free((void*)src);
+#else
+        if (src_is_mmap) munmap((void*)src, src_size); else free((void*)src);
+#endif
+        return rc;
+    }
     if (ax_bwt_level(level)) {                        // BWT profile (header version 5, 2.8.0): blocks of 8 MiB on the pool
         const double t0 = now_sec(); std::vector<uint8_t> arc(ax_bwt_bound(src_size));
         const int64_t total = ax_bwt_compress(src, src_size, arc.data(), arc.size(), threads); const double t_enc = now_sec() - t0;
@@ -3047,7 +3068,7 @@ int main(int argc, char** argv) {
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
-    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dflt=false, lvset=false; int ra=0;
+    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dflt=false, lvset=false, fq=false; int ra=0;
     uint64_t reg_off=0,reg_len=0;
     for(int i=2;i<argc;i++) {
         if (!strcmp(argv[i],"--in")&&i+1<argc) in=argv[++i];
@@ -3059,7 +3080,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"--fast")) { level=11; lvset=true; }
         else if (!strcmp(argv[i],"--ra")) ra=1;   // 2.10 (ARCH-GPU-1C): aceapex_compress_ra
         else if (!strcmp(argv[i],"--ra-gpu")) ra=2;   // 2.10: aceapex_compress_ra_gpu (open profile + 64 KiB blocks)   // the default profile's fast level (2.7.x level 1)
-        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"bwt")) bwt=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm, bwt)\n",p); return 1; } }
+        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"bwt")) bwt=true; else if (!strcmp(p,"fastq")) fq=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm, bwt, fastq)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
     // 2.8.0 level numbers (TurboBench #78; ax_level_internal in ax_fast_glue.h): --level N is the library's level - 1..9 the
@@ -3077,6 +3098,8 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     if ((!strcmp(cmd,"c") || !strcmp(cmd,"d")) && ax_cli_stdin(in)) return 1;
 #endif
+    if (fq && (fast || cm || bwt || ra || lvset)) { fprintf(stderr,"--profile fastq takes no level and no --ra\n"); return 1; }
+    g_cli_fastq = fq;
     if (!strcmp(cmd,"c")) { if (!out) { fprintf(stderr,"--out required\n"); return 1; } return do_compress(in,out,thr,level); }
     if (!strcmp(cmd,"d")) { if (!out) { fprintf(stderr,"--out required (or - for stdout)\n"); return 1; } return strcmp(out,"-") ? ax_cli_decompress_file(in,out,thr) : do_decompress_stream(in,thr); }
     if (!strcmp(cmd,"t")) return do_test(in,thr,level);
