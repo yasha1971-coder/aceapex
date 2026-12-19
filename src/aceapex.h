@@ -7,9 +7,9 @@ extern "C" {
 #endif
 
 #define ACEAPEX_VERSION_MAJOR 2
-#define ACEAPEX_VERSION_MINOR 10
+#define ACEAPEX_VERSION_MINOR 11
 #define ACEAPEX_VERSION_PATCH 0
-#define ACEAPEX_VERSION_STRING "2.10.0"
+#define ACEAPEX_VERSION_STRING "2.11.0"
 
 /* One-shot compression */
 int64_t aceapex_compress(
@@ -125,7 +125,7 @@ int64_t aceapex_decompress_ranges(
    block (chr1: 4 KiB read p50 443 -> 49 us on one core, archive +0.43 %). Same format: every reader of the default
    profile reads it. Other levels: ACEAPEX_ERR_DATA. CLI: c --ra. */
 int64_t aceapex_compress_ra(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
-/* FQPROF-1 (planned 2.11): the FASTQ record-block profile, header version 6 (docs/FORMAT_FASTQ.md): blocks of about 32 KiB
+/* FQPROF-1 (2.11): the FASTQ record-block profile, header version 6 (docs/FORMAT_FASTQ.md): blocks of about 32 KiB
    made of whole records, five zstd frames per block (names, sequences, plus lines, qualities, lengths); what does not
    parse as FASTQ is stored in raw blocks, so any input round-trips. Read by aceapex_decompress*, region, ranges and
    stream; older readers refuse version 6. aceapex_compress_bound(n) bounds the archive. CLI: c --profile fastq. */

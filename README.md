@@ -17,7 +17,7 @@ include the required indexes; full decode and 4/64 KiB section timings of every 
 Region-access modes `--ra` (CPU) and `--ra-gpu` (GPU), new in 2.10.0: results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
 
 ```bash
-V=2.10.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
+V=2.11.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
