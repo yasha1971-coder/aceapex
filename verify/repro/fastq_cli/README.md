@@ -1,7 +1,7 @@
 # FASTQ archive the CLI refused (2.11 candidate gate, REL211-1, 19.12.2026)
 
 `reads.fq` - 160 FASTQ records, 46 005 B (sha256 1643dae1…), from `gen.py`. `reads.aet` - `aceapex c --profile fastq` of it:
-header version 6, 2 blocks, 21 496 B.
+header version 6, 2 blocks, 21 496 B, written with libzstd 1.4.8 (the bytes of the zstd frames depend on the libzstd version, so the judge re-encodes and decodes instead of comparing archive bytes).
 
 Found on the 2.11.0 measurement package (dev ea672cd + version): `aceapex d --in <version-6 archive> --out <file>` stopped with
 "Unsupported format version 6 (this build reads 2, 3, 4 and 5)" - the file decode of the CLI checked the header version itself
