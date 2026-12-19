@@ -88,8 +88,8 @@ jobs:
       with: {name: results-HEAD, path: "results/HEAD*.json", if-no-files-found: ignore}
 
   # CLANG-CI-1 (2.6.7, word of Yakiv 29.11): the same judge built with the runner's clang, and the archive bytes of clang and
-  # gcc builds compared on every conformance input and chr1 at levels 1-4, 11-18 (scripts/clang_gcc_bytes.sh, with its
-  # negative control). The format must not depend on the compiler (as LZ4 / zstd).
+  # gcc builds compared on every conformance input at all 12 levels and chr1 (levels 5-8 on its first 16 MiB, CLANG-SLICE-1;
+  # scripts/clang_gcc_bytes.sh, with its negative control). The format must not depend on the compiler (as LZ4 / zstd).
   clang:
     name: clang (ubuntu) - make test + archive bytes equal to gcc
     runs-on: ubuntu-24.04
@@ -124,7 +124,7 @@ jobs:
     - name: Failed claims
       if: failure()
       run: python3 -c "import json;d=json.load(open('results/HEAD.failed.json'));print('missing:',d['provenance'].get('missing'));[print(c['claim_id'],c['verdict'],'measured:',str(c.get('measured'))[:300]) for c in d['result']['claims'] if c['verdict'] not in ('pass','skipped','declared')]" || true
-    - name: archive bytes clang == gcc (conformance inputs + chr1, levels 1-4 and 11-18)
+    - name: archive bytes clang == gcc (conformance inputs at 12 levels; chr1 at 11-14 and 1-4, its first 16 MiB at 5-8)
       run: bash scripts/clang_gcc_bytes.sh ~/golden/genome/chr1.fa
     - name: negative control of the byte comparison (another literal chunk size must differ)
       run: |
