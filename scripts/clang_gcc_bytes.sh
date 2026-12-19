@@ -10,7 +10,7 @@
 # (another literal chunk size), so the archives of the inputs above 64 KiB must differ: the script must exit 1.
 set -uo pipefail
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-F="-std=c++17 -O3 -march=native -funroll-loops -DACEAPEX_CLI"
+F="-std=c++17 -O3 -march=${MARCH:-native} -funroll-loops -DACEAPEX_CLI"   # MARCH: as the Makefile (the clang CI job: x86-64-v3)
 g++ $F -Isrc -o $T/cli_gcc src/aceapex_api.cpp -lzstd -lpthread || { echo "gcc build failed"; exit 1; }
 CF=""; CE=""; [ "${CONTROL:-0}" = 1 ] && { CF="-DACEAPEX_ENV_TUNING"; CE="LIT_CHUNK=131072"; echo "CONTROL: clang encodes with $CE"; }
 clang++ $F $CF -Isrc -o $T/cli_clang src/aceapex_api.cpp -lzstd -lpthread || { echo "clang build failed"; exit 1; }
