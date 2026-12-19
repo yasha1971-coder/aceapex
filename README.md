@@ -11,13 +11,13 @@ blocks — on the CPU or on the GPU — without touching the rest of the file.**
 | clean.fastq stored, % of input | 25.012 | 27.443 | 25.982 | 26.887 | [HW-TRUNK-GPU-1](https://github.com/yasha1971-coder/hw-apex-bench/blob/48397711738966e4cd7bea977ee8d6095a5eaac2/evidence/hw-trunk-gpu-1/RESULTS.md) |
 | one archive (one SHA-256) decoded byte for byte on the CPU and on an H100 | yes (both corpora) | — | — | — | [HW-TRUNK-GPU-1](https://github.com/yasha1971-coder/hw-apex-bench/blob/48397711738966e4cd7bea977ee8d6095a5eaac2/evidence/hw-trunk-gpu-1/RESULTS.md) |
 
-*ACEAPEX 2.9.2 `e2cb046` (2.9.3 writes the same bytes), default v2 level 12, one encoder thread; AMD EPYC 4344P (ace-core) and
+*ACEAPEX 2.9.2 `e2cb046` (2.9.3 writes the same bytes; 2.10.0 adds the zstd frame checksums, chr1 level 12 +0.096 %), default v2 level 12, one encoder thread; AMD EPYC 4344P (ace-core) and
 NVIDIA H100 80GB; chr1.fa 253,935,557 B (sha256 04ee6db2…), clean.fastq 1,339,040,170 B (sha256 4904f539…); stored bytes
 include the required indexes; full decode and 4/64 KiB section timings of every codec are in the receipt.*
-Region-access mode `--ra`: in 2.10, results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
+Region-access modes `--ra` (CPU) and `--ra-gpu` (GPU), new in 2.10.0: results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
 
 ```bash
-V=2.9.3   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
+V=2.10.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
