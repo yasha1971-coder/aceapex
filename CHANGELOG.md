@@ -4,7 +4,17 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased (2.10.0)
+## v2.10.0 — 2026-12-19
+
+Region reads without decoding the file, on the CPU and on the GPU, in the same format v2.
+- New: two writer options, `--ra` (CPU region reads) and `--ra-gpu` (GPU region reads); zstd frames carry their content
+  checksum; the GPU library does not hang and does not output unchecked bytes by default (GPUSAFE-2); one nvCOMP call per
+  region; the version tree `docs/VERSIONS.md`.
+- Unchanged: the format (version 2 for the default levels; 2.9.3 readers read every 2.10.0 archive, 2.10.0 reads every older
+  one); the bytes of levels 1-10 and 21-23; the default writer (no option = the 2.9.3 block layout).
+- Price: decompression of levels 0, 11-20, 24, 25 up to about 6 % slower (zstd checks each frame's XXH64; level 13 on
+  silesia -6.13 %, declared to the performance guard); their archives +0.1 % on DNA; `--ra` +0.43 % size on chr1, `--ra-gpu`
+  +4.84 % against level 12.
 
 - **GPU region mode (ARCH-GPU-1D, Yakiv 18.12): `aceapex_compress_ra_gpu`, CLI `c --ra-gpu`.** `--ra` with the open profile of
   v2 (no zstd frame, own GPU kernels).
@@ -42,6 +52,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     `ACEAPEX_GPU_E_TIMEOUT`. `aceapex_gpu_decompress_sync`: a bounded wait in this process; after a timeout every call
     returns `ACEAPEX_GPU_E_POISONED`. New codes `E_TIMEOUT`, `E_POISONED`, `E_WORKER`, `E_STATUS`.
   - Claims `head_gpu_isolate` (+ 2 controls); `head_gpu_abi` checks the poisoned process.
+- **Docs and CI:** `docs/VERSIONS.md` and `scripts/versions.py` - every release with its commit, Release files, sha256 and DOI,
+  from git and the GitHub API (#136); README opens with one measured table and its receipts, the install version set by
+  `scripts/readme_version.sh` (#137); FORMAT_ACEPX2 reserves header version 6 for the FASTQ profile planned for 2.11 - no
+  2.10 code writes or reads it (#138); the performance guard accepts a declared speed change (`PERFGUARD-SPEED-CHANGES`, #132);
+  the CI byte comparison of gcc and clang builds runs levels 5-8 on the first 16 MiB of chr1 (#139).
 
 ## v2.9.3 — 2026-12-17
 

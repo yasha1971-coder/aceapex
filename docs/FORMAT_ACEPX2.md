@@ -312,27 +312,33 @@ output.
 2 means. Version 3 (ACEAPEX 2.4.0) is the FAST profile, a different block layout under the
 same magic and the same first 36 header bytes: [FORMAT_FAST.md](FORMAT_FAST.md). Version 4 (ACEAPEX 2.7.0) is the CM
 profile, the same way: [FORMAT_CM.md](FORMAT_CM.md). Version 5 (ACEAPEX 2.8.0) is the BWT profile:
-[FORMAT_BWT.md](FORMAT_BWT.md) (read and written by builds with `AX_BWT`; refused elsewhere). A future
+[FORMAT_BWT.md](FORMAT_BWT.md) (read and written by builds with `AX_BWT`; refused elsewhere). Version 6 is
+reserved for the FASTQ record-block profile (FQPROF-1, planned for 2.11; its specification will be FORMAT_FASTQ.md): no
+release writes it, and every reader up to 2.10 rejects it by the rule below. A future
 incompatible change increments `version`; readers MUST reject versions
 they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 reads 2, 3, 4 and 5). Flag bits in stream words are reserved: unknown set bits are an
 error, not a hint. Compatibility rule: a reader of version N reads every archive of
 version <= N; a writer writes only the version it declares.
 
-### 6.1 Which decoder reads which version (2.9.2)
+### 6.1 Which decoder reads which version (2.10.0)
 
 Each version of the format has a list of the decoders of this project that read it. Inside the list every decoder gives
 the same bytes as the C++ library; outside it a decoder refuses the archive with an error code before decoding anything,
 and never outputs bytes. Measured at v2.9.2 on an empty input and on 4 MiB of silesia at levels 0 … 25 (yasha-context
 `BUS/reports/ACEAPEX/ACEAPEX-LEVELMAP-1.md`); the GPU column is the plan builder's decision (`aceapex_gpu_plan_create`),
 the FPGA column is the host program of the FPGA decoder (repository xqbpb, branch fpga1).
+2.10.0 adds two writer options that write version 2 (no new version): `--ra` (64 KiB blocks, zstd chunks) and `--ra-gpu`
+(64 KiB blocks, the open profile: no zstd frame). Every reader of version 2 reads them, the 2.9.3 readers included (claims
+`head_ra_profile` and `head_ra_c99`; release gate J6 of 2.10.0 decodes them with the 2.9.3 CLI).
 
 | version | written by levels | C++ library, CLI | C99 decoder, `axdec`, Python | GPU library | FPGA decoder |
 |---|---|---|---|---|---|
 | 2, the empty archive (1.2) | every level, for an empty input | reads | reads | reads | reads |
-| 2 | 11-14 (0 = 12; 15-20 and 24, 25 = 14) | reads | reads | reads; zstd chunks need nvCOMP, else `ACEAPEX_GPU_E_NVCOMP` | refuses |
+| 2 | 11-14 (0 = 12; 15-20 and 24, 25 = 14); `--ra`, `--ra-gpu` (2.10.0) | reads | reads | reads; zstd chunks need nvCOMP, else `ACEAPEX_GPU_E_NVCOMP` (`--ra-gpu` archives have none) | refuses |
 | 3 (FAST) | 1-10 | reads | reads | refuses, `ACEAPEX_GPU_E_ARCHIVE` | reads |
 | 4 (CM) | 21, 23 | reads | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 5 (BWT) | 22 | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+| 6 (FASTQ, reserved) | none yet (FQPROF-1, planned 2.11) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 
 The default format, version 2 (level 0 = 12, levels 11-14), is one file that decodes byte for byte the same on the CPU and
 the GPU. The other profiles - version 3 (fast, levels 1-10; CPU and FPGA), 4 (CM) and 5 (BWT; C++ library and CLI) - are
