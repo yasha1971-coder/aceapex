@@ -4,7 +4,7 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## v2.11.0 — 2026-12-19
+## v2.11.0 — 2026-12-20
 
 The FASTQ record-block profile, header version 6.
 - New: `c --profile fastq` (`aceapex_compress_fastq`) writes version 6; the C++ library and CLI and the C99 decoder (Python)
@@ -12,6 +12,8 @@ The FASTQ record-block profile, header version 6.
 - Unchanged: the bytes of every level 0-25 and of `--ra` / `--ra-gpu`; 2.10 and 2.11 read each other's archives of versions 2-5.
 - Price: the GPU library does not read version 6 (it refuses it with `ACEAPEX_GPU_E_ARCHIVE`); releases up to 2.10 refuse it
   with an error code.
+- Decompression of level 4 is 2.5-4.5 % slower than in 2.10.0 (two runs, silesia, 1 thread): binary layout; the decoder code of
+  levels 1-10 did not change.
 
 - **FASTQ record-block profile (FQPROF-1, header version 6, `docs/FORMAT_FASTQ.md`): `aceapex_compress_fastq`, CLI
   `c --profile fastq`.** Blocks of whole records (about 32 KiB), five zstd-12 frames each (names, sequences, plus lines,
