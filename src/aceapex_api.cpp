@@ -283,6 +283,9 @@ static int64_t ax_decompress_mt_impl(
     if (axlm::is(src, src_size)) return dst ? axlm::decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads) : ACEAPEX_ERR_DATA;
 #endif
     if (src && axf_is_v3((const uint8_t*)src, src_size)) return dst ? ax_fast_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads) : ACEAPEX_ERR_DATA;
+    if (src && axq::is_v6((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;   // FASTQ profile (FQPROF-1)
+        const int64_t r = ax_fastq_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (src && axb::is_v5((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;   // BWT profile (2.8.0)
         const int64_t r = ax_bwt_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
@@ -394,6 +397,11 @@ static int64_t ax_decompress_region_impl(
     if (axf_is_v3(p, src_size)) {                      // fast profile: the covering blocks, one thread
         axf_arc_t a; if (axf_open(p, src_size, &a) != 0 || !dst) return ACEAPEX_ERR_DATA;
         return ax_fast_region(a, (uint8_t*)dst, dst_capacity, offset, length, 1);
+    }
+    if (axq::is_v6(p, src_size)) {                     // FASTQ profile (FQPROF-1): the covering blocks, one thread
+        if (!dst && length) return ACEAPEX_ERR_DATA;
+        const int64_t r = ax_fastq_region(p, src_size, (uint8_t*)dst, dst_capacity, offset, length);
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
     }
     if (axb::is_v5(p, src_size)) {                     // BWT profile (2.8.0): the covering blocks, one thread
         if (!dst && length) return ACEAPEX_ERR_DATA;
@@ -571,6 +579,7 @@ static int64_t ax_decompress_ranges_impl(
 
     const uint8_t* p=(const uint8_t*)src;
     if (axf_is_v3(p, src_size)) return ax_fast_ranges(p, src_size, ranges, count, threads);
+    if (axq::is_v6(p, src_size)) { const int64_t r = ax_fastq_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }   // FASTQ (FQPROF-1)
     if (axb::is_v5(p, src_size)) { const int64_t r = ax_bwt_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }   // BWT (2.8.0)
     if (axc::is_v4(p, src_size)) { const int64_t r = ax_cm_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     AetHeader hdr; memcpy(&hdr,p,sizeof(hdr));
@@ -772,6 +781,8 @@ static int64_t ax_decompress_stream_impl(aceapex_read_fn rd, void* rctx, aceapex
     AetHeader hdr; if (!st_read(c, 0, &hdr, sizeof hdr)) return ACEAPEX_ERR_DATA;
     if (memcmp(hdr.magic, "ACEPX2\0\0", 8) != 0) return ACEAPEX_ERR_DATA;
     if (axf_is_v3((const uint8_t*)&hdr, sizeof hdr)) return ax_fast_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);
+    if (axq::is_v6((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_fastq_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // FASTQ (FQPROF-1)
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (axb::is_v5((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_bwt_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // BWT (2.8.0)
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (axc::is_v4((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_cm_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);
@@ -942,6 +953,14 @@ static int64_t ax_compress_ra_mode(int mode, const void* src, size_t src_size, v
 #endif
     } } scope(mode);
     return ax_api<int64_t>([&] { return ax_compress_impl(src, src_size, dst, dst_capacity, level, threads); }); }
+// FQPROF-1: the FASTQ record-block profile (header version 6, docs/FORMAT_FASTQ.md); aceapex_compress_bound(n) is enough
+int64_t aceapex_compress_fastq(const void* src, size_t src_size, void* dst, size_t dst_capacity, int threads) {
+    return ax_api<int64_t>([&]() -> int64_t {
+        if (src_size == 0) { if (!dst) return ACEAPEX_ERR_DATA; if (dst_capacity < sizeof(AetHeader)) return ACEAPEX_ERR_BUFFER;
+            AetHeader eh; ax_empty_header(eh); memcpy(dst, &eh, sizeof eh); return (int64_t)sizeof eh; }
+        if (!src || !dst) return ACEAPEX_ERR_DATA;
+        const int64_t r = ax_fastq_compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads <= 0 ? 8 : threads);
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }); }
 int64_t aceapex_compress_ra(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads) {
     return ax_compress_ra_mode(1, src, src_size, dst, dst_capacity, level, threads); }
 int64_t aceapex_compress_ra_gpu(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads) {

@@ -4,6 +4,40 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.11.0 — 2026-12-20
+
+The FASTQ record-block profile, header version 6.
+- New: `c --profile fastq` (`aceapex_compress_fastq`) writes version 6; the C++ library and CLI and the C99 decoder (Python)
+  read it, whole and by region.
+- Unchanged: the bytes of every level 0-25 and of `--ra` / `--ra-gpu`; 2.10 and 2.11 read each other's archives of versions 2-5.
+- Price: the GPU library does not read version 6 (it refuses it with `ACEAPEX_GPU_E_ARCHIVE`); releases up to 2.10 refuse it
+  with an error code.
+- Decompression of level 4 is 2.5-4.5 % slower than in 2.10.0 (two runs, silesia, 1 thread): binary layout; the decoder code of
+  levels 1-10 did not change.
+
+- **FASTQ record-block profile (FQPROF-1, header version 6, `docs/FORMAT_FASTQ.md`): `aceapex_compress_fastq`, CLI
+  `c --profile fastq`.** Blocks of whole records (about 32 KiB), five zstd-12 frames each (names, sequences, plus lines,
+  qualities, lengths), with their content checksums; what does not parse as FASTQ goes into raw blocks, so every input
+  round-trips. Header and table carry CRC32C; a region read finds its blocks by binary search.
+  - Readers: the C++ library and CLI (whole, region, ranges, stream) and the C99 decoder (Python); the GPU library refuses
+    version 6; releases up to 2.10 refuse it with an error code. Default bytes of every level unchanged.
+  - The 2.11.0 package (static zstd 1.6.0), ace-core (AMD EPYC 4344P), 1 thread, archive opened once, 1000 random 4 KiB
+    reads (`docs/research/fastq_211/RESULTS.md`):
+
+    | input | FASTQ profile | level 12 | zstd-seekable/3, 64 KiB frames | zstd-seekable/3, 32 KiB frames |
+    |---|---:|---:|---:|---:|
+    | ERR194147 1 GB: % of input | 21.40 | 24.83 | 25.81 | 26.46 |
+    | ERR194147: 4 KiB read p50, us | 24.19 | — | 33.95 | 18.48 |
+    | SRR19746232 1 GiB: % of input | 47.31 | 50.99 | 51.13 | 51.39 |
+    | SRR19746232: 4 KiB read p50, us | 32.12 | — | 43.28 | 24.46 |
+
+    At equal 32 KiB blocks zstd-seekable/3 reads a 4 KiB region in less time (p50); the FASTQ profile stores fewer bytes.
+  - Claims `head_fastq_roundtrip`, `head_fastq_reject` (+ control), `head_fastq_c99`; FASTQ archives in api_fuzz and the
+    ClusterFuzzLite seeds.
+  - The CLI decodes version 6 to a file (`aceapex d`): until this fix it refused its own FASTQ archives ("Unsupported format
+    version 6"), found on the 2.11 candidate; `r` and `d --out -` already read them. Claim `head_fastq_cli` (+ control),
+    regression input `verify/repro/fastq_cli/`.
+
 ## v2.10.0 — 2026-12-19
 
 Region reads without decoding the file, on the CPU and on the GPU, in the same format v2.

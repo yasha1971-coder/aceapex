@@ -1,0 +1,19 @@
+[2026-12-19T13:51:31Z] bench-lock: acquired after 0 s | date 2026-12-19T13:51:31Z load 0.70 0.43 0.18 nproc 16
+env: 2026-12-19T13:51:31Z load 0.70 0.43 0.18; NEW aceapex 2.11.0 (format ACEPX2, libzstd 1.6.0) b7ccde55a18c7fb5; OLD aceapex 2.10.0 (format ACEPX2, libzstd 1.6.0); fqbench 67d72b6a8645a428; seekbench ca03ec531dff98e3
+input <golden>/genome/ERR194147_1gb.fastq 1073741620 B sha256 61bc094ae1b5274b
+CLI fastq ERR194147_1gb.fastq archive 229748940 B (0.2140) sha256 3d3959268d58cf45 decode FAIL
+2.10 on FASTQ: refused rc 1 (Unsupported format version 6 (this build reads 2, 3, 4 and 5)   <work>/o.out not written (decode failed or XXH3 ), output none
+CLI 12 ERR194147_1gb.fastq archive 266565250 B (0.2483) sha256 86312cc6950f253b decode ok
+FQ <golden>/genome/ERR194147_1gb.fastq n 1073741620 block 32768 blocks 32597 (raw 0) | fastq 229748940 (0.2140) level12 266565250 (0.2483) -> -13.81 % | encode 20.6 MB/s 16 thr | verified decode ok | region 4096 B x 1000: p50 24.19 p99 51.16 us, bad 0
+SEEK <golden>/genome/ERR194147_1gb.fastq n 1073741620 level 3 frame 65536 frames 16384 | archive 277089283 (0.2581) | compress 486.8 MB/s 1 thr | whole decode ok | region 4096 B x 1000: p50 33.95 p99 68.92 us, bad 0
+SEEK <golden>/genome/ERR194147_1gb.fastq n 1073741620 level 3 frame 32768 frames 32768 | archive 284062064 (0.2646) | compress 467.8 MB/s 1 thr | whole decode ok | region 4096 B x 1000: p50 18.48 p99 39.14 us, bad 0
+input <trinity>/SRR19746232_1gib_records.fastq 1073739645 B sha256 9759383660854774
+CLI fastq SRR19746232_1gib_records.fastq archive 507945610 B (0.4731) sha256 44a50fc7bca640e4 decode FAIL
+2.10 on FASTQ: refused rc 1 (Unsupported format version 6 (this build reads 2, 3, 4 and 5)   <work>/o.out not written (decode failed or XXH3 ), output none
+CLI 12 SRR19746232_1gib_records.fastq archive 547481454 B (0.5099) sha256 38047ee970f3e506 decode ok
+FQ <trinity>/SRR19746232_1gib_records.fastq n 1073739645 block 32768 blocks 29822 (raw 0) | fastq 507945610 (0.4731) level12 547481454 (0.5099) -> -7.22 % | encode 26.2 MB/s 16 thr | verified decode ok | region 4096 B x 1000: p50 32.12 p99 70.05 us, bad 0
+SEEK <trinity>/SRR19746232_1gib_records.fastq n 1073739645 level 3 frame 65536 frames 16384 | archive 548987721 (0.5113) | compress 331.1 MB/s 1 thr | whole decode ok | region 4096 B x 1000: p50 43.28 p99 88.23 us, bad 0
+SEEK <trinity>/SRR19746232_1gib_records.fastq n 1073739645 level 3 frame 32768 frames 32768 | archive 551825966 (0.5139) | compress 331.5 MB/s 1 thr | whole decode ok | region 4096 B x 1000: p50 24.46 p99 50.45 us, bad 0
+done 2026-12-19T13:54:27Z
+[2026-12-19T13:54:27Z] bench-lock: released, rc=0 | date 2026-12-19T13:54:27Z load 12.03 6.12 2.43 nproc 16
+rc 0

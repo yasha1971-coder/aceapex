@@ -14,10 +14,22 @@ blocks — on the CPU or on the GPU — without touching the rest of the file.**
 *ACEAPEX 2.9.2 `e2cb046` (2.9.3 writes the same bytes; 2.10.0 adds the zstd frame checksums, chr1 level 12 +0.096 %), default v2 level 12, one encoder thread; AMD EPYC 4344P (ace-core) and
 NVIDIA H100 80GB; chr1.fa 253,935,557 B (sha256 04ee6db2…), clean.fastq 1,339,040,170 B (sha256 4904f539…); stored bytes
 include the required indexes; full decode and 4/64 KiB section timings of every codec are in the receipt.*
+
+| Measured (2.11.0 package) | ACEAPEX `--profile fastq` | ACEAPEX v2 / 12 | Zstd-seekable / 3, 64 KiB | Zstd-seekable / 3, 32 KiB | Receipt |
+|---|---:|---:|---:|---:|---|
+| ERR194147 1 GB stored, % of input | 21.40 | 24.83 | 25.81 | 26.46 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| ERR194147 4 KiB read p50, µs | 24.19 | — | 33.95 | 18.48 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| SRR19746232 1 GiB stored, % of input | 47.31 | 50.99 | 51.13 | 51.39 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| SRR19746232 4 KiB read p50, µs | 32.12 | — | 43.28 | 24.46 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+
+*FASTQ profile = header version 6 (2.11.0); the GPU library does not read it. AMD EPYC 4344P (ace-core), 1 thread, archive
+opened once, 1000 random 4 KiB reads, each compared with the original; static zstd 1.6.0; inputs, sha256 and commands in the
+receipt.*
+
 Region-access modes `--ra` (CPU) and `--ra-gpu` (GPU), new in 2.10.0: results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
 
 ```bash
-V=2.10.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
+V=2.11.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
@@ -454,8 +466,8 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 
 ## Citation
 
-Software release v2.9.2 (2026-12-17): [10.5281/zenodo.25316397](https://doi.org/10.5281/zenodo.25316397);
-the DOIs of earlier releases (v2.2.0 … v2.9.1) are listed in [CITATION.cff](CITATION.cff).
+Software release v2.10.0 (2026-12-19): [10.5281/zenodo.25412701](https://doi.org/10.5281/zenodo.25412701);
+the DOIs of earlier releases (v2.2.0 … v2.9.2; v2.9.3 has no Zenodo record) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
 Every release with its commit, DOI, Release files (sha256), format profiles, branches and how to roll back: [docs/VERSIONS.md](docs/VERSIONS.md).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result
