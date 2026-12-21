@@ -99,7 +99,7 @@ done < verify/fixtures/bwt/v5/manifest.tsv
   || printf 'head_bwt_fixtures\tfail\t%s\n' "${xbad:- no fixtures}"
 # version-7 fixtures (BWT-TAR-1): decode to the gen7.py input, re-encode to the same bytes
 ybad=""; ny=0; python3 verify/fixtures/bwt/v7/gen7.py $T/in/tar7
-while IFS=$'\t' read -r name isha asha envv; do case "$name" in \#*|"") continue;; esac; ny=$((ny+1)); f=verify/fixtures/bwt/v7/$name; E=""; [ -n "${envv:-}" ] && [ "$envv" != "-" ] && E="$envv"
+while IFS=$'\t' read -r name isha asha envv; do case "$name" in \#*|"") continue;; esac; ny=$((ny+1)); f=verify/fixtures/bwt/v7/$name; E=""; [ -n "${envv:-}" ] && [ "$envv" != "-" ] && E="$envv"   # one or more NAME=value
   [ "$(sha256sum < $f | cut -c1-64)" = "$asha" ] || ybad="$ybad $name:archive-sha"
   [ "$(sha256sum < $T/in/tar7 | cut -c1-64)" = "$isha" ] || ybad="$ybad $name:gen7.py"
   env -i PATH="$PATH" $B d --in $f --out $T/y.out >/dev/null 2>&1; [ "$(sha256sum < $T/y.out 2>/dev/null | cut -c1-64)" = "$isha" ] || ybad="$ybad $name:decode"

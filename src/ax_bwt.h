@@ -206,8 +206,16 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
     try {
         const crown2h23::Bytes in(src, src + n); crown2h23::Bytes best; uint64_t best_need = 0; std::string err;
         // TRINITY-BWTENC-1: one preprocess + one BWT per filter for both coders (encode_pair); selection unchanged
-        const crown2h23::Entropy ents[2] = {crown2h23::Entropy::V3, crown2h23::Entropy::QFCdf}; crown2h23::Bytes frs[2]; crown2h23::ArchiveChoice chs[2];
-        if (!crown2h23::encode_pair(in, ents, 2, frs, chs, err)) return codec_err(err);
+        // version 5: V3 and QFCdf (the release pair). Version 7 (BWT-TAR-1 step 4, FORMAT_BWT 6.6): also QF, QF4, QF6 (frame entropy ids
+        // 1..3, read by every BWT reader) - taken only when the smallest of them is at least ALT_PERMYRIAD / 100 % smaller than the pair's
+        // best frame, since they decode about 2x slower than QFCdf on x86 (about the same on ARM). Tuning builds: ACEAPEX_BWT7_ALT=off.
+        constexpr uint64_t ALT_PERMYRIAD = 125;
+        const crown2h23::Entropy ents[5] = {crown2h23::Entropy::V3, crown2h23::Entropy::QFCdf, crown2h23::Entropy::QF, crown2h23::Entropy::QF4, crown2h23::Entropy::QF6};
+        const char* am = ax_getenv("ACEAPEX_BWT7_ALT"); const int ne = cld && !(am && !strcmp(am, "off")) ? 5 : 2;
+        crown2h23::Bytes frs[5]; crown2h23::ArchiveChoice chs[5];
+        if (!crown2h23::encode_pair(in, ents, ne, frs, chs, err)) return codec_err(err);
+        crown2h23::Bytes alt; uint64_t alt_need = 0;
+        for (int e = 2; e < ne; e++) { const uint64_t nd = frame_need(frs[e].data(), frs[e].size()); if (nd == 0 || nd > limit) continue; if (alt.empty() || frs[e].size() < alt.size()) { alt.swap(frs[e]); alt_need = nd; } }
         for (int e = 0; e < 2; e++) {
             crown2h23::Bytes& fr = frs[e];
             // a failed encode is an error of the call, never a skipped candidate: the archive bytes must not depend on memory
@@ -215,6 +223,7 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
             if (nd == 0 || nd > limit) continue;
             if (best.empty() || fr.size() < best.size()) { best.swap(fr); best_need = nd; }
         }
+        if (!alt.empty() && (best.empty() || 10000 * (best.size() - std::min(best.size(), alt.size())) >= ALT_PERMYRIAD * best.size())) { best.swap(alt); best_need = alt_need; }
         blk.clear();
         if (!best.empty() && 1 + best.size() < 5 + n) { blk.reserve(1 + best.size()); blk.push_back(1); blk.insert(blk.end(), best.begin(), best.end()); need = best_need; }
         else { blk.resize(5 + n); blk[0] = 0; wr32(blk.data() + 1, crc32c(src, n)); memcpy(blk.data() + 5, src, n); need = 0; }
