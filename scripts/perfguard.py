@@ -175,8 +175,9 @@ def measure_round(process, input_bytes):
 def check_profile(archive, level):
     with archive.open("rb") as stream:
         header = stream.read(50)
-    expected = 3 if level in (1, 3, 9, 10) else 4 if level in (21, 23) else 5 if level == 22 else 2
-    if header[:8] != b"ACEPX2\0\0" or int.from_bytes(header[8:12], "little") != expected:
+    # BWT-TAR-1: level 22 writes version 7 for a tar whose record cuts differ from 8 MiB blocks (silesia.tar), else version 5
+    expected = {3} if level in (1, 3, 9, 10) else {4} if level in (21, 23) else {5, 7} if level == 22 else {2}
+    if header[:8] != b"ACEPX2\0\0" or int.from_bytes(header[8:12], "little") not in expected:
         raise RuntimeError(f"expected profile for level {level} is absent in one revision; rebase on dev")
     if level == 23 and (len(header) < 50 or header[48] != 4):
         raise RuntimeError("CM model for level 23 is absent in one revision; rebase on dev")
