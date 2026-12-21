@@ -19,6 +19,7 @@
 #include <vector>
 #ifdef AX_BWT
 #include "bwt/archive_h23.hpp"   // the codec: src/bwt/*.cpp and third_party/libsais/src/libsais.c, separate units (the Makefile's BWT_OBJS)
+#include "ax_cld2.h"             // block method 2 of version 7 (CLD2, FORMAT_BWT 6.5): DENSE-L's parse with predicted literals
 #endif
 
 static inline bool ax_bwt_level(int level) { return level == 22; }   // internal and public number (>= 21 is not swapped)
@@ -58,6 +59,7 @@ inline uint64_t mem_limit() { return (uint64_t)ACEAPEX_BWT_MEM_LIMIT; }
 #define ACEAPEX_BWT7_TOTAL_MEM (2048ull << 20)
 #endif
 inline uint64_t mem_limit7() { return (uint64_t)ACEAPEX_BWT7_MEM_LIMIT; }
+inline uint64_t limit_probe() { return (uint64_t)ACEAPEX_BWT7_MEM_LIMIT; }
 
 // bs: version 5 the block size, version 7 the largest block's size; stab (version 7): num_blocks + 1 original offsets
 struct Arc { uint64_t orig = 0, payload = 0, xxh = 0; uint32_t ver = 0, bs = 0, nb = 0, mem_kib = 0; const uint8_t* tab = nullptr; const uint8_t* stab = nullptr; const uint8_t* pay = nullptr; };
@@ -147,8 +149,15 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
         if (len != 5 + n || crc32c(blk + 5, n) != rd32(blk + 1)) return -2;
         memcpy(dst, blk + 5, n); return 0;
     }
-    if (blk[0] != 1) return -2;                                         // FORMAT_BWT 2: kinds 0 and 1 only; 6.1: in version 7 kinds 2..255 are
-                                                                        // reserved for further block methods - refused until one is defined
+    if (blk[0] == 2 && a.ver == VERSION7) {                             // FORMAT_BWT 6.5: method 2, CLD2 (version 7 only)
+        const uint64_t nd = axcl::need(n);
+#ifndef AX_BWT_HDR_NO_CHECK
+        if (nd > (uint64_t)a.mem_kib * 1024) return -2;                  // before the record's buffers
+#endif
+        try { return axcl::decode(blk + 1, len - 1, dst, n); } catch (const std::bad_alloc&) { return -3; } catch (...) { return -2; }
+    }
+    if (blk[0] != 1) return -2;                                         // FORMAT_BWT 2: kinds 0 and 1; 6.1: in version 7 kind 2 (above) and
+                                                                        // 3..255 reserved for further block methods - refused
     const uint8_t* f = blk + 1; const size_t flen = len - 1;
     const uint64_t need = frame_need(f, flen); if (need == 0) return -2;
 #ifndef AX_BWT_HDR_NO_CHECK
@@ -166,9 +175,33 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
 // one block of n >= 1 bytes -> blk (kind byte included): the smaller complete frame of V3 and QFCdf (ties V3) over H2.32's three
 // filters, a frame whose need is above the limit left out, and the stored block when it is smaller. need = its decode buffers.
 // 0 ok, -2 failed, -3 allocation failed
-inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit = mem_limit()) {
+// FORMAT_BWT 6.5, the encoder's choice of method 2 (version 7 only; not a reader rule): CLD2 replaces the block's record when
+// 100 x (1 + its record) <= 101 x the record of method 0 / 1 (HW-CROWN-LAB-1's local rule). A block above PROBE_MIN is first probed:
+// three slices of PROBE_SLICE bytes (start, middle, end) are coded both ways and CLD2 is coded in full only when its sample is at most
+// PROBE_PCT % of the BWT sample - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
+// off (never), force (always, when CLD2 codes), noprobe (no probe).
+constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 120;
+inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit = mem_limit(), bool cld = false);
+inline bool cld_wins(const uint8_t* src, size_t n, size_t bwt_rec, std::vector<uint8_t>& rec, bool force) {
+#ifdef AX_BWT
+    const char* m = ax_getenv("ACEAPEX_BWT7_CLD");
+    if (m && !strcmp(m, "off")) return false;
+    if (!(m && !strcmp(m, "noprobe")) && !force && n > PROBE_MIN) {
+        std::vector<uint8_t> smp; smp.reserve(3 * PROBE_SLICE);
+        for (int k = 0; k < 3; k++) { const size_t o = k == 0 ? 0 : k == 1 ? (n - PROBE_SLICE) / 2 : n - PROBE_SLICE; smp.insert(smp.end(), src + o, src + o + PROBE_SLICE); }
+        std::vector<uint8_t> sb, sc; uint64_t sn = 0;
+        if (enc_block(smp.data(), smp.size(), sb, sn, limit_probe(), false) != 0 || !axcl::encode(smp.data(), smp.size(), sc)) return false;
+        if (100 * (1 + sc.size()) > PROBE_PCT * sb.size()) return false;
+    }
+    if (!axcl::encode(src, n, rec)) return false;
+    return force || 100 * (1 + rec.size()) <= 101 * bwt_rec;
+#else
+    (void)src; (void)n; (void)bwt_rec; (void)rec; (void)force; return false;
+#endif
+}
+inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit, bool cld) {
 #ifndef AX_BWT
-    (void)src; (void)n; (void)blk; (void)need; (void)limit; return -2;
+    (void)src; (void)n; (void)blk; (void)need; (void)limit; (void)cld; return -2;
 #else
     try {
         const crown2h23::Bytes in(src, src + n); crown2h23::Bytes best; uint64_t best_need = 0; std::string err;
@@ -185,6 +218,10 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
         blk.clear();
         if (!best.empty() && 1 + best.size() < 5 + n) { blk.reserve(1 + best.size()); blk.push_back(1); blk.insert(blk.end(), best.begin(), best.end()); need = best_need; }
         else { blk.resize(5 + n); blk[0] = 0; wr32(blk.data() + 1, crc32c(src, n)); memcpy(blk.data() + 5, src, n); need = 0; }
+        if (cld) {   // version 7: method 2 when it wins (FORMAT_BWT 6.5)
+            const char* m = ax_getenv("ACEAPEX_BWT7_CLD"); std::vector<uint8_t> rec;
+            if (axcl::need(n) <= limit && cld_wins(src, n, blk.size(), rec, m && !strcmp(m, "force"))) { blk.clear(); blk.reserve(1 + rec.size()); blk.push_back(2); blk.insert(blk.end(), rec.begin(), rec.end()); need = axcl::need(n); }
+        }
         return 0;
     } catch (const std::bad_alloc&) { return -3; } catch (...) { return -2; }
 #endif
@@ -227,7 +264,7 @@ static void* ax_bwt_enc_worker(void* arg) {
     for (;;) {
         const uint32_t b = j->next.fetch_add(1); if (b >= j->nb || j->err.load()) break;
         const size_t o = j->starts ? (size_t)(*j->starts)[b] : (size_t)b * j->bs, k = j->starts ? (size_t)((*j->starts)[b + 1] - (*j->starts)[b]) : std::min<size_t>(j->bs, j->n - o);
-        const int r = axb::enc_block(j->src + o, k, (*j->blocks)[b], (*j->need)[b], j->limit);
+        const int r = axb::enc_block(j->src + o, k, (*j->blocks)[b], (*j->need)[b], j->limit, j->starts != nullptr);
         if (r) { int z = 0; j->err.compare_exchange_strong(z, r); break; }
     }
     return nullptr;

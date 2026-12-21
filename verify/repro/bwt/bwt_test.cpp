@@ -29,6 +29,12 @@
 //                      ACEAPEX_BWT7_MEM_LIMIT refused with < 1 MiB allocated; control: with the checks compiled out it allocates
 //   bwt_test allocfail7 head_bwt7_alloc_fail: compress / decompress 1 and 4 threads / region of a version-7 archive, allocation k
 //                      refused once and from k on
+//   bwt_test cld2      head_bwt7_cld2_roundtrip: method 2 (CLD2, FORMAT_BWT 6.5) forced on every block (ACEAPEX_BWT7_CLD=force,
+//                      tuning build) of three tars, and its probe off / default: 1 = 4 threads bytes, kinds as asked, every read path
+//   bwt_test cld2rej   head_bwt7_cld2_reject: one mutant per method-2 rule (hashes recomputed where the rule is behind them); control
+//                      (-DAX_BWT_HDR_NO_CHECK): only the need > mem_kib mutant decodes
+//   bwt_test cld2mem   head_bwt7_cld2_memlimit: decode peak of method-2 blocks <= mem_kib on 1 thread; need over mem_kib refused before
+//                      the record's buffers; head_bwt7_cld2_alloc_fail: allocation k refused once and from k on, decompress 1 / 4 / region
 // Linux / glibc for mem and allocfail (malloc replaced over __libc_*; operator new goes through malloc).
 // Build (scripts/bwt_test.sh): g++ -std=c++17 -O2 -DACEAPEX_ENV_TUNING -DAX_BWT -Isrc -Ithird_party/libsais/include
 //        verify/repro/bwt/bwt_test.cpp <src/bwt/*.cpp and libsais.c objects> -lzstd -lpthread
@@ -487,6 +493,124 @@ static int mode_allocfail7() {
     return ok ? 0 : 1;
 }
 #endif
+
+// ==== version 7, method 2 (CLD2) ====
+static std::vector<uint8_t> compress22_cld(const std::vector<uint8_t>& in, int threads, const char* mode) {
+    setenv("ACEAPEX_BWT7_CLD", mode, 1); std::vector<uint8_t> z = compress22(in, threads); unsetenv("ACEAPEX_BWT7_CLD"); return z; }
+static std::vector<int> kinds7(const std::vector<uint8_t>& z) { const uint32_t nb = axb::rd32(z.data() + 24); const size_t head = 68 + 16 * ((size_t)nb + 1); std::vector<int> k;
+    for (uint32_t b = 0; b < nb; b++) k.push_back(z[head + (size_t)axb::rd64(z.data() + 68 + 8 * (size_t)b)]); return k; }
+static int mode_cld2() {
+    int bad = 0, cases = 0, k2 = 0;
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> many; for (int i = 0; i < 300; i++) many.push_back({"f" + std::to_string(i), gen(i % 3, 40000)});
+    const std::vector<std::vector<uint8_t>> tars = {tar_mixed(), make_tar(many), make_tar({{"a", gen(4, 3u << 20)}, {"b", gen(2, 9u << 20)}})};
+    for (size_t i = 0; i < tars.size(); i++) {
+        const std::vector<uint8_t>& in = tars[i];
+        for (const char* m : {"force", "off", "default"}) { ++cases; char tag[64]; snprintf(tag, sizeof tag, "tar %zu %s", i, m);
+            const bool dflt = !strcmp(m, "default"); const std::vector<uint8_t> z1 = dflt ? compress22(in, 1) : compress22_cld(in, 1, m), z4 = dflt ? compress22(in, 4) : compress22_cld(in, 4, m);
+            if (z1 != z4) { printf("%s: 1 and 4 threads differ\n", tag); ++bad; continue; }
+            if (axb::rd32(z1.data() + 8) != 7) { printf("%s: not version 7\n", tag); ++bad; continue; }
+            const std::vector<int> k = kinds7(z1); int n2 = 0; for (int x : k) n2 += x == 2;
+            if (!strcmp(m, "force") && n2 != (int)k.size()) { printf("%s: %d of %zu blocks method 2\n", tag, n2, k.size()); ++bad; }
+            if (!strcmp(m, "off") && n2) { printf("%s: method 2 with ACEAPEX_BWT7_CLD=off\n", tag); ++bad; }
+            k2 += n2; if (z1.size() > aceapex_compress_bound(in.size())) { printf("%s: above compress_bound\n", tag); ++bad; }
+            bad += check_all(in, z1, tag); }
+    }
+    const bool ok = !bad && k2 > 0;
+    printf("head_bwt7_cld2_roundtrip\t%s\t%d archives (3 tars x method 2 forced / off / the encoder's choice): 1 = 4 threads bytes, %d method-2 blocks, decompress / mt 1, 4 / ex VERIFY / 60 regions / 20 ranges / stream VERIFY equal; %d bad\n", ok ? "pass" : "fail", cases, k2, bad);
+    return ok ? 0 : 1;
+}
+// the version-7 archive z with its block b's record replaced by r (offsets, tables, CRCs fixed)
+static std::vector<uint8_t> with_record(const std::vector<uint8_t>& z, uint32_t b, const std::vector<uint8_t>& r) {
+    const uint32_t nb = axb::rd32(z.data() + 24); const size_t head = 68 + 16 * ((size_t)nb + 1);
+    std::vector<uint64_t> off(nb + 1); for (uint32_t i = 0; i <= nb; i++) off[i] = axb::rd64(z.data() + 68 + 8 * (size_t)i);
+    std::vector<uint8_t> a(z.begin(), z.begin() + (long)head); int64_t d = (int64_t)r.size() - (int64_t)(off[b + 1] - off[b]);
+    for (uint32_t i = 0; i < nb; i++) { if (i == b) a.insert(a.end(), r.begin(), r.end()); else a.insert(a.end(), z.begin() + (long)(head + off[i]), z.begin() + (long)(head + off[i + 1])); }
+    for (uint32_t i = b + 1; i <= nb; i++) axb::wr64(a.data() + 68 + 8 * (size_t)i, off[i] + d);
+    axb::wr64(a.data() + 52, axb::rd64(z.data() + 52) + d); fix_tab7(a); return a; }
+static void fix_cld_hdr(std::vector<uint8_t>& r) { const uint32_t cnt = axb::rd32(r.data() + 5); const size_t h = 1 + 40 + 8 * (size_t)cnt; axb::wr64(r.data() + h - 8, ax_xxh3_64(r.data() + 1, h - 9)); }
+static void fix_cld_frame(std::vector<uint8_t>& r, size_t f0, size_t f1) { axb::wr64(r.data() + f1 - 8, ax_xxh3_64(r.data() + f0, f1 - 8 - f0)); }
+static int mode_cld2rej() {
+    const std::vector<uint8_t> in = make_tar({{"a", gen(1, 9u << 20)}, {"b", gen(0, 300000)}}), z = compress22_cld(in, 1, "force");
+    std::vector<uint8_t> o(in.size() + 64);
+    if (axb::rd32(z.data() + 8) != 7 || kinds7(z)[0] != 2 || aceapex_decompress_ex(z.data(), z.size(), o.data(), in.size(), 1, ACEAPEX_VERIFY_XXH3) != (int64_t)in.size()) {
+        printf("head_bwt7_cld2_reject\tfail\tthe unmutated archive is not version 7 with a method-2 block 0, or does not decode\n"); return 1; }
+    const uint32_t nb = axb::rd32(z.data() + 24); const size_t head = 68 + 16 * ((size_t)nb + 1);
+    const std::vector<uint8_t> r0(z.begin() + (long)(head + axb::rd64(z.data() + 68)), z.begin() + (long)(head + axb::rd64(z.data() + 76)));   // kind byte + record
+    const uint32_t cnt = axb::rd32(r0.data() + 5); const size_t h = 1 + 40 + 8 * (size_t)cnt, f0 = h + (size_t)axb::rd64(r0.data() + 25), f1 = h + (size_t)axb::rd64(r0.data() + 33);
+    std::vector<Mut> M; auto add = [&](const char* rule, bool ctl, std::vector<uint8_t> r) { M.push_back({rule, ctl, with_record(z, 0, r)}); }; std::vector<uint8_t> r;
+    r = r0; r[1] ^= 1; add("record magic", false, r);
+    r = r0; axb::wr32(r.data() + 5, cnt + 1); add("count != ceil(n / 2^24)", false, r);
+    r = r0; axb::wr64(r.data() + 9, axb::rd64(r0.data() + 9) - 1); fix_cld_hdr(r); add("n != the block's length", false, r);
+    r = r0; r[17] ^= 1; fix_cld_hdr(r); add("block XXH3 wrong", false, r);
+    r = r0; r[h - 1] ^= 1; add("header XXH3 wrong", false, r);
+    r = r0; axb::wr64(r.data() + 25, 1); fix_cld_hdr(r); add("offs[0] != 0", false, r);
+    r = r0; axb::wr64(r.data() + 25 + 8 * (size_t)cnt, axb::rd64(r0.data() + 25 + 8 * (size_t)cnt) - 1); fix_cld_hdr(r); add("offs end != the frames' bytes", false, r);
+    r = r0; r[f0 + 20] ^= 1; add("frame byte under its XXH3", false, r);
+    r = r0; axb::wr32(r.data() + f0, axb::rd32(r0.data() + f0) - 1); fix_cld_frame(r, f0, f1); add("frame k != min(2^24, n)", false, r);
+    r = r0; r[f0 + 4] ^= 1; fix_cld_frame(r, f0, f1); add("frame nf wrong", false, r);
+    { const uint32_t nf = r0[f0 + 4]; const size_t e0 = f0 + 5 + nf;
+      r = r0; r[f0 + 5] = 6; fix_cld_frame(r, f0, f1); add("filter 6", false, r);
+      r = r0; r[e0] = 5; fix_cld_frame(r, f0, f1); add("tag 5", false, r);
+      r = r0; r[e0 + 1] = 0; r[e0 + 2] = 0; r[e0 + 3] = 0; fix_cld_frame(r, f0, f1); add("E block of 0 bytes", false, r);
+      r = r0; r[e0 + 3] = 0xFF; fix_cld_frame(r, f0, f1); add("E block past the frame's bytes", false, r);
+      r = r0; axb::wr32(r.data() + e0 + 4, (axb::rd32(r0.data() + e0 + 1) & 0xFFFFFF) + 1); r[e0 + 7] = r0[e0 + 7]; fix_cld_frame(r, f0, f1); add("tc > bo", false, r);
+      r = r0; r[e0 + 10] = 0xFF; r[e0 + 11] = 0xFF; r[e0 + 12] = 0x7F; fix_cld_frame(r, f0, f1); add("nc0 > tc", false, r); }
+    r = r0; r.resize(r.size() - 1); add("record one byte short", false, r);
+    { std::vector<uint8_t> a = z; axb::wr32(a.data() + 40, 1); fix_hdr(a); M.push_back({"need > mem_kib", true, a}); }
+    { std::vector<uint8_t> v5 = compress22(gen(0, 50000), 1); const size_t hd = 68 + 16; std::vector<uint8_t> a(v5.begin(), v5.begin() + (long)hd); std::vector<uint8_t> rr = r0;   // kind 2 in a version-5 archive
+      a.insert(a.end(), rr.begin(), rr.end()); axb::wr64(a.data() + 76, rr.size()); axb::wr64(a.data() + 52, rr.size()); fix_tab(a); M.push_back({"method 2 in version 5", false, a}); }
+    int refused = 0, accepted = 0, ctl_accepted = 0, nctl = 0, n = 0;
+    for (const Mut& m : M) { ++n; nctl += m.ctl; const size_t want = m.rule == std::string("method 2 in version 5") ? 50000 : in.size();
+        const int64_t r1 = aceapex_decompress_ex(m.a.data(), m.a.size(), o.data(), want, 1, ACEAPEX_VERIFY_XXH3), r2 = aceapex_decompress_mt(m.a.data(), m.a.size(), o.data(), want, 4), r3 = aceapex_decompress_region(m.a.data(), m.a.size(), o.data(), want, 0, want);
+        if (r1 == ACEAPEX_ERR_DATA && r2 == ACEAPEX_ERR_DATA && r3 == ACEAPEX_ERR_DATA) ++refused;
+        else { ++accepted; if (m.ctl) ++ctl_accepted;
+#ifndef AX_BWT_HDR_NO_CHECK
+               printf("  not refused: %s (ex %lld, mt %lld, region %lld)\n", m.rule, (long long)r1, (long long)r2, (long long)r3);
+#endif
+        } }
+#ifdef AX_BWT_HDR_NO_CHECK
+    const bool ok = ctl_accepted == nctl && nctl == 1;
+    printf("head_bwt7_cld2_reject_control\t%s\t%d method-2 mutants with the memory checks compiled out: %d of their %d accepted (%d accepted in all)\n", ok ? "pass" : "fail", n, ctl_accepted, nctl, accepted);
+#else
+    const bool ok = accepted == 0;
+    printf("head_bwt7_cld2_reject\t%s\t%d method-2 mutants, one per rule (record header, counts, n, hashes, offsets, frame k / nf / filter / tag / E block / stream sizes, truncation, need over mem_kib, method 2 in version 5): %d refused (ERR_DATA from ex VERIFY, mt 4 and region), %d not\n", ok ? "pass" : "fail", n, refused, accepted);
+#endif
+    return ok ? 0 : 1;
+}
+#ifdef BWT_HOOKS
+static int mode_cld2mem() {
+    const std::vector<uint8_t> in = make_tar({{"a", gen(0, 9u << 20)}, {"b", gen(1, 9u << 20)}}), z = compress22_cld(in, 2, "force");
+    const uint64_t decl = (uint64_t)axb::rd32(z.data() + 40) * 1024; std::vector<uint8_t> o(in.size());
+    track_on(); const int64_t r1 = aceapex_decompress_mt(z.data(), z.size(), o.data(), o.size(), 1); track_off(); const long long pk1 = g_peak.load(); const bool eq = r1 == (int64_t)in.size() && o == in;
+    std::vector<uint8_t> lo = z; axb::wr32(lo.data() + 40, 1); fix_hdr(lo);
+    track_on(); const int64_t rl = aceapex_decompress_mt(lo.data(), lo.size(), o.data(), o.size(), 1); track_off(); const long long sl = g_sum.load();
+    bool mem_ok = axb::rd32(z.data() + 8) == 7 && kinds7(z)[0] == 2 && eq && pk1 <= (long long)decl && rl == ACEAPEX_ERR_DATA && sl < (1 << 20);
+#ifndef AX_BWT_HDR_NO_CHECK
+    printf("head_bwt7_cld2_memlimit\t%s\t2 method-2 blocks of 9 MiB, 1 thread: peak %lld B <= mem_kib %llu B (%s); need over mem_kib refused (rc %lld, %lld B allocated)\n", mem_ok ? "pass" : "fail", pk1, (unsigned long long)decl, eq ? "bytes equal" : "BYTES DIFFER", (long long)rl, sl);
+#endif
+    // allocation refused, every k
+    const std::vector<uint8_t> sin = make_tar({{"a", gen(1, 9u << 20)}, {"b", gen(0, 20000)}}), sz = compress22_cld(sin, 1, "force"); std::vector<uint8_t> so(sin.size());
+    struct Case { const char* name; std::function<int64_t()> fn; std::function<bool(int64_t)> right; };
+    std::vector<Case> C = {
+        {"decompress 1t", [&] { return aceapex_decompress_mt(sz.data(), sz.size(), so.data(), so.size(), 1); }, [&](int64_t x) { return x == (int64_t)sin.size() && so == sin; }},
+        {"region", [&] { return aceapex_decompress_region(sz.data(), sz.size(), so.data(), so.size(), 1000, 50000); }, [&](int64_t x) { return x == 50000 && !memcmp(so.data(), sin.data() + 1000, 50000); }},
+    };
+    long runs = 0, bad = 0, seen = 0;
+    for (const Case& c : C) { for (int w = 0; w < 2; w++) c.fn();
+        const long live0 = (long)g_nlive.load(); g_cnt = 0; g_fail = -1; g_arm = true; const int64_t r0 = c.fn(); g_arm = false; const long N = g_cnt.load();
+        if (!c.right(r0)) { ++bad; continue; }
+        for (int persist = 0; persist < 2; persist++) for (long k = 0; k < N; k++) { g_cnt = 0; g_fail = k; g_persist = persist != 0; g_arm = true; const int64_t x = c.fn(); g_arm = false; ++runs;
+            if (x < 0) ++seen; if (!(c.right(x) || x == ACEAPEX_ERR_MEMORY || x == ACEAPEX_ERR_DATA)) ++bad; if ((long)g_nlive.load() != live0) ++bad; } }
+    g_persist = false;
+#ifndef AX_BWT_HDR_NO_CHECK
+    printf("head_bwt7_cld2_alloc_fail\t%s\ta method-2 archive (9 MiB block), decompress 1 thread and region, allocation k refused once and from k on for every k: %ld runs, %ld ended in an error code, %ld wrong / leaking\n", bad == 0 && seen > 0 ? "pass" : "fail", runs, seen, bad);
+#else
+    (void)mem_ok; const bool ctl = sl >= (8ll << 20) || rl == (int64_t)in.size();
+    printf("head_bwt7_cld2_memlimit_control\t%s\tneed over mem_kib with the checks compiled out: rc %lld, %lld B allocated\n", ctl ? "pass" : "fail", (long long)rl, sl); return ctl ? 0 : 1;
+#endif
+    return mem_ok && bad == 0 && seen > 0 ? 0 : 1;
+}
+#endif
 int main(int argc, char** argv) {
     const std::string m = argc > 1 ? argv[1] : "";
     if (m == "api") return mode_api();
@@ -494,13 +618,16 @@ int main(int argc, char** argv) {
     if (m == "api7") return mode_api7();
     if (m == "tarcut") return mode_tarcut();
     if (m == "reject7") return mode_reject7();
+    if (m == "cld2") return mode_cld2();
+    if (m == "cld2rej") return mode_cld2rej();
 #ifdef BWT_HOOKS
     if (m == "mem") return mode_mem();
     if (m == "allocfail") return mode_allocfail();
     if (m == "mem7") return mode_mem7();
     if (m == "allocfail7") return mode_allocfail7();
+    if (m == "cld2mem") return mode_cld2mem();
 #else
-    if (m == "mem" || m == "allocfail" || m == "mem7" || m == "allocfail7") { fprintf(stderr, "bwt_test %s: glibc only (malloc over __libc_*)\n", m.c_str()); return 2; }
+    if (m == "mem" || m == "allocfail" || m == "mem7" || m == "allocfail7" || m == "cld2mem") { fprintf(stderr, "bwt_test %s: glibc only (malloc over __libc_*)\n", m.c_str()); return 2; }
 #endif
     fprintf(stderr, "usage: bwt_test api|reject|mem|allocfail|api7|tarcut|reject7|mem7|allocfail7\n"); return 2;
 }

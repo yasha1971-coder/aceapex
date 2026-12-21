@@ -13,6 +13,9 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   - Price: a version-7 block of up to 64 MiB needs up to about 640 MiB per decoding thread (explicit limit
     `ACEAPEX_BWT7_MEM_LIMIT`; `ACEAPEX_BWT7_TOTAL_MEM` = 2 GiB bounds the threads that decode at once). Releases up to 2.11 refuse
     version 7; the C99 decoder, Python and the GPU library refuse it.
+  - Block method 2 (CLD2, FORMAT_BWT 6.5): in version 7 a block may be a match-coder record instead of the BWT frame - DENSE-L's
+    parse with predicted literals (port of HW-CROWN-LAB-1's prototype); the encoder takes it when it is at most 1 % larger than the
+    BWT frame, after a probe on three 512 KiB slices. Its decoder writes into the output and needs 5 x (block, at most 16 MiB) + 1 MiB.
   - Numbers: see the PR (silesia.tar, the machine of the measurement named there).
 
 ## v2.11.0 — 2026-12-20

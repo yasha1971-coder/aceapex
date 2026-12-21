@@ -182,6 +182,12 @@ head_bwt7_alloc_fail	always
 head_bwt7_fixtures	always
 head_bwt7_c99_reject	always
 head_bwt7_python_reject	always
+head_bwt7_cld2_roundtrip	always
+head_bwt7_cld2_reject	always
+head_bwt7_cld2_reject_control	always
+head_bwt7_cld2_memlimit	always
+head_bwt7_cld2_memlimit_control	always
+head_bwt7_cld2_alloc_fail	always
 head_zstd_checksum	always
 head_zstd_checksum_control	always
 head_gpu_isolate	always
