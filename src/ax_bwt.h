@@ -178,9 +178,9 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
 // FORMAT_BWT 6.5, the encoder's choice of method 2 (version 7 only; not a reader rule): CLD2 replaces the block's record when
 // 100 x (1 + its record) <= 101 x the record of method 0 / 1 (HW-CROWN-LAB-1's local rule). A block above PROBE_MIN is first probed:
 // three slices of PROBE_SLICE bytes (start, middle, end) are coded both ways and CLD2 is coded in full only when its sample is at most
-// PROBE_PCT % of the BWT sample - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
+// PROBE_PCT % of the BWT sample (110: chosen on the DEV-2 and HOLD-2 tars, where the samples of the blocks CLD2 wins are <= 87 %) - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
 // off (never), force (always, when CLD2 codes), noprobe (no probe).
-constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 120;
+constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 110;   // 110: DEV-2 + HOLD-2 tars - the winners' samples <= 87 %
 inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit = mem_limit(), bool cld = false);
 inline bool cld_wins(const uint8_t* src, size_t n, size_t bwt_rec, std::vector<uint8_t>& rec, bool force) {
 #ifdef AX_BWT

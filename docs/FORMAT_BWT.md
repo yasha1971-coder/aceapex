@@ -187,7 +187,7 @@ distance before the start, streams not used exactly, trailing bytes; need above 
 
 **The encoder's choice (not a reader rule).** For each block of a version-7 archive the encoder writes method 2 when
 `100 · (1 + record) ≤ 101 · (the method 0 / 1 record)` (HW-CROWN-LAB-1's local rule). A block above 2 MiB is probed first: three
-slices of 512 KiB (start, middle, end) are coded both ways and CLD2 is coded in full only if its sample is at most 120 % of the BWT
+slices of 512 KiB (start, middle, end) are coded both ways and CLD2 is coded in full only if its sample is at most 110 % of the BWT
 sample - the coding speed of level 22 stays where CLD2 loses anyway. Tuning builds: `ACEAPEX_BWT7_CLD` = off / force / noprobe.
 
 ### 6.4 Readers and refusal rules
