@@ -21,7 +21,8 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     (`ACEAPEX_GPU_E_ARCHIVE`); releases up to 2.11 refuse it with an error code.
   - Open debt: the encoder is level 9's optimal parse plus a recoding pass, about 1 MB/s per core.
   - Claims `head_fast8_roundtrip`, `head_fast8_reject` (+ control), `head_fast8_fixture`, `head_fast8_c99` (+ 2 controls),
-    `head_fast8_cli` (+ control), `head_fast8_python`, `head_fast8_gpu_reject`, `head_fast8_fuzz` (the block decoder against a
+    `head_fast8_cli` (+ control), `head_fast8_python`, `head_fast8_gpu_reject`, `head_fast8_copy256` (the 32-byte copies of
+    the AVX2 clone are 256-bit moves), `head_fast8_fuzz` (the block decoder against a
     byte-by-byte model of the specification under ASan/UBSan, two negative controls); level 26 in api_fuzz and in the
     ClusterFuzzLite seeds; regression inputs `verify/repro/fast8/`.
 - Fixed, C99 decoder (`c/aceapex_decode.c`, the Python package), every format version: in one call of

@@ -371,12 +371,23 @@ AXF_INLINE int axf8_varint(const uint8_t** ext, const uint8_t* eend, uint32_t* v
     }
     return 0;                                                       /* a fourth byte */
 }
+/* the 32-byte copy of this decoder. x86-64, GCC and Clang: one unaligned 256-bit vector assignment - a single vmovdqu
+ * load and store where the function is compiled for AVX2 (the avx2 clone below, or -march=haswell and later), two 16-byte
+ * moves elsewhere. A memcpy of 32 bytes is not used there: GCC up to 11 expands it into two 16-byte moves even with AVX2
+ * enabled (FASTP7-EMBED-1: the decoder ran 12-20 % more instructions per byte than the prototype with explicit 256-bit
+ * copies; the same finding as ax_fast_wide.h in ACEAPEX). Other targets: memcpy (AArch64: one ldp / stp pair of q registers). */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
+typedef long long axf8_v32 __attribute__((vector_size(32), aligned(1), may_alias));
+AXF_INLINE void axf8_cp32(uint8_t* d, const uint8_t* s) { *(axf8_v32*)d = *(const axf8_v32*)s; }
+#else
+AXF_INLINE void axf8_cp32(uint8_t* d, const uint8_t* s) { memcpy(d, s, 32); }
+#endif
 /* one command of a group; `goto exact` leaves the group */
 #define AXF8_FAST(c, o, l, dst) { \
     const uint32_t t_ = axf_rd32(c), s_ = t_ >> 10; \
     if (AXF_UNLIKELY(s_ + 32u > (uint32_t)((o) - (dst)))) goto exact; \
     {   const uint32_t a_ = t_ & 31u, m_ = ((t_ >> 5) & 31u) + 1u; \
-        axf_cp32(o, l); axf_cp32((o) + a_, (dst) + s_); (o) += a_ + m_; (l) += a_; (c) += 4; } }
+        axf8_cp32(o, l); axf8_cp32((o) + a_, (dst) + s_); (o) += a_ + m_; (l) += a_; (c) += 4; } }
 AXF_INLINE uint32_t axf8_dec_block_g(const uint8_t* src, size_t ssz, uint8_t* dst, uint32_t n) {
     static const uint8_t zero[AXF_PAD] = {0};
     uint32_t ncmd, next, tail;
@@ -420,14 +431,14 @@ AXF_INLINE uint32_t axf8_dec_block_g(const uint8_t* src, size_t ssz, uint8_t* ds
             } else { ll = t & 31u; m = ((t >> 5) & 31u) + 1u; s = t >> 10; }
             if ((size_t)(le - l) < ll || (size_t)(oe - o) < ll) return 0;
             /* l + ll <= le: 32-byte steps read at most 31 bytes into the pad; they need 32 bytes of room after the run */
-            if (ll <= 64u && (size_t)(oe - o) >= (size_t)ll + 32u) axf_cpw(o, l, ll); else memcpy(o, l, ll);
+            if (ll <= 64u && (size_t)(oe - o) >= (size_t)ll + 32u) { axf8_cp32(o, l); if (ll > 32u) axf8_cp32(o + 32, l + 32); } else memcpy(o, l, ll);
             o += ll; l += ll; p = (size_t)(o - dst);
             if ((size_t)s + AXF8_MIN_DIST > p) return 0;             /* the source is not 32 bytes behind the match */
             if ((size_t)(oe - o) < m) return 0;
             if ((size_t)(oe - o) >= (size_t)m + 31u) {               /* forward 32-byte steps: exact, the distance is >= 32 */
-                uint32_t k; for (k = 0; k < m; k += 32) axf_cp32(o + k, dst + s + k);
+                uint32_t k; for (k = 0; k < m; k += 32) axf8_cp32(o + k, dst + s + k);
             } else if (p - s >= m) memcpy(o, dst + s, m);            /* no overlap */
-            else { uint32_t k = 0; for (; k + 32 <= m; k += 32) axf_cp32(o + k, dst + s + k); if (k < m) memcpy(o + k, dst + s + k, m - k); }
+            else { uint32_t k = 0; for (; k + 32 <= m; k += 32) axf8_cp32(o + k, dst + s + k); if (k < m) memcpy(o + k, dst + s + k, m - k); }
             o += m; c += 4;
         }
     }

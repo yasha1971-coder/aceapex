@@ -199,4 +199,5 @@ head_fast8_cli	always
 head_fast8_cli_control	always
 head_fast8_python	always
 head_fast8_gpu_reject	always
+head_fast8_copy256	always
 head_fast8_fuzz	always
