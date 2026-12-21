@@ -373,7 +373,7 @@ AXF_INLINE int axf8_varint(const uint8_t** ext, const uint8_t* eend, uint32_t* v
 }
 /* the 32-byte copy of this decoder. x86-64, GCC and Clang: one unaligned 256-bit vector assignment - a single vmovdqu
  * load and store where the function is compiled for AVX2 (the avx2 clone below, or -march=haswell and later), two 16-byte
- * moves elsewhere. A memcpy of 32 bytes is not used there: GCC up to 11 expands it into two 16-byte moves even with AVX2
+ * moves elsewhere. A memcpy of 32 bytes is not used there: GCC 11.4 expands it into two 16-byte moves even with AVX2
  * enabled (FASTP7-EMBED-1: the decoder ran 12-20 % more instructions per byte than the prototype with explicit 256-bit
  * copies; the same finding as ax_fast_wide.h in ACEAPEX). Other targets: memcpy (AArch64: one ldp / stp pair of q registers). */
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)

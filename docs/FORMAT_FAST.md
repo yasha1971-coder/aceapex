@@ -278,5 +278,5 @@ success with other bytes. `head_fast8_fixture` pins the bytes level 26 writes fo
 `head_fast8_cli`, `head_fast8_python`: the C99 decoder, both CLIs and the Python package.
 
 Implementation note (not a reader rule): the 32-byte copies of `axf8_dec_block` are a 256-bit vector assignment on
-x86-64 (`axf8_cp32`), not `memcpy`: GCC up to 11 expands a 32-byte `memcpy` into two 16-byte moves even where AVX2 is
+x86-64 (`axf8_cp32`), not `memcpy`: GCC 11.4 expands a 32-byte `memcpy` into two 16-byte moves even where AVX2 is
 enabled, and the decoder then runs 12-20 % more instructions per byte. Claim `head_fast8_copy256` checks the AVX2 clone.
