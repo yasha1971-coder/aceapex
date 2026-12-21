@@ -147,7 +147,8 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
         if (len != 5 + n || crc32c(blk + 5, n) != rd32(blk + 1)) return -2;
         memcpy(dst, blk + 5, n); return 0;
     }
-    if (blk[0] != 1) return -2;                                         // FORMAT_BWT 2: kinds 0 and 1 only
+    if (blk[0] != 1) return -2;                                         // FORMAT_BWT 2: kinds 0 and 1 only; 6.1: in version 7 kinds 2..255 are
+                                                                        // reserved for further block methods - refused until one is defined
     const uint8_t* f = blk + 1; const size_t flen = len - 1;
     const uint64_t need = frame_need(f, flen); if (need == 0) return -2;
 #ifndef AX_BWT_HDR_NO_CHECK

@@ -120,6 +120,14 @@ Then two tables of `num_blocks + 1` u64 each: the block table of §1 (offsets in
 `blen(b) = soffs[b+1] − soffs[b]` bytes at offset `soffs[b]` of the original. The archive is exactly
 `68 + 16·(num_blocks + 1) + payload_size` bytes. A region read finds its first block by binary search in the original table.
 
+**Method of a block (reserved, BWT-TAR-1 step 2).** The first byte of every block record, `kind` (§2), is the block's method:
+0 stored, 1 a C2BWT001 frame. In version 7 the values 2..255 are reserved for further block codecs of this version (another
+coder per block - e.g. a match coder for blocks that decode faster that way - can be added by defining a new kind, without a new
+header version). Each such method will be defined here with its own record layout, its `need` for §3 / §6.3 and its refusal rules.
+A reader refuses a block whose kind it does not implement (`ACEAPEX_ERR_DATA`, before any buffer of that block): an archive using
+a kind defined later is refused by the readers that predate it, never decoded wrongly. The reference encoder writes kinds 0 and 1
+only.
+
 ### 6.2 Where the encoder cuts (not a reader rule)
 
 A tar record is a 512-byte header whose checksum (bytes 148..155, octal) equals the sum of its 512 bytes with that field read
