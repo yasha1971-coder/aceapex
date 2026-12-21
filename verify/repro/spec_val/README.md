@@ -4,7 +4,7 @@ One archive per rule (`gen.py`), each otherwise accepted by the readers of 2.6.6
 
 | archive | rule | refused since 2.6.7 by |
 |---|---|---|
-| `empty_v7.aet` | empty archive of version 7 (D1) | C++ (C99 and GPU before) |
+| `empty_v99.aet` | empty archive of version 99 (D1; until BWT-TAR-1 the claim used `empty_v7.aet`, kept here - version 7 is now the BWT profile along tar records) | C++ (C99 and GPU before) |
 | `empty_bs128m.aet` | empty archive with block_size 128 MiB (D2) | C++ (C99 and GPU before) |
 | `lit_ch32k.aet` | chunked literals with CH < 65536 (D7) | C++, C99, GPU |
 | `lit_ch65636.aet` | CH not a multiple of 4096 (D6) | C++ in memory, C99, GPU (the C++ streaming decoder before) |

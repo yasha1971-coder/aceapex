@@ -1,6 +1,7 @@
 // spec_val_test.cpp - claim head_spec_val, C++ part (2.6.7, SPEC-VAL-1): the archives of this directory (gen.py) are refused by
 // every C++ entry point - decompress, mt (1 and 2 threads), region (whole), ranges (one range), stream - each by the reader
-// rule made one rule in 2.6.7 (FORMAT_ACEPX2 8): empty_v7 (D1), empty_bs128m (D2), lit_ch32k (D7), lit_ch65636 (D6),
+// rule made one rule in 2.6.7 (FORMAT_ACEPX2 8): empty_v99 (D1; empty_v7 until BWT-TAR-1 made version 7 the BWT profile along tar
+// records), empty_bs128m (D2), lit_ch32k (D7), lit_ch65636 (D6),
 // zstd_multi (D8), varint_cut (D9), dna_noexc_h3 (D18).
 //   default build: 7 archives x 6 entry points refused                                                       -> pass
 //   control -DAX_EMPTY_HDR_NO_CHECK -DAX_LITCH_NO_CHECK -DAX_ZFRAME_MULTI_NO_CHECK -DAX_VARINT_NO_CHECK -DAX_DNA_NOEXC_NO_CHECK
@@ -36,7 +37,7 @@ int main(int argc, char** argv) {
 #endif
     if (argc < 3) return 2;
     const std::string D = argv[1], F = argv[2];
-    const char* cs[7][2] = {{"empty_v7", ""}, {"empty_bs128m", ""}, {"lit_ch32k", "text_767B"}, {"lit_ch65636", "text_767B"},
+    const char* cs[7][2] = {{"empty_v99", ""}, {"empty_bs128m", ""}, {"lit_ch32k", "text_767B"}, {"lit_ch65636", "text_767B"},
                             {"zstd_multi", "text_767B"}, {"varint_cut", "dna_open_4097B"}, {"dna_noexc_h3", "dna_noexc_intact"}};
     int refused = 0, calls = 0, ctl_ok = 0, sig = 0, miss = 0; std::string det;
     for (auto& c : cs) {
