@@ -27,7 +27,10 @@ int64_t aceapex_compress(
                              21 = the CM profile (2.7.0, docs/FORMAT_CM.md; 2.9.0: model 3), 23 = the CM profile with model 4
                              (2.9.0: xqbpb c7 + LS=1 - smaller tables, faster decode). A 2.7.x level N writes the bytes of 2.8.0
                              level N+10 (N 1..10) or N-10 (N 11..20) - except 2.7.x level 20, which wrote the default profile
-                             (an unlisted level); 2.8.x level 10 is the PARSE-1 fast level */
+                             (an unlisted level); 2.8.x level 10 is the PARSE-1 fast level.
+                             26 (draft, in no release; FASTP7-EMBED-1): level 9's parse as header version 8 - absolute-source
+                             commands and an XXH3-64 per block (docs/FORMAT_FAST.md 7); never larger than level 9 plus 8 bytes
+                             per block; region and ranges reads of it are checked by the block digests */
     int         threads   /* 0=auto */
 );
 

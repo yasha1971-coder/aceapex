@@ -4,6 +4,32 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- **Level 26: the fast profile with absolute-source commands and an XXH3-64 per block, header version 8 (FASTP7-EMBED-1,
+  `docs/FORMAT_FAST.md` 7; draft, in no release).** Level 9's parse recoded: a command stores the match source as an
+  offset in the block, matches of the common command are at most 32 bytes, long runs of copies are one command, far short
+  matches are dropped under a cap - the archive is never larger than the level-9 archive plus 8 bytes per block. Origin:
+  HW's research prototype "fast 9 with the cap" (HW-MISA-WIN-1), measured on ARM in ACEAPEX-MISAWIN-ARM-1.
+  - Bytes of levels 0-25, `--ra`, `--ra-gpu` and `--profile fastq`: unchanged. The bytes of level 26 do not depend on the
+    number of threads.
+  - Integrity: every block carries the XXH3-64 of its original bytes. `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3`,
+    the stream decoder with `ACEAPEX_STREAM_VERIFY`, `aceapex d`, `axdec` and - new for a region - `aceapex_decompress_region`
+    and `aceapex_decompress_ranges` check the blocks they decode; `aceapex_decompress` / `_mt` do not hash, as for every
+    version.
+  - Readers: the C++ library and CLI, the C99 decoder (`axdec`, the Python package). The GPU library refuses version 8
+    (`ACEAPEX_GPU_E_ARCHIVE`); releases up to 2.11 refuse it with an error code.
+  - Open debt: the encoder is level 9's optimal parse plus a recoding pass, about 1 MB/s per core.
+  - Claims `head_fast8_roundtrip`, `head_fast8_reject` (+ control), `head_fast8_fixture`, `head_fast8_c99` (+ 2 controls),
+    `head_fast8_cli` (+ control), `head_fast8_python`, `head_fast8_gpu_reject`, `head_fast8_fuzz` (the block decoder against a
+    byte-by-byte model of the specification under ASan/UBSan, two negative controls); level 26 in api_fuzz and in the
+    ClusterFuzzLite seeds; regression inputs `verify/repro/fast8/`.
+- Fixed, C99 decoder (`c/aceapex_decode.c`, the Python package), every format version: in one call of
+  `aceapex_decompress_ranges`, after a block failed to decode, a later range that lies in the block decoded before it was
+  served from the buffer the failed decode had overwritten - that range returned success with other bytes. Only damaged
+  archives; the persistent handle (`aceapex_dec_ranges`) and the C++ library were not affected. Claim `head_fast8_c99`,
+  control `head_fast8_c99_stale_control`.
+
 ## v2.11.0 — 2026-12-20
 
 The FASTQ record-block profile, header version 6.

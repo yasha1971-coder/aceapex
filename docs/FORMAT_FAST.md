@@ -261,7 +261,18 @@ The encoder's speed is level 9's (about 1 MB/s per core): the open debt of this 
 
 ### 7.6 Readers and limits
 
-- C++ library and CLI, the C99 decoder (`c/`, the Python package): read version 8. The GPU library and the FPGA host
-  read version 3 at most and refuse version 8 with their error codes.
+- C++ library and CLI, the C99 decoder (`c/`, the Python package): read version 8. The GPU library refuses it
+  (`ACEAPEX_GPU_E_ARCHIVE`: its plan builder reads version 2 only; claim `head_fast8_gpu_reject`). The FPGA host reads
+  version 3 only and refuses every other version (by its code; not run for version 8).
 - Blocks are at most 2^20 bytes (the 20-bit source of an escape command).
 - Open debt: the encoder (level 9's optimal parse, about 1 MB/s per core).
+
+### 7.7 Conformance
+
+`scripts/fast8_model.h` is a byte-by-byte decoder of one block written from §7.2 and §7.3 alone (about 30 lines, no code
+shared with the library). The claims compare the library with it: `head_fast8_roundtrip` on every block of 77 generated
+archives, `head_fast8_fuzz` on every mutant of a block under ASan/UBSan (both refuse, or both give the same bytes).
+`head_fast8_reject`: one hand-built block with every command form, and one archive per broken rule of §7.1-§7.3
+(`verify/repro/fast8/hb_*.aet`), each refused without any checksum; one-byte flips through every checked read give no
+success with other bytes. `head_fast8_fixture` pins the bytes level 26 writes for five inputs. `head_fast8_c99`,
+`head_fast8_cli`, `head_fast8_python`: the C99 decoder, both CLIs and the Python package.
