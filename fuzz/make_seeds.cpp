@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
 #endif
 #ifdef AX_BWT
     // BWT-TAR-1 step 3: the version-7 fixtures as raw seeds - block methods 1 and 2 (CLD2, FORMAT_BWT 6.5); run from the repository root
-    for (const char* fx : {"verify/fixtures/bwt/v7/bwt_tar3.aet", "verify/fixtures/bwt/v7/bwt_tar3_cld2.aet"}) {
+    for (const char* fx : {"verify/fixtures/bwt/v7/bwt_tar3.aet", "verify/fixtures/bwt/v7/bwt_tar3_cld2.aet", "verify/fixtures/bwt/v7/bwt_tar3_default.aet"}) {
         FILE* p = fopen(fx, "rb"); if (!p) continue; std::vector<uint8_t> r1(1, 0); int c; while ((c = fgetc(p)) != EOF) r1.push_back((uint8_t)c); fclose(p);
         put(std::string(argv[1]) + "/raw_bwt7_" + std::to_string(n7++), r1); }
 #endif
