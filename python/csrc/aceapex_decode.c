@@ -538,7 +538,15 @@ static int64_t serve(Dec* d, aceapex_range_t* rg, size_t count){
         uint64_t pos=r->offset, end=r->offset+r->length; uint8_t* out=(uint8_t*)r->dst; int64_t st=ACEAPEX_OK;
         while(pos<end){
             size_t b=blk_index(d,pos);
+            /* the cached block is dropped before the decode, as in serve_h: a block that fails has already written into blk, and
+               a later range of the block cached before it must be decoded again. Until 2.11.0 it was served from the overwritten
+               buffer: written == length with other bytes (damaged archives only; verify/repro/c99_ranges_stale).
+               AX_C99_STALE_BLOCK: negative control of head_c99_ranges_stale only (the old order). */
+#ifndef AX_C99_STALE_BLOCK
+            if(b!=cur){ cur=(size_t)-1; int e=dec_block(d,b,blk); if(e){ st=e; break; } cur=b; }
+#else
             if(b!=cur){ int e=dec_block(d,b,blk); if(e){ st=e; break; } cur=b; }
+#endif
             uint64_t bst=blk_start(d,b), take=bst+block_size_of(d,b)-pos; if(take>end-pos) take=end-pos;
             memcpy(out,blk+(pos-bst),(size_t)take); out+=take; pos+=take;
         }

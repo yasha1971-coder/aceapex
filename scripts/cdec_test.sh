@@ -204,6 +204,17 @@ if ${CC:-gcc} -std=c99 $C99_SAN -Ic -o $T/c99a_test verify/repro/c99_alloc/c99_a
   ao=$(ASAN_OPTIONS=allocator_may_return_null=1 $T/c99a_test verify/repro/c99_alloc 2>$T/c99a.log); rc=$?
   echo "$ao" | grep '^head_c99_alloc' || printf 'head_c99_alloc\tfail\taborted (exit %s): %s\n' "$rc" "$(grep -m1 -E 'ERROR|runtime error' $T/c99a.log | head -c 200)"
 else printf 'head_c99_alloc\tfail\tbuild failed: %s\n' "$(head -c 150 $T/c99a.err | tr '\n\t' '  ')"; fi
+# head_c99_ranges_stale (+ control): the C99 one-shot ranges after a block that fails to decode - a later range of the block
+# cached before it is decoded again (until 2.11.0: success with other bytes; verify/repro/c99_ranges_stale). The C++ library too
+RS=verify/repro/c99_ranges_stale
+if ${CC:-gcc} -std=c99 $C99_SAN -Ic -o $T/rs_c $RS/c99_ranges_stale_test.c c/aceapex_decode.c -lzstd -lm 2>$T/rs.err \
+   && ${CC:-gcc} -std=c99 -O2 -DAX_C99_STALE_BLOCK -Ic -o $T/rs_old $RS/c99_ranges_stale_test.c c/aceapex_decode.c -lzstd -lm 2>>$T/rs.err \
+   && cp $RS/c99_ranges_stale_test.c $T/rs_test.cpp && ${CXX:-g++} -std=c++17 -O2 -DRS_CPP -Isrc -o $T/rs_cpp $T/rs_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>>$T/rs.err; then
+  rc1=0; o1=$($T/rs_c $RS 2>$T/rs.log) || rc1=$?; rc2=0; o2=$($T/rs_cpp $RS 2>>$T/rs.log) || rc2=$?
+  if [ $rc1 = 0 ] && [ $rc2 = 0 ]; then printf 'head_c99_ranges_stale\tpass\tthree archives (versions 2, 3, 6), one damaged byte in block 1, ranges A (block 0), B (into block 1), C (block 0): C99 one-shot and handle - A right, B refused, C right; C++ library - B refused, no success with other bytes (%s; %s)\n' "$o1" "$o2"
+  else printf 'head_c99_ranges_stale\tfail\tC99 rc %d (%s), C++ rc %d (%s) %s\n' $rc1 "$o1" $rc2 "$o2" "$(grep -m1 -E 'ERROR|runtime error' $T/rs.log | head -c 150)"; fi
+  $T/rs_old $RS 2>/dev/null || true
+else printf 'head_c99_ranges_stale\tfail\tbuild failed: %s\nhead_c99_ranges_stale_control\tfail\tbuild failed\n' "$(head -c 150 $T/rs.err | tr '\n\t' '  ')"; fi
 # 2.6.4: fuzz/fuzz_c99.c (every C99 entry point) without libFuzzer: 20 s of mutants of the conformance fixtures up to
 # 120 KB and the repro archives under ASan+UBSan, allocations above 128 MiB abort; v2.6.3 aborts on the seeds alone
 FZ_SEEDS=$(find verify/fixtures/conf -name '*.aet' -size -120k | sort; ls verify/repro/c99_alloc/*.aet verify/repro/zstd_legacy/*.aet verify/repro/tiny_alloc/*.aet)
