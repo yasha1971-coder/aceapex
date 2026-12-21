@@ -3142,7 +3142,7 @@ int main(int argc, char** argv) {
             "  %s d --in <f.aet> --out <f> [--max-out BYTES]   (--in -: stdin; --out - or -c: streaming decode to stdout)\n  %s t --in <f> [--threads N]\n"
             "  %s r --in <f.aet> --out <f> --region OFFSET LENGTH   (bytes of the original)\n"
             "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n"
-            "  c, t: --level N (1-9 fast, 11-14 default, 21 CM, 22 BWT; none = 12) or --profile fast|default|cm|bwt [--level k]\n"
+            "  c, t: --level N (1-9 fast, 11-14 default, 21 CM, 22 BWT, 26 fast with block digests; none = 12) or --profile fast|default|cm|bwt [--level k]\n"
             "        --ra: region access (default profile only): 64 KiB blocks for fast reads of small regions, same format\n"
             "        --ra-gpu: --ra with the open profile (no zstd frame) for region reads on the GPU, same format\n",
             argv[0],argv[0],argv[0],argv[0],argv[0]);

@@ -4,8 +4,8 @@
  * 64-range batch. On the 3-block archive: 1500 one-byte flips through the checked reads (the verified decode, three regions,
  * a batch of three ranges, the handle) - none may return success with other bytes; and the stale-block case: one byte of
  * block 1's literals changed, a batch of three ranges - inside block 0, across blocks 0 and 1, inside block 0 again - must give
- * right bytes, an error, right bytes (until this change the one-shot batch served the third from the bytes the failed decode
- * of block 1 left in its buffer).
+ * right bytes, an error, right bytes (until 2.11.0 the one-shot batch served the third from the bytes the failed decode of
+ * block 1 left in its buffer: verify/repro/c99_ranges_stale).
  * Controls: -DAX_FAST8_NO_SUM (digests not compared): silent wrong outputs appear -> head_fast8_c99_control;
  * -DAX_C99_STALE_BLOCK (the block cache kept after a failed decode): the third range returns success with other bytes ->
  * head_fast8_c99_stale_control.

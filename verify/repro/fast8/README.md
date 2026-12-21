@@ -19,10 +19,8 @@ Format: `docs/FORMAT_FAST.md` 7. Everything here is written by `scripts/fast8_te
   (`head_fast8_reject`, `head_fast8_cli`). They are also seeds of the ClusterFuzzLite C99 and region targets.
 
 Found while writing these claims:
-- C99 decoder, one-shot `aceapex_decompress_ranges` (every version, present since the batch call exists): after a block
-  failed to decode, a later range of the block decoded before it was served from the buffer the failed decode had
-  overwritten - success with other bytes for that range. The persistent handle and the C++ library dropped the cached
-  block first. Fixed in `c/aceapex_decode.c` (`serve`); claim `head_fast8_c99` (three ranges around a block that fails its
-  digest), control `head_fast8_c99_stale_control`.
+- C99 decoder, one-shot `aceapex_decompress_ranges`: success with other bytes for a later range after a block that failed to
+  decode (2.1.0 to 2.11.0, every header version). Fixed on its own: `verify/repro/c99_ranges_stale/`, claim
+  `head_c99_ranges_stale`. `head_fast8_c99` covers the same case on version 8, where the block fails its digest.
 - The level-26 encoder passed a null pointer to `memcpy` for a block without commands (length 0; undefined behaviour,
   no wrong byte): found by `scripts/fast8_fuzz.cpp` under UBSan on its first run; that input is now its first seed.

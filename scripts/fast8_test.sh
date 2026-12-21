@@ -9,7 +9,7 @@
 #                              and their originals have the committed sha256
 #  head_fast8_c99              scripts/fast8_c99_test.c: the C99 decoder on the archives of the first claim, flips through
 #  head_fast8_c99_control      its checked reads, ranges after a block that fails. Controls: digests not compared; the
-#  head_fast8_c99_stale_control  block cache kept after a failed decode (the defect fixed with this change).
+#  head_fast8_c99_stale_control  block cache kept after a failed decode (verify/repro/c99_ranges_stale).
 #  head_fast8_cli              the CLI: c --level 26 at 1 and 2 threads = the same archive, version 8; d, d --out -, r across a
 #                              block boundary; axdec whole / region / ranges; every verify/repro/fast8 archive decodes to its
 #                              sha256 with both CLIs; every hand-built mutant (hb_*.aet, one broken rule each) is refused by

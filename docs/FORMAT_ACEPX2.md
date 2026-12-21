@@ -339,7 +339,7 @@ the FPGA column is the host program of the FPGA decoder (repository xqbpb, branc
 | 4 (CM) | 21, 23 | reads | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 5 (BWT) | 22 | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 6 (FASTQ, from 2.11) | `--profile fastq` (`aceapex_compress_fastq`); releases up to 2.10 refuse it | reads | reads | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
-| 8 (fast, absolute sources + block digests; draft, in no release) | 26 | reads | reads; region and ranges reads are checked by the block digests | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
+| 8 (fast, absolute sources + block digests; not in a release yet) | 26 | reads | reads; region and ranges reads are checked by the block digests | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
 
 The default format, version 2 (level 0 = 12, levels 11-14), is one file that decodes byte for byte the same on the CPU and
 the GPU. The other profiles - version 3 (fast, levels 1-10; CPU and FPGA), 4 (CM) and 5 (BWT; C++ library and CLI) - are

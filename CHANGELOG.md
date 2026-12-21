@@ -6,8 +6,14 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased
 
+- **Fixed, C99 decoder, `aceapex_decompress_ranges` (affects 2.1.0 to 2.11.0): on a damaged archive one range could return
+  success with other bytes.** After a block failed to decode, a later range of the same call that lies wholly in the block
+  before it was served from the buffer the failed decode had overwritten. The failing range itself was reported and the call
+  returned fewer ranges than asked. Intact archives are not affected; neither are the C++ library and CLI, the GPU library, the
+  persistent handle (`aceapex_dec_ranges`), the Python package (it uses the handle), `aceapex_decompress_region` and whole
+  decodes. Claim `head_c99_ranges_stale` (+ control), inputs `verify/repro/c99_ranges_stale/`.
 - **Level 26: the fast profile with absolute-source commands and an XXH3-64 per block, header version 8 (FASTP7-EMBED-1,
-  `docs/FORMAT_FAST.md` 7; draft, in no release).** Level 9's parse recoded: a command stores the match source as an
+  `docs/FORMAT_FAST.md` 7).** Level 9's parse recoded: a command stores the match source as an
   offset in the block, matches of the common command are at most 32 bytes, long runs of copies are one command, far short
   matches are dropped under a cap - the archive is never larger than the level-9 archive plus 8 bytes per block. Origin:
   HW's research prototype "fast 9 with the cap" (HW-MISA-WIN-1), measured on ARM in ACEAPEX-MISAWIN-ARM-1.
@@ -25,11 +31,6 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     the AVX2 clone are 256-bit moves), `head_fast8_fuzz` (the block decoder against a
     byte-by-byte model of the specification under ASan/UBSan, two negative controls); level 26 in api_fuzz and in the
     ClusterFuzzLite seeds; regression inputs `verify/repro/fast8/`.
-- Fixed, C99 decoder (`c/aceapex_decode.c`, the Python package), every format version: in one call of
-  `aceapex_decompress_ranges`, after a block failed to decode, a later range that lies in the block decoded before it was
-  served from the buffer the failed decode had overwritten - that range returned success with other bytes. Only damaged
-  archives; the persistent handle (`aceapex_dec_ranges`) and the C++ library were not affected. Claim `head_fast8_c99`,
-  control `head_fast8_c99_stale_control`.
 
 ## v2.11.0 — 2026-12-20
 
