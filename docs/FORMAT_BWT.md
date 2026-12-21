@@ -76,7 +76,7 @@ Checked before anything is allocated:
 2. per block, before its buffers: `need(frame) ≤ mem_kib · 1024`.
 The encoder writes `mem_kib` = the largest need of the archive's blocks and leaves out a candidate frame whose need is above the
 limit (a block of 8 MiB needs at most about 75 MiB: trans_n = orig_n, a filter, entropy_n near n). A frame whose trans_n was
-inflated (the format allows up to 2^24) needs more than the limit and is refused before its buffers.
+inflated (the format allows up to 2^24; the codec reads up to 2^27 since BWT-TAR-1) needs more than the limit and is refused before its buffers.
 
 ## 4. Readers
 
@@ -97,7 +97,60 @@ framing, the filter's metadata, the original CRC, the memory rules; in particula
 block whose length is not 5 + blen(b), and a stored block whose CRC32C does not match its bytes. One mutant per rule: `verify/repro/bwt/` (claim
 `head_bwt_reject`, with a negative control).
 
-## 6. Dependencies and licences
+## 6. Version 7: blocks along the records of a tar (BWT-TAR-1)
+
+Library level 22 writes version 7 instead of version 5 when its input is a tar archive whose blocks, cut as below, are not the
+blocks of 8 MiB of version 5; every other input (and a tar whose cuts are those of 8 MiB blocks, e.g. a tar of up to 8 MiB) is
+version 5, byte for byte as before. Each block is a block of §2 (stored, or a C2BWT001 frame of up to 2^26 original bytes); only
+the container differs. Readers of 2.11 and earlier refuse version 7 (they read 2 to 6).
+
+### 6.1 Container
+
+The 68-byte header of §1 with `version` = 7 and two fields read differently:
+
+| offset | size | field | version 7 |
+|---|---|---|---|
+| 20 | 4 | block_size | the size of the largest block: 1 ≤ block_size ≤ 2^26 (64 MiB), and some block has exactly this size |
+| 24 | 4 | num_blocks | 1 ≤ num_blocks ≤ orig_size, num_blocks · block_size ≥ orig_size |
+| 44 | 4 | table_crc | CRC32C of both tables below (16 · (num_blocks + 1) bytes) |
+| 40 | 4 | mem_kib | as §3, against the version-7 limit of §6.3 |
+
+Then two tables of `num_blocks + 1` u64 each: the block table of §1 (offsets into the payload), then the **original table**:
+`soffs[0] = 0`, strictly increasing, `soffs[num_blocks] = orig_size`, `soffs[b+1] − soffs[b] ≤ block_size`. Block b decodes to
+`blen(b) = soffs[b+1] − soffs[b]` bytes at offset `soffs[b]` of the original. The archive is exactly
+`68 + 16·(num_blocks + 1) + payload_size` bytes. A region read finds its first block by binary search in the original table.
+
+### 6.2 Where the encoder cuts (not a reader rule)
+
+A tar record is a 512-byte header whose checksum (bytes 148..155, octal) equals the sum of its 512 bytes with that field read
+as spaces and whose size field (bytes 124..135, octal) is valid, followed by the data padded to a multiple of 512. The encoder
+reads records from the start while they are valid and cuts only at a record's end:
+- before a record of `TAR_MIN` = 8 MiB or more when the current block holds something (such a record gets its own block);
+- after a record once the current block holds `TAR_MIN` bytes or more;
+- a stretch longer than 2^26 is cut into pieces of 2^26.
+The records left after the last cut form one more block; what follows the last valid record (the end blocks, anything else) joins
+the last block when it is shorter than `TAR_MIN` and the block stays within 2^26, else it is cut the same way. The choice uses the
+content only (headers and sizes), never file names. `TAR_MIN` was chosen on the development sets (DEV-2 and HOLD-2 source tars:
+smaller blocks lost 4-19 %); the rule "a large record gets its own block" was checked on silesia only.
+
+### 6.3 Memory of a version-7 reader
+
+`need(frame)` and the per-block rule are those of §3. The per-thread limit is `ACEAPEX_BWT7_MEM_LIMIT` = 640 MiB in the reference
+library (a block of 64 MiB with a filter needs up to about 10 × 64 MiB); `mem_kib · 1024` above it is refused before any buffer.
+The threads that decode at once are at most `max(1, ACEAPEX_BWT7_TOTAL_MEM / (mem_kib · 1024))`, `ACEAPEX_BWT7_TOTAL_MEM` = 2 GiB
+in the reference library, whatever the caller asks. A build may set other values (the fuzzing builds: 48 MiB per thread). The
+encoder leaves out a candidate frame whose need is above the per-thread limit (§3).
+
+### 6.4 Readers and refusal rules
+
+The C++ library and CLI read version 7 (whole, `_ex` VERIFY, region, ranges, stream); the C99 decoder, the Python package and
+the GPU library refuse it with `ACEAPEX_ERR_DATA`, as version 5. Every rule of §6.1 and §6.3 is a refusal: header CRC, the limits
+of block_size and num_blocks, block_size not the largest block, both tables under the one CRC, the original table (start, order,
+end, block length), a frame whose orig_n is not its block's length, the archive size, the memory rules; and every rule of §2 and
+§5 for the blocks. One mutant per rule: `verify/repro/bwt/bwt_test.cpp reject7` (claim `head_bwt7_reject`, negative control
+`head_bwt7_reject_control`); the layout: `head_bwt7_tarcut`; reference archive: `verify/fixtures/bwt/v7` (`head_bwt7_fixtures`).
+
+## 7. Dependencies and licences
 
 libsais b1aa1fde (Apache-2.0; its LICENSE and a NOTICE in the packages). The H2.32 code is MIT (same owner); transforms taken
 from xqbpb keep `LICENSE_XQBPB` and their attribution. libbsc is not part of the product (claim `head_bwt_no_libbsc`).

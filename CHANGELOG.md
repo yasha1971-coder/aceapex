@@ -4,6 +4,17 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- **Level 22 (BWT profile): blocks along the records of a tar (BWT-TAR-1, header version 7, `docs/FORMAT_BWT.md` §6).** For a
+  tar archive level 22 cuts its blocks only at the ends of tar records - a record of 8 MiB or more gets its own block, smaller
+  records are grouped to at least 8 MiB, blocks up to 64 MiB - and writes header version 7 (a second table of block lengths).
+  Every other input is version 5, the same bytes as 2.11.0; levels other than 22 unchanged.
+  - Price: a version-7 block of up to 64 MiB needs up to about 640 MiB per decoding thread (explicit limit
+    `ACEAPEX_BWT7_MEM_LIMIT`; `ACEAPEX_BWT7_TOTAL_MEM` = 2 GiB bounds the threads that decode at once). Releases up to 2.11 refuse
+    version 7; the C99 decoder, Python and the GPU library refuse it.
+  - Numbers: see the PR (silesia.tar, the machine of the measurement named there).
+
 ## v2.11.0 — 2026-12-20
 
 The FASTQ record-block profile, header version 6.

@@ -7,7 +7,7 @@
 
 namespace crown2 {
 
-inline constexpr uint32_t EntropyV3FormatBound = uint32_t{1} << 24;
+inline constexpr uint32_t EntropyV3FormatBound = uint32_t{1} << 27;   // aceapex BWT-TAR-1: 2^27 (was 2^24); a bound of the reader only
 
 struct EntropyV3Config {
     uint32_t front_char_groups = 16;

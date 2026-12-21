@@ -286,7 +286,7 @@ static int64_t ax_decompress_mt_impl(
     if (src && axq::is_v6((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;   // FASTQ profile (FQPROF-1)
         const int64_t r = ax_fastq_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
-    if (src && axb::is_v5((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;   // BWT profile (2.8.0)
+    if (src && axb::is_bwt((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;   // BWT profile (2.8.0; version 7: BWT-TAR-1)
         const int64_t r = ax_bwt_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (src && axc::is_v4((const uint8_t*)src, src_size)) { if (!dst) return ACEAPEX_ERR_DATA;
@@ -318,7 +318,7 @@ static int ax_decode_streams_impl(const void* src, size_t src_size, aceapex_stre
 {
     if (!out) return ACEAPEX_ERR_DATA;
     memset(out, 0, sizeof(*out));
-    if (src && (axf_is_v3((const uint8_t*)src, src_size) || axc::is_v4((const uint8_t*)src, src_size) || axb::is_v5((const uint8_t*)src, src_size))) return ACEAPEX_ERR_DATA;   // the fast, CM and BWT profiles have no entropy streams
+    if (src && (axf_is_v3((const uint8_t*)src, src_size) || axc::is_v4((const uint8_t*)src, src_size) || axb::is_bwt((const uint8_t*)src, src_size))) return ACEAPEX_ERR_DATA;   // the fast, CM and BWT profiles have no entropy streams
     AxStreams S; int64_t r = ax_entropy_decode(src, src_size, 0, S);
     if (r < 0) return (int)r;
     if (r == 0) { out->block_size = S.hdr.block_size; return 0; }   // empty archive: no streams
@@ -403,7 +403,7 @@ static int64_t ax_decompress_region_impl(
         const int64_t r = ax_fastq_region(p, src_size, (uint8_t*)dst, dst_capacity, offset, length);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
     }
-    if (axb::is_v5(p, src_size)) {                     // BWT profile (2.8.0): the covering blocks, one thread
+    if (axb::is_bwt(p, src_size)) {                     // BWT profile (2.8.0; version 7: BWT-TAR-1): the covering blocks, one thread
         if (!dst && length) return ACEAPEX_ERR_DATA;
         const int64_t r = ax_bwt_region(p, src_size, (uint8_t*)dst, dst_capacity, offset, length);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
@@ -580,7 +580,7 @@ static int64_t ax_decompress_ranges_impl(
     const uint8_t* p=(const uint8_t*)src;
     if (axf_is_v3(p, src_size)) return ax_fast_ranges(p, src_size, ranges, count, threads);
     if (axq::is_v6(p, src_size)) { const int64_t r = ax_fastq_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }   // FASTQ (FQPROF-1)
-    if (axb::is_v5(p, src_size)) { const int64_t r = ax_bwt_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }   // BWT (2.8.0)
+    if (axb::is_bwt(p, src_size)) { const int64_t r = ax_bwt_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }   // BWT (2.8.0; version 7: BWT-TAR-1)
     if (axc::is_v4(p, src_size)) { const int64_t r = ax_cm_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     AetHeader hdr; memcpy(&hdr,p,sizeof(hdr));
     if(memcmp(hdr.magic,"ACEPX2\0\0",8)!=0) return ACEAPEX_ERR_DATA;
@@ -783,7 +783,7 @@ static int64_t ax_decompress_stream_impl(aceapex_read_fn rd, void* rctx, aceapex
     if (axf_is_v3((const uint8_t*)&hdr, sizeof hdr)) return ax_fast_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);
     if (axq::is_v6((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_fastq_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // FASTQ (FQPROF-1)
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
-    if (axb::is_v5((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_bwt_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // BWT (2.8.0)
+    if (axb::is_bwt((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_bwt_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // BWT (2.8.0; version 7: BWT-TAR-1)
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (axc::is_v4((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_cm_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }

@@ -1,0 +1,4 @@
+# BWT-TAR-1: version-7 archive of the gen7.py input written by the CLI (--profile bwt --threads 2, x86-64 Linux). Claim head_bwt7_fixtures:
+# every host decodes it to its input and its encoder writes the same archive bytes again (layout [a.txt] [big.bin] [z.txt + end]).
+# name	input sha256	archive sha256
+bwt_tar3.aet	397ef345bb53b74031c9ac90501d5d22d70c35501cf3aea3a5d9a7eeafb6e111	52dd28648e5d0ba32dfc9f2519595f13bae5fcca28a69c17c3ad3efa4e82bef1

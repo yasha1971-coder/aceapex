@@ -314,9 +314,11 @@ same magic and the same first 36 header bytes: [FORMAT_FAST.md](FORMAT_FAST.md).
 profile, the same way: [FORMAT_CM.md](FORMAT_CM.md). Version 5 (ACEAPEX 2.8.0) is the BWT profile:
 [FORMAT_BWT.md](FORMAT_BWT.md) (read and written by builds with `AX_BWT`; refused elsewhere). Version 6 (ACEAPEX 2.11.0)
 is the FASTQ record-block profile: [FORMAT_FASTQ.md](FORMAT_FASTQ.md) (written by `--profile fastq`; read by the C++ library
-and the C99 decoder; the GPU library refuses it). No release up to 2.10 writes it, and their readers reject it by the rule below. A future
+and the C99 decoder; the GPU library refuses it). No release up to 2.10 writes it, and their readers reject it by the rule below. Version 7 (BWT-TAR-1, after 2.11) is the BWT profile with blocks
+along the records of a tar: [FORMAT_BWT.md](FORMAT_BWT.md) §6 (written by level 22 for such inputs; read by the C++ library
+with `AX_BWT`; refused elsewhere). A future
 incompatible change increments `version`; readers MUST reject versions
-they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6). Flag bits in stream words are reserved: unknown set bits are an
+they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; the next release reads 2 to 7). Flag bits in stream words are reserved: unknown set bits are an
 error, not a hint. Compatibility rule: a reader of version N reads every archive of
 version <= N; a writer writes only the version it declares.
 
@@ -339,6 +341,7 @@ the FPGA column is the host program of the FPGA decoder (repository xqbpb, branc
 | 4 (CM) | 21, 23 | reads | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 5 (BWT) | 22 | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 6 (FASTQ, from 2.11) | `--profile fastq` (`aceapex_compress_fastq`); releases up to 2.10 refuse it | reads | reads | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+| 7 (BWT along tar records, BWT-TAR-1) | 22, for a tar whose record cuts differ from 8 MiB blocks; releases up to 2.11 refuse it | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 
 The default format, version 2 (level 0 = 12, levels 11-14), is one file that decodes byte for byte the same on the CPU and
 the GPU. The other profiles - version 3 (fast, levels 1-10; CPU and FPGA), 4 (CM) and 5 (BWT; C++ library and CLI) - are

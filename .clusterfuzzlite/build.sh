@@ -7,7 +7,7 @@
 make -C "$SRC/zstd/lib" -j"$(nproc)" libzstd.a CC="$CC" CFLAGS="$CFLAGS" ZSTD_LEGACY_SUPPORT=0 > /dev/null
 # 2.8.0 (BWT-1): the BWT profile (level 22, version 5) is built in - src/bwt and libsais - with its per-thread limit at 48 MiB,
 # so a legitimate decode stays under the 64 MiB allocation cap of the release rule (CLAUDE.md 4.4)
-BWT="-DAX_BWT -DACEAPEX_BWT_MEM_LIMIT=(48ull<<20) -Ithird_party/libsais/include"
+BWT="-DAX_BWT -DACEAPEX_BWT_MEM_LIMIT=(48ull<<20) -DACEAPEX_BWT7_MEM_LIMIT=(48ull<<20) -Ithird_party/libsais/include"
 $CC $CFLAGS -Ithird_party/libsais/include -c third_party/libsais/src/libsais.c -o libsais.o
 for f in archive_h23 entropy_qf entropy_v3 library_bwt preprocess; do $CXX $CXXFLAGS -std=c++17 -Ithird_party/libsais/include -c src/bwt/$f.cpp -o bwt_$f.o; done
 $CXX $CXXFLAGS -std=c++17 $BWT -I"$SRC/zstd/lib" -Isrc -c src/aceapex_api.cpp -o aceapex_api.o
