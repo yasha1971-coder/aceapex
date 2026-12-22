@@ -22,6 +22,7 @@
 #  head_fast8_copy256         x86-64 builds with the avx2 clone: the 32-byte copies of axf8_dec_block are 256-bit moves there
 #                              (ymm in the avx2 clone, none in the default clone). 21.12.2026: with memcpy(32) GCC 11 gave two
 #                              16-byte moves per copy and level 26 lost 4 % (silesia) to 11 % (DEV-2) of its decode speed
+#  head_fast_copy256           the same for axf_dec_block, the version-3 block decoder (V3COPY-1: GCC 11 and 12)
 #  head_fast8_fuzz             scripts/fast8_fuzz.cpp under ASan/UBSan, 20 s (FAST8_FUZZ_SECONDS): the block decoder == the
 #                              byte-by-byte model on every mutant, exact-size buffers; two negative controls - the output one
 #                              byte short is an ASan report; the decoder without its pad check disagrees with the model
@@ -128,12 +129,13 @@ if $CXX -std=c++17 -O2 -Isrc -o $T/gp $T/gp.cpp 2>$T/gp.err; then $T/gp $R/f8_n6
 else printf 'head_fast8_gpu_reject\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gp.err | tr '\n\t' '  ')"; fi
 # the 32-byte copies of the avx2 clone are 256-bit moves (objdump of the library object; other targets: not applicable)
 if [ "$(uname -m)" = x86_64 ] && command -v objdump >/dev/null && $CXX -std=c++17 -O3 -Isrc -c src/aceapex_api.cpp -o $T/api256.o 2>$T/c256.err; then
-  clone() { objdump -d --no-show-raw-insn -C $T/api256.o | awk -v k="$1" '$0 ~ "<axf8_dec_block.*clone ." k ".*>:" {p=1} p{print} /^$/{if(p)exit}'; }
-  ya=$(clone avx2 | grep -c ymm); la=$(clone avx2 | wc -l); yd=$(clone default | grep -c ymm); ld=$(clone default | wc -l)
-  if [ "$la" -eq 0 ]; then printf 'head_fast8_copy256\tpass\tno avx2 clone of axf8_dec_block in this build (%s): not applicable\n' "$($CXX --version | head -1)"
-  elif [ "$ya" -gt 0 ] && [ "$ld" -gt 0 ] && [ "$yd" -eq 0 ]; then printf 'head_fast8_copy256\tpass\tavx2 clone of axf8_dec_block: %d ymm instructions in %d lines; default clone: %d ymm in %d lines (the check sees a body without them)\n' $ya $la $yd $ld
-  else printf 'head_fast8_copy256\tfail\tavx2 clone: %d ymm in %d lines; default clone: %d ymm in %d lines\n' $ya $la $yd $ld; fi
-else printf 'head_fast8_copy256\tpass\tnot x86-64 or no objdump (%s): the 32-byte copy is memcpy there, not applicable\n' "$(uname -m)"; fi
+  clone() { objdump -d --no-show-raw-insn -C $T/api256.o | awk -v f="<$1[(]" -v k="clone ." -v c="$2" '/^[0-9a-f]+ </ {p=($0 ~ f) && index($0, k c)>0} p'; }
+  for fn in axf8_dec_block:head_fast8_copy256 axf_dec_block:head_fast_copy256; do id=${fn#*:}; fn=${fn%:*}
+    ya=$(clone $fn avx2 | grep -c ymm); la=$(clone $fn avx2 | wc -l); yd=$(clone $fn default | grep -c ymm); ld=$(clone $fn default | wc -l)
+    if [ "$la" -eq 0 ]; then printf '%s\tpass\tno avx2 clone of %s in this build (%s): not applicable\n' $id $fn "$($CXX --version | head -1)"
+    elif [ "$ya" -gt 0 ] && [ "$ld" -gt 0 ] && [ "$yd" -eq 0 ]; then printf '%s\tpass\tavx2 clone of %s: %d ymm instructions in %d lines; default clone: %d ymm in %d lines (the check sees a body without them)\n' $id $fn $ya $la $yd $ld
+    else printf '%s\tfail\t%s: avx2 clone %d ymm in %d lines; default clone %d ymm in %d lines\n' $id $fn $ya $la $yd $ld; fi; done
+else for id in head_fast8_copy256 head_fast_copy256; do printf '%s\tpass\tnot x86-64 or no objdump (%s): the 32-byte copy is memcpy there, not applicable\n' $id "$(uname -m)"; done; fi
 # the block decoder against the model under the sanitizers + two negative controls
 SAN="-O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Iscripts"
 if $CXX $SAN -o $T/fz scripts/fast8_fuzz.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/fz.err \
