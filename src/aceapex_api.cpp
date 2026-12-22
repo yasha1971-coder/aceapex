@@ -12,7 +12,7 @@
 size_t aceapex_compress_bound(size_t src_size) {
     // Worst case: incompressible data + header overhead; the largest of the profiles' bounds (2.7.0: the CM profile's,
     // ax_cm_bound - the plain candidate's buffer is n + n/4 + 64 per block; 2.8.0: BWT, every block stored = n + 5 per block)
-    const size_t d = src_size + src_size/8 + 1024, f = ax_fast_bound(src_size), c = ax_cm_bound(src_size), b = ax_bwt_bound(src_size);
+    const size_t d = src_size + src_size/8 + 1024, f = ax_fast8_bound(src_size), c = ax_cm_bound(src_size), b = ax_bwt_bound(src_size);   // ax_fast8_bound >= ax_fast_bound (level 26: + 8 bytes per block)
     return std::max(std::max(d, b), std::max(f, c));
 }
 
@@ -34,7 +34,7 @@ static int64_t ax_compress_impl(
     if (!src || !dst) return ACEAPEX_ERR_DATA;
     if (threads <= 0) threads = 8;
     level = ax_level_internal(level);                  // 2.8.0 public numbering -> the 2.7.x numbers the encoders use
-    if (g_ra && (ax_bwt_level(level) || ax_cm_level(level) || ax_fast_level(level))) return ACEAPEX_ERR_DATA;   // --ra: default profile only
+    if (g_ra && (ax_bwt_level(level) || ax_cm_level(level) || ax_fast_level(level) || ax_fast8_level(level))) return ACEAPEX_ERR_DATA;   // --ra: default profile only
 #ifdef ACEAPEX_ENV_TUNING
     if (axlm::wanted()) return axlm::compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, level, threads);
 #endif
@@ -45,6 +45,11 @@ static int64_t ax_compress_impl(
     if (ax_cm_level(level)) {                          // levels 21, 23: the CM profile (header version 4, 2.7.0; level 23 2.9.0)
         const int64_t r = ax_cm_compress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads, level);   // 21: model 3, 23: model 4 (2.9.0)
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r;
+    }
+    if (ax_fast8_level(level)) {                       // level 26: the fast profile's header version 8 (FASTP7-EMBED-1, FORMAT_FAST 7)
+        const int64_t r = ax_fast8_compress((const uint8_t*)src, src_size, threads, (uint8_t*)dst, dst_capacity);
+        if (ax_oom()) return ACEAPEX_ERR_MEMORY;                // a block not encoded
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r < 0 ? ACEAPEX_ERR_DATA : r;
     }
     if (ax_fast_level(level)) {                        // levels 11..18: the fast profile (header version 3)
         if (threads == 1) { const int64_t r = ax_fast_compress_1t((const uint8_t*)src, src_size, ax_fast_level(level), (uint8_t*)dst, dst_capacity);
@@ -277,8 +282,9 @@ static int64_t ax_decode_tiled(AxStreams& S, uint8_t* dst, int budget) {
 
 static int64_t ax_decompress_mt_impl(
     const void* src, size_t src_size,
-    void*       dst, size_t dst_capacity, int threads)
+    void*       dst, size_t dst_capacity, int threads, bool verify_blocks = false)   // verify_blocks: version 8 only (its block digests)
 {
+    if (src && axf_is_v8((const uint8_t*)src, src_size)) return dst ? ax_fast8_decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads, verify_blocks) : ACEAPEX_ERR_DATA;
 #ifdef ACEAPEX_ENV_TUNING
     if (axlm::is(src, src_size)) return dst ? axlm::decompress((const uint8_t*)src, src_size, (uint8_t*)dst, dst_capacity, threads) : ACEAPEX_ERR_DATA;
 #endif
@@ -318,7 +324,7 @@ static int ax_decode_streams_impl(const void* src, size_t src_size, aceapex_stre
 {
     if (!out) return ACEAPEX_ERR_DATA;
     memset(out, 0, sizeof(*out));
-    if (src && (axf_is_v3((const uint8_t*)src, src_size) || axc::is_v4((const uint8_t*)src, src_size) || axb::is_bwt((const uint8_t*)src, src_size))) return ACEAPEX_ERR_DATA;   // the fast, CM and BWT profiles have no entropy streams
+    if (src && (axf_is_v3((const uint8_t*)src, src_size) || axf_is_v8((const uint8_t*)src, src_size) || axc::is_v4((const uint8_t*)src, src_size) || axb::is_bwt((const uint8_t*)src, src_size))) return ACEAPEX_ERR_DATA;   // the fast, CM and BWT profiles have no entropy streams
     AxStreams S; int64_t r = ax_entropy_decode(src, src_size, 0, S);
     if (r < 0) return (int)r;
     if (r == 0) { out->block_size = S.hdr.block_size; return 0; }   // empty archive: no streams
@@ -394,6 +400,10 @@ static int64_t ax_decompress_region_impl(
 #endif
     if (!src || src_size < sizeof(AetHeader)) return ACEAPEX_ERR_DATA;
     const uint8_t* p = (const uint8_t*)src;
+    if (axf_is_v8(p, src_size)) {                      // fast profile, header version 8: the covering blocks, each checked against its digest
+        if (!dst && length) return ACEAPEX_ERR_DATA;
+        const int64_t r = ax_fast8_region(p, src_size, (uint8_t*)dst, dst_capacity, offset, length);
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (axf_is_v3(p, src_size)) {                      // fast profile: the covering blocks, one thread
         axf_arc_t a; if (axf_open(p, src_size, &a) != 0 || !dst) return ACEAPEX_ERR_DATA;
         return ax_fast_region(a, (uint8_t*)dst, dst_capacity, offset, length, 1);
@@ -579,6 +589,7 @@ static int64_t ax_decompress_ranges_impl(
 
     const uint8_t* p=(const uint8_t*)src;
     if (axf_is_v3(p, src_size)) return ax_fast_ranges(p, src_size, ranges, count, threads);
+    if (axf_is_v8(p, src_size)) { const int64_t r = ax_fast8_ranges(p, src_size, ranges, count, threads); return r < 0 ? ACEAPEX_ERR_DATA : r; }   // header version 8: block digests checked
     if (axq::is_v6(p, src_size)) { const int64_t r = ax_fastq_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }   // FASTQ (FQPROF-1)
     if (axb::is_bwt(p, src_size)) { const int64_t r = ax_bwt_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }   // BWT (2.8.0; version 7: BWT-TAR-1)
     if (axc::is_v4(p, src_size)) { const int64_t r = ax_cm_ranges(p, src_size, ranges, count); return r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
@@ -781,6 +792,8 @@ static int64_t ax_decompress_stream_impl(aceapex_read_fn rd, void* rctx, aceapex
     AetHeader hdr; if (!st_read(c, 0, &hdr, sizeof hdr)) return ACEAPEX_ERR_DATA;
     if (memcmp(hdr.magic, "ACEPX2\0\0", 8) != 0) return ACEAPEX_ERR_DATA;
     if (axf_is_v3((const uint8_t*)&hdr, sizeof hdr)) return ax_fast_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);
+    if (axf_is_v8((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_fast8_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // header version 8
+        return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (axq::is_v6((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_fastq_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // FASTQ (FQPROF-1)
         return r == -1 ? ACEAPEX_ERR_BUFFER : r == -3 ? ACEAPEX_ERR_MEMORY : r < 0 ? ACEAPEX_ERR_DATA : r; }
     if (axb::is_bwt((const uint8_t*)&hdr, sizeof hdr)) { const int64_t r = ax_bwt_stream(rd, rctx, wr, wctx, threads, flags, (const uint8_t*)&hdr);   // BWT (2.8.0; version 7: BWT-TAR-1)
@@ -974,8 +987,16 @@ int64_t aceapex_decompress_mt(const void* src, size_t src_size, void* dst, size_
 // and ignored, as a caller that forgot it).
 static int64_t ax_decompress_ex_impl(const void* src, size_t src_size, void* dst, size_t dst_capacity, int threads, unsigned flags) {
     if (flags & ~ACEAPEX_VERIFY_XXH3) return ACEAPEX_ERR_BUFFER;
-    const int64_t r = ax_decompress_mt_impl(src, src_size, dst, dst_capacity, threads);
-    if (r < 0 || !(flags & ACEAPEX_VERIFY_XXH3)) return r;
+    // header version 8 (FORMAT_FAST 7.4): the check is the digest of every block, taken in the decode threads; the output is not
+    // hashed a second time
+    const bool v8 = src && axf_is_v8((const uint8_t*)src, src_size);
+#ifndef AX_VERIFY_NO_CHECK
+    const bool vb = v8 && (flags & ACEAPEX_VERIFY_XXH3);
+#else
+    const bool vb = false;
+#endif
+    const int64_t r = ax_decompress_mt_impl(src, src_size, dst, dst_capacity, threads, vb);
+    if (r < 0 || !(flags & ACEAPEX_VERIFY_XXH3) || v8) return r;
 #ifndef AX_VERIFY_NO_CHECK
     if (!src || src_size < 36) return ACEAPEX_ERR_DATA;   // unreachable after a successful decode; kept as the bound of the read below
     uint64_t want; memcpy(&want, (const uint8_t*)src + 28, 8);
