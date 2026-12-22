@@ -7,7 +7,9 @@
  * with the ACEAPEX_ERR_DATA code and leaves no output file. --no-check skips the check (aceapex_decompress) and says so on
  * stderr. Every ACEPX2 archive carries the XXH3 (header offset 28, version 2 and 3), so no archive is decoded unchecked by
  * default. Region and ranges reads cannot use it (it covers the whole original, FORMAT_ACEPX2 5): they are checked for
- * structure only - a damage that breaks no format rule decodes to other bytes there; read untrusted data whole.
+ * structure only - a damage that breaks no format rule decodes to other bytes there; read untrusted data whole. Header
+ * version 8 (FORMAT_FAST 7) carries an XXH3-64 per block: its whole decode is checked block by block, and so are its
+ * region and ranges reads.
  * Exit 0 on success; error codes from aceapex_decode.h otherwise (-rc + 1); on any error the output file is removed. */
 #include "aceapex_decode.h"
 #include <stdio.h>
@@ -26,7 +28,7 @@ int main(int argc, char** argv){
     if(argc>1 && strcmp(argv[1],"--no-check")==0){ check=0; argv++; argc--; }
     if(argc<3){ fputs("usage: axdec [--no-check] <archive> <out> [offset len | -r ranges.txt]\n"
                       "  whole archive: checked against the archive's XXH3 (--no-check: not checked - damaged data can decode to wrong bytes)\n"
-                      "  region / ranges: structure checks only (the XXH3 covers the whole original)\n",stderr); return 1; }
+                      "  region / ranges: structure checks only (the XXH3 covers the whole original); header version 8: checked by its block digests\n",stderr); return 1; }
     if(!check && argc!=3){ fputs("--no-check applies to the whole archive only\n",stderr); return 1; }
     size_t n; uint8_t* a=slurp(argv[1],&n);
     FILE* o=fopen(argv[2],"wb"); if(!o){ perror(argv[2]); return 10; }

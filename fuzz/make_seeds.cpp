@@ -57,6 +57,19 @@ int main(int argc, char** argv) {
         if (zs <= 0) return 1;
         std::vector<uint8_t> r(1, 0); r.insert(r.end(), z.begin(), z.begin() + zs);
         put(std::string(argv[1]) + "/raw_fastq" + std::to_string(n) + "_" + std::to_string(t), r); }
-    printf("%d raw + %d verify seeds + 4 FASTQ-profile seeds\n", k, k);
+    // FASTP7-EMBED-1: level 26 (header version 8): raw-path seeds, and VERIFY-path seeds with bit 6 of byte 0 (fuzz_api.cpp)
+    int k8 = 0;
+    for (int kind = 0; kind < 4; kind++) for (size_t n : sz) {
+        const std::vector<uint8_t> in = gen(kind, n);
+        std::vector<uint8_t> z(aceapex_compress_bound(n));
+        const int64_t zs = aceapex_compress(in.data(), n, z.data(), z.size(), 26, 1);
+        if (zs <= 0) return 1;
+        std::vector<uint8_t> r(1, 0); r.insert(r.end(), z.begin(), z.begin() + zs);
+        put(std::string(argv[1]) + "/raw_fast8_" + std::to_string(k8), r);
+        std::vector<uint8_t> v(26, 0); v[0] = 0xC0; v.insert(v.end(), in.begin(), in.end());
+        put(std::string(argv[1]) + "/verify_fast8_" + std::to_string(k8), v);
+        k8++;
+    }
+    printf("%d raw + %d verify seeds + 4 FASTQ-profile seeds + %d + %d level-26 seeds\n", k, k, k8, k8);
     return 0;
 }

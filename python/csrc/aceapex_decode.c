@@ -2,7 +2,9 @@
  *
  * Header version 3 (the FAST profile, 2.4.0) is read through ax_fast.h: header, u64 block table, independent
  * token blocks, no entropy streams; docs/FORMAT_FAST.md. Header version 6 (the FASTQ record-block profile, FQPROF-1):
- * blocks of whole records, five zstd frames each (docs/FORMAT_FASTQ.md; fq_* below). Below: header version 2, the
+ * blocks of whole records, five zstd frames each (docs/FORMAT_FASTQ.md; fq_* below). Header version 8 (the fast profile's
+ * absolute-source commands with an XXH3-64 per block, FASTP7-EMBED-1, FORMAT_FAST 7): ax_fast.h again (axf8_*); the block
+ * digest is checked by the verified decode and by every region and ranges read. Below: header version 2, the
  * four-stream layout.
  *
  * Archive layout (all little-endian, packed):
@@ -43,6 +45,7 @@ typedef struct {
     uint64_t orig; uint32_t bs, nb; const uint8_t* bo;   /* table bytes, 4-aligned: read via memcpy */
     const uint8_t *zl, *zo, *zn, *zc; uint64_t zls, zos, zns, zcs;
     int fast; axf_arc_t fa;                               /* header version 3: the FAST profile, no streams */
+    int f8; axf8_arc_t f8a;                               /* header version 8 (fast = 1 as well: no streams); block digests */
     int fq; uint32_t maxb; uint64_t *R, *P; const uint8_t *ftab, *pay;   /* header version 6 (FQPROF-1): prefix sums of raw and
                                                                          stored block sizes (nb + 1 each, malloc'd: arc_free) */
 } Arc;
@@ -90,8 +93,12 @@ static int open_arc(const void* src, size_t n, Arc* a){
     const uint8_t* p=(const uint8_t*)src;
     a->fq=0; a->R=a->P=0;
     if(!src || n<68 || memcmp(p,"ACEPX2\0\0",8)) return ACEAPEX_ERR_DATA;
-    a->fast=0;
+    a->fast=0; a->f8=0;
     if(rd32(p+8)==6) return open_fq(p,n,a);
+    if(rd32(p+8)==AXF8_VERSION){ /* fast profile, header version 8: header + both tables + blocks; validated by axf8_open */
+        if(axf8_open(p,n,&a->f8a)) return ACEAPEX_ERR_DATA;
+        a->fast=1; a->f8=1; a->orig=a->f8a.orig; a->bs=a->f8a.bs; a->nb=a->f8a.nb; a->bo=0;
+        a->zl=a->zo=a->zn=a->zc=0; a->zls=a->zos=a->zns=a->zcs=0; return ACEAPEX_OK; }
     if(rd32(p+8)==AXF_VERSION){ /* FAST profile: header + block table + blocks; validated by axf_open */
         if(axf_open(p,n,&a->fa)) return ACEAPEX_ERR_DATA;
         a->fast=1; a->orig=a->fa.orig; a->bs=a->fa.bs; a->nb=a->fa.nb; a->bo=0;
@@ -464,8 +471,19 @@ static int fq_dec_block(Dec* d, size_t b, uint8_t* dst){
         nm=ne+1; pl=pe+1; sqo+=L; }
     return (ln==lne && nm==nme && pl==ple && sqo==dsz[1] && o==oe) ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
 }
-static int dec_block(Dec* d, size_t b, uint8_t* dst){
+/* chk8: header version 8 only - the decoded block against its XXH3-64 (bsum). Region and ranges reads always check
+   (dec_block); the whole decode checks when the caller asked for the verified decode. AX_FAST8_NO_SUM: negative control of
+   head_fast8_c99 only (the digests are not compared). */
+static int dec_block_x(Dec* d, size_t b, uint8_t* dst, int chk8){
     if(b>=d->a.nb) return ACEAPEX_ERR_DATA;
+    if(d->a.f8){ const uint32_t len=axf8_dec_block_of(&d->a.f8a,(uint32_t)b,dst);
+        if(!len) return ACEAPEX_ERR_DATA;
+#ifndef AX_FAST8_NO_SUM
+        if(chk8 && ax_xxh3_64(dst,len)!=axf8_bsum(&d->a.f8a,(uint32_t)b)) return ACEAPEX_ERR_DATA;
+#else
+        (void)chk8;
+#endif
+        return ACEAPEX_OK; }
     if(d->a.fast) return axf_dec_block_of(&d->a.fa,(uint32_t)b,dst) ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
     if(d->a.fq) return fq_dec_block(d,b,dst);
     BO bov=bo_at(d->a.bo,b); const BO* bo=&bov; size_t sz=block_size_of(d,b); int err=0;
@@ -478,20 +496,21 @@ static int dec_block(Dec* d, size_t b, uint8_t* dst){
     return decode_block(dst,sz,L,(size_t)bo->lit_sz,O,(size_t)bo->off_sz,N,(size_t)bo->len_sz,C,(size_t)bo->cmd_sz)
            ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
 }
+static int dec_block(Dec* d, size_t b, uint8_t* dst){ return dec_block_x(d,b,dst,1); }
 
 /* ---- public API ------------------------------------------------------------------- */
 int64_t aceapex_decoded_size(const void* src, size_t n){ Arc a; int r=open_arc(src,n,&a); arc_free(&a); return r?r:(int64_t)a.orig; }
 
 /* the whole decode; with st, each block's output is added to the XXH3 state right after it is decoded, while it is still in
    cache (2.9.3, XXHD-293). One loop for both entry points. */
-static int64_t dec_whole(const void* src, size_t n, void* dst, size_t cap, XXH3_state_t* st){
+static int64_t dec_whole(const void* src, size_t n, void* dst, size_t cap, XXH3_state_t* st, int chk8){
     Dec d; int r=dec_open(&d,src,n,1); if(r){ dec_close(&d); return r; }
     if(cap<d.a.orig){ dec_close(&d); return ACEAPEX_ERR_BUFFER; }
-    for(size_t b=0;b<d.a.nb && !r;b++){ uint8_t* o=(uint8_t*)dst+(size_t)blk_start(&d,b); r=dec_block(&d,b,o);
+    for(size_t b=0;b<d.a.nb && !r;b++){ uint8_t* o=(uint8_t*)dst+(size_t)blk_start(&d,b); r=dec_block_x(&d,b,o,chk8);
         if(st && !r) ax_xxh3_update(st,o,block_size_of(&d,b)); }
     dec_close(&d); return r?r:(int64_t)d.a.orig;
 }
-int64_t aceapex_decompress(const void* src, size_t n, void* dst, size_t cap){ return dec_whole(src,n,dst,cap,0); }
+int64_t aceapex_decompress(const void* src, size_t n, void* dst, size_t cap){ return dec_whole(src,n,dst,cap,0,0); }
 
 /* 2.6.7 (API-CHK-1): the whole decode with XXH3-64 of the output checked against the header (offset 28 in both profiles).
    2.9.3 (XXHD-293): the output is hashed block by block right after each block is decoded, while it is still in cache
@@ -501,9 +520,17 @@ int64_t aceapex_decompress(const void* src, size_t n, void* dst, size_t cap){ re
 int64_t aceapex_decompress_ex(const void* src, size_t n, void* dst, size_t cap, int threads, unsigned flags){
     (void)threads;
     if(flags & ~ACEAPEX_VERIFY_XXH3) return ACEAPEX_ERR_BUFFER;
-    if(!(flags & ACEAPEX_VERIFY_XXH3)) return dec_whole(src,n,dst,cap,0);
+    if(!(flags & ACEAPEX_VERIFY_XXH3)) return dec_whole(src,n,dst,cap,0,0);
+    /* header version 8 (FORMAT_FAST 7.4): the check is the digest of every block; the output is not hashed a second time */
+    if(src && n>=68 && axf_is_v8((const uint8_t*)src,n)){
+#ifndef AX_VERIFY_NO_CHECK
+        return dec_whole(src,n,dst,cap,0,1);
+#else
+        return dec_whole(src,n,dst,cap,0,0);
+#endif
+    }
     XXH3_state_t st; XXH3_64bits_reset(&st);
-    const int64_t r=dec_whole(src,n,dst,cap,&st);
+    const int64_t r=dec_whole(src,n,dst,cap,&st,0);
     if(r<0) return r;
 #ifndef AX_VERIFY_NO_CHECK
     if(n<36) return ACEAPEX_ERR_DATA;   /* unreachable after a successful decode: the bound of the read below */

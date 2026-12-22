@@ -12,6 +12,25 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   returned fewer ranges than asked. Intact archives are not affected; neither are the C++ library and CLI, the GPU library, the
   persistent handle (`aceapex_dec_ranges`), the Python package (it uses the handle), `aceapex_decompress_region` and whole
   decodes. Claim `head_c99_ranges_stale` (+ control), inputs `verify/repro/c99_ranges_stale/`.
+- **Level 26: the fast profile with absolute-source commands and an XXH3-64 per block, header version 8 (FASTP7-EMBED-1,
+  `docs/FORMAT_FAST.md` 7).** Level 9's parse recoded: a command stores the match source as an
+  offset in the block, matches of the common command are at most 32 bytes, long runs of copies are one command, far short
+  matches are dropped under a cap - the archive is never larger than the level-9 archive plus 8 bytes per block. Origin:
+  HW's research prototype "fast 9 with the cap" (HW-MISA-WIN-1), measured on ARM in ACEAPEX-MISAWIN-ARM-1.
+  - Bytes of levels 0-25, `--ra`, `--ra-gpu` and `--profile fastq`: unchanged. The bytes of level 26 do not depend on the
+    number of threads.
+  - Integrity: every block carries the XXH3-64 of its original bytes. `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3`,
+    the stream decoder with `ACEAPEX_STREAM_VERIFY`, `aceapex d`, `axdec` and - new for a region - `aceapex_decompress_region`
+    and `aceapex_decompress_ranges` check the blocks they decode; `aceapex_decompress` / `_mt` do not hash, as for every
+    version.
+  - Readers: the C++ library and CLI, the C99 decoder (`axdec`, the Python package). The GPU library refuses version 8
+    (`ACEAPEX_GPU_E_ARCHIVE`); releases up to 2.11 refuse it with an error code.
+  - Open debt: the encoder is level 9's optimal parse plus a recoding pass, about 1 MB/s per core.
+  - Claims `head_fast8_roundtrip`, `head_fast8_reject` (+ control), `head_fast8_fixture`, `head_fast8_c99` (+ 2 controls),
+    `head_fast8_cli` (+ control), `head_fast8_python`, `head_fast8_gpu_reject`, `head_fast8_copy256` (the 32-byte copies of
+    the AVX2 clone are 256-bit moves), `head_fast8_fuzz` (the block decoder against a
+    byte-by-byte model of the specification under ASan/UBSan, two negative controls); level 26 in api_fuzz and in the
+    ClusterFuzzLite seeds; regression inputs `verify/repro/fast8/`.
 
 ## v2.11.0 — 2026-12-20
 
