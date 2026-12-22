@@ -13,8 +13,10 @@
 #if (defined(__SSE2__) || defined(_M_X64)) && defined(__SSSE3__) && !defined(AX_BWT_SCALAR)   // aceapex: SSE path, else scalar
 #include <emmintrin.h>
 #include <tmmintrin.h>
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(AX_BWT_SCALAR)
+#include "bwt_neon.hpp"       // BWT-ARM-1: the same operations with NEON (aarch64: Linux, macOS arm64)
 #else
-#include "bwt_sse_emul.hpp"   // the same operations on plain lanes (ARM, macOS arm64; AX_BWT_SCALAR for the judge)
+#include "bwt_sse_emul.hpp"   // the same operations on plain lanes (other hosts; AX_BWT_SCALAR for the judge)
 #endif
 
 namespace crown2h23 {
