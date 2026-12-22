@@ -30,6 +30,16 @@ class ArchivePolicyTest(unittest.TestCase):
         self.assertEqual(archive_verdict(True, allowed, [2_000_000, 2_001_000], decoder)[0], "CHANGED")
         decoder.assert_called_once_with()
 
+    def test_new_header_version_skips_only_the_released_decoder(self):
+        # BWT-TAR-1: level 22 writing header version 7 - the released decoder is not asked; approval and the size limit still apply
+        decoder = Mock(return_value=False)
+        self.assertEqual(archive_verdict(True, True, [2_000, 1_900], decoder, 7)[0], "CHANGED")
+        self.assertEqual(archive_verdict(True, False, [2_000, 1_900], decoder, 7)[0], "FAIL")
+        self.assertEqual(archive_verdict(True, True, [2_000_000, 2_001_001], decoder, 7)[0], "FAIL")
+        decoder.assert_not_called()
+        self.assertEqual(archive_verdict(True, True, [2_000, 1_900], decoder)[0], "FAIL")
+        decoder.assert_called_once_with()
+
     def test_unapproved_or_unreadable_archives_fail(self):
         decoder = Mock(return_value=False)
         self.assertEqual(archive_verdict(True, False, [2_000, 1_900], decoder)[0], "FAIL")
