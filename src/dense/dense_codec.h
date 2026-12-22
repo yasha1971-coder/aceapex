@@ -168,7 +168,11 @@ inline bool encode_frame(const uint8_t* src, uint32_t n, std::vector<uint8_t>& o
                 if (g.kind == KL) { if (base < cost[p]) { cost[p] = base; from[p] = k; ent[p] = g.v[0].second; rep_at[p] = r; dist_at[p] = 0; } continue; }
                 uint32_t M, d;
                 if (g.kind == KR) { if (!r || r > c0 + p) continue; d = r; M = mlen(b.data(), c0 + p, c0 + p - r, std::min<uint32_t>(MAXLEN, lim - p)); }
-                else { const int q = g.kind - KS; M = std::min<uint32_t>(fln[q][p], lim - p); d = fdst[q][p]; }
+                else { const int q = g.kind - KS;
+#ifndef AX_DENSE_NO_EDGE_GUARD
+                    if (p >= m) continue;   // DENSE-OOB-1: p == lim == m leaves no length (lim - p = 0); fln/fdst hold m entries
+#endif
+                    M = std::min<uint32_t>(fln[q][p], lim - p); d = fdst[q][p]; }
                 const int64_t cb = base + U * offb(g.kind);
                 for (auto& lv : g.v) { if (lv.first > M) break; const uint32_t j = p + lv.first; if (cb < cost[j]) { cost[j] = cb; from[j] = k; ent[j] = lv.second; rep_at[j] = d; dist_at[j] = d; } } } }
         uint32_t best = 0; int64_t bc = INT64_MAX; for (uint32_t k = 0; k <= lim; ++k) if (cost[k] != INT64_MAX && cost[k] + U * (int64_t)(m - k) < bc) { bc = cost[k] + U * (int64_t)(m - k); best = k; }
