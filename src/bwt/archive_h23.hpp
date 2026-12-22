@@ -9,7 +9,7 @@
 
 namespace crown2h23 {
 
-inline constexpr std::uint32_t ArchiveFormatBound = std::uint32_t{1} << 24;
+inline constexpr std::uint32_t ArchiveFormatBound = std::uint32_t{1} << 27;   // aceapex BWT-TAR-1: 2^27 (header version 7 has blocks up to 2^26; version 5 is bounded by its container, 2^23)
 inline constexpr std::uint32_t ArchiveHeaderBytes = 64;
 enum class Entropy : std::uint32_t { V3 = 0, QF = 1, QF4 = 2, QF6 = 3, QFCdf = 4 };
 enum class CandidateState : std::uint32_t { Encoded = 0, Inapplicable = 1, OutputCap = 2 };

@@ -19,6 +19,14 @@
 #                              codec (src/ax_bwt_cfg.h, AX_BWT_EMBED), links beside another libsais object, and writes the bytes of the
 #                              separate-unit build at levels 22 and 10 on the gen.py inputs (TB22MAC-1: 2.9.0 refused 22 in TurboBench)
 #   head_bwt_embed_control     negative control: the same unit with -DAX_NO_BWT refuses levels 22 and 10 - the check sees a build without it
+# Version 7 (BWT-TAR-1, FORMAT_BWT 6: blocks along the records of a tar):
+#   head_bwt7_roundtrip / head_bwt7_tarcut / head_bwt7_reject (+ _control) / head_bwt7_alloc_fail   bwt_test api7 / tarcut / reject7 / allocfail7
+#   head_bwt7_memlimit (+ _control)   bwt_test mem7 built with ACEAPEX_BWT7_TOTAL_MEM = 40 MiB: 8 blocks of ~34 MiB need, 8 threads asked,
+#                              one decodes at a time (peak <= 1 x mem_kib); mem_kib over ACEAPEX_BWT7_MEM_LIMIT refused before allocating
+#   head_bwt7_fixtures         verify/fixtures/bwt/v7: decode to the gen7.py input, re-encode to the same bytes
+#   head_bwt7_c99_reject / head_bwt7_python_reject   the C99 decoder and the Python package refuse version 7
+# Method 2 of version 7 (CLD2, FORMAT_BWT 6.5): head_bwt7_cld2_roundtrip / _reject (+ _control) / _memlimit (+ _control) / _alloc_fail
+#   (bwt_test cld2 / cld2rej / cld2mem); the version-7 fixtures include a method-2 archive (manifest column env: ACEAPEX_BWT7_CLD=force)
 # Usage: bash scripts/bwt_test.sh [aceapex binary]   (after make: the CLI's objects are used by the libbsc check)
 set -uo pipefail
 B=${1:-./aceapex}; T=$(mktemp -d); trap 'rm -rf $T' EXIT
@@ -36,6 +44,28 @@ if [ -z "$berr" ] && $CXX $F verify/repro/bwt/bwt_test.cpp $OB -o $T/bwt_test -l
     [ -n "$l" ] && echo "$l" || printf '%s\tfail\tno result line: %s\n' "$n" "$(echo "$o" | tail -1 | head -c 150)"; done
   for m in reject mem; do o=$($T/bwt_ctl $m 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt_'); [ -n "$l" ] && echo "$l" || printf 'head_bwt_%s_control\tfail\tno result line\n' "$([ $m = reject ] && echo reject || echo memlimit)"; done
 else for c in roundtrip reject reject_control memlimit memlimit_control alloc_fail; do printf 'head_bwt_%s\tfail\tbuild failed: %s\n' $c "$(head -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi
+# version 7 (BWT-TAR-1): the same two builds, and one whose total limit (40 MiB) lets one block of ~34 MiB decode at a time
+if [ -z "$berr" ] && [ -x $T/bwt_test ] && $CXX $F "-DACEAPEX_BWT7_TOTAL_MEM=(40ull<<20)" verify/repro/bwt/bwt_test.cpp $OB -o $T/bwt_cap -lzstd -lpthread 2>>$T/b.err; then
+  for m in api7:roundtrip tarcut:tarcut reject7:reject allocfail7:alloc_fail; do o=$($T/bwt_test ${m%%:*} 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt7_'); [ -n "$l" ] && echo "$l" || printf 'head_bwt7_%s\tfail\tno result line: %s\n' ${m#*:} "$(echo "$o" | tail -1 | head -c 150)"; done
+  o=$($T/bwt_cap mem7 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt7_'); [ -n "$l" ] && echo "$l" || printf 'head_bwt7_memlimit\tfail\tno result line: %s\n' "$(echo "$o" | tail -1 | head -c 150)"
+  for m in reject7:reject_control mem7:memlimit_control; do o=$($T/bwt_ctl ${m%%:*} 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt7_'); [ -n "$l" ] && echo "$l" || printf 'head_bwt7_%s\tfail\tno result line\n' ${m#*:}; done
+  # method 2 (CLD2)
+  for m in cld2:roundtrip cld2rej:reject; do o=$($T/bwt_test ${m%%:*} 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt7_cld2_'); [ -n "$l" ] && echo "$l" || printf 'head_bwt7_cld2_%s\tfail\tno result line: %s\n' ${m#*:} "$(echo "$o" | tail -1 | head -c 150)"; done
+  o=$($T/bwt_test cld2mem 2>&1); for c in memlimit alloc_fail; do l=$(echo "$o" | grep -m1 "^head_bwt7_cld2_$c"); [ -n "$l" ] && echo "$l" || printf 'head_bwt7_cld2_%s\tfail\tno result line: %s\n' $c "$(echo "$o" | tail -1 | head -c 150)"; done
+  for m in cld2rej:reject_control cld2mem:memlimit_control; do o=$($T/bwt_ctl ${m%%:*} 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt7_cld2_'); [ -n "$l" ] && echo "$l" || printf 'head_bwt7_cld2_%s\tfail\tno result line\n' ${m#*:}; done
+else for c in roundtrip tarcut reject reject_control memlimit memlimit_control alloc_fail cld2_roundtrip cld2_reject cld2_reject_control cld2_memlimit cld2_memlimit_control cld2_alloc_fail; do printf 'head_bwt7_%s\tfail\tbuild failed\n' $c; done; fi
+# DENSE-OOB-1 (22.12): the CLD2 / DENSE-L parse read one entry past the match finder's vectors at the end of every chunk that is not a
+# frame's last (Bus error on macOS); ASan build of verify/repro/dense_oob/chunk_edge_test.cpp must be silent, the unguarded control stopped
+SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+if $CC $SAN -c -Ithird_party/libsais/include -o $T/ls_san.o third_party/libsais/src/libsais.c 2>>$T/b.err \
+   && $CXX $SAN -std=c++17 -DXXH_INLINE_ALL -Isrc -Ithird_party/libsais/include verify/repro/dense_oob/chunk_edge_test.cpp $T/ls_san.o -o $T/ce 2>>$T/b.err \
+   && $CXX $SAN -std=c++17 -DXXH_INLINE_ALL -DAX_DENSE_NO_EDGE_GUARD -Isrc -Ithird_party/libsais/include verify/repro/dense_oob/chunk_edge_test.cpp $T/ls_san.o -o $T/ce_ctl 2>>$T/b.err; then
+  o=$(ASAN_OPTIONS=detect_leaks=0 $T/ce 2>&1); rc=$?; l=$(echo "$o" | grep -m1 '^head_cld2_chunk_edge')
+  [ $rc -eq 0 ] && [ -n "$l" ] && echo "$l" || printf 'head_cld2_chunk_edge\tfail\texit %s: %s\n' $rc "$(echo "$o" | grep -m1 'ERROR\|head_' | head -c 200)"
+  o=$(ASAN_OPTIONS=detect_leaks=0 $T/ce_ctl 2>&1); rc=$?
+  [ $rc -ne 0 ] && echo "$o" | grep -q 'heap-buffer-overflow' && printf 'head_cld2_chunk_edge_control\tpass\tthe unguarded read (AX_DENSE_NO_EDGE_GUARD) stopped by ASan: heap-buffer-overflow, exit %s\n' $rc \
+    || printf 'head_cld2_chunk_edge_control\tfail\tthe unguarded build was not stopped by ASan (exit %s)\n' $rc
+else for c in chunk_edge chunk_edge_control; do printf 'head_cld2_%s\tfail\tASan build failed: %s\n' $c "$(tail -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi
 # reference frames: two builds of the codec (x86-64: SSE4.2 / SSSE3 path; elsewhere the compiler's default) and AX_BWT_SCALAR
 mkdir -p $T/in; python3 verify/fixtures/bwt/gen.py $T/in
 if [ "$(uname -m)" = x86_64 ]; then MODES="simd:-march=x86-64-v2 scalar:-DAX_BWT_SCALAR"; else MODES="simd: scalar:-DAX_BWT_SCALAR"; fi
@@ -79,6 +109,16 @@ while IFS=$'\t' read -r name inp bs isha asha; do case "$name" in \#*|"") contin
 done < verify/fixtures/bwt/v5/manifest.tsv
 [ -z "$xbad" ] && [ $nx -gt 0 ] && printf 'head_bwt_fixtures\tpass\t%d version-5 archives (written on x86-64 Linux) decode to their inputs and the encoder writes the same bytes again (%s)\n' $nx "$(uname -sm)" \
   || printf 'head_bwt_fixtures\tfail\t%s\n' "${xbad:- no fixtures}"
+# version-7 fixtures (BWT-TAR-1): decode to the gen7.py input, re-encode to the same bytes
+ybad=""; ny=0; python3 verify/fixtures/bwt/v7/gen7.py $T/in/tar7
+while IFS=$'\t' read -r name isha asha envv; do case "$name" in \#*|"") continue;; esac; ny=$((ny+1)); f=verify/fixtures/bwt/v7/$name; E=""; [ -n "${envv:-}" ] && [ "$envv" != "-" ] && E="$envv"   # one or more NAME=value
+  [ "$(sha256sum < $f | cut -c1-64)" = "$asha" ] || ybad="$ybad $name:archive-sha"
+  [ "$(sha256sum < $T/in/tar7 | cut -c1-64)" = "$isha" ] || ybad="$ybad $name:gen7.py"
+  env -i PATH="$PATH" $B d --in $f --out $T/y.out >/dev/null 2>&1; [ "$(sha256sum < $T/y.out 2>/dev/null | cut -c1-64)" = "$isha" ] || ybad="$ybad $name:decode"
+  env -i PATH="$PATH" $E $B c --in $T/in/tar7 --out $T/y.aet --profile bwt --threads 2 >/dev/null 2>&1; [ "$(sha256sum < $T/y.aet 2>/dev/null | cut -c1-64)" = "$asha" ] || ybad="$ybad $name:encode-bytes"
+done < verify/fixtures/bwt/v7/manifest.tsv
+[ -z "$ybad" ] && [ $ny -gt 0 ] && printf 'head_bwt7_fixtures\tpass\t%d version-7 archives (3 blocks cut at tar record ends; methods 1 and 2; written on x86-64 Linux) decode to their input and the encoder writes the same bytes again (%s)\n' $ny "$(uname -sm)" \
+  || printf 'head_bwt7_fixtures\tfail\t%s\n' "${ybad:- no fixtures}"
 # C99 and Python refuse version 5
 env -i PATH="$PATH" $B c --in $T/in/bwt_text_64k --out $T/v5.aet --profile bwt --threads 1 >/dev/null 2>&1
 if [ "$(od -An -tu4 -j8 -N4 $T/v5.aet 2>/dev/null | tr -d ' ')" != 5 ]; then
@@ -100,6 +140,22 @@ except aceapex.DecodeError as e: print('DecodeError', e)
       || printf 'head_bwt_python_reject\tfail\t%s\n' "$(echo "$o" | tail -1 | head -c 150)"
   else printf 'head_bwt_python_reject\tfail\tbuild failed\n'; fi
 fi
+# C99 and Python refuse version 7 (BWT-TAR-1): the fixture archive
+V7=verify/fixtures/bwt/v7/bwt_tar3.aet
+if [ -x $T/axdec ]; then o=$($T/axdec $V7 $T/c99v7.out 2>&1); rc=$?
+  [ $rc -ne 0 ] && echo "$o" | grep -q '(-2)' && printf 'head_bwt7_c99_reject\tpass\tC99 decoder: version 7 refused with ACEAPEX_ERR_DATA (%s, exit %s)\n' "$o" $rc \
+    || printf 'head_bwt7_c99_reject\tfail\texit %s: %s\n' $rc "$o"
+else printf 'head_bwt7_c99_reject\tfail\tno C99 decoder build\n'; fi
+if [ -f $T/libaceapex_decode.so ]; then
+  o=$(ACEAPEX_DECODE_SO=$T/libaceapex_decode.so PYTHONPATH=python python3 -c "
+import aceapex
+try:
+    a = aceapex.open('$V7'); a.read(0, 10); print('ACCEPTED')
+except aceapex.DecodeError as e: print('DecodeError', e)
+" 2>&1)
+  echo "$o" | grep -q '^DecodeError' && printf 'head_bwt7_python_reject\tpass\tPython package: %s\n' "$(echo "$o" | head -1 | head -c 100)" \
+    || printf 'head_bwt7_python_reject\tfail\t%s\n' "$(echo "$o" | tail -1 | head -c 150)"
+else printf 'head_bwt7_python_reject\tfail\tno C99 shared library build\n'; fi
 # the library's unit built alone (TurboBench): the codec embedded, the bytes of the separate build; control: -DAX_NO_BWT refuses
 EF="-std=c++17 -O3 -DXXH_INLINE_ALL -Isrc"; ebad=""; ne=0
 if [ -z "$berr" ] && $CXX $EF -c -o $T/api_embed.o src/aceapex_api.cpp 2>$T/e.err && $CXX $EF -DAX_NO_BWT -c -o $T/api_nobwt.o src/aceapex_api.cpp 2>>$T/e.err \

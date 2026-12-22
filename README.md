@@ -29,7 +29,7 @@ receipt.*
 Region-access modes `--ra` (CPU) and `--ra-gpu` (GPU), new in 2.10.0: results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
 
 ```bash
-V=2.11.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
+V=2.12.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
@@ -133,6 +133,8 @@ ranges and the streaming decode work as in the default profile. Levels 1–8 of 
 until 2.7.x; `--level 1..8` or `--profile fast --level 1..8` in the CLI): minimum match 16 / 12 / 8 / 5 (level 1: a sparse-probe parse, ~480 MB/s per core; 2-4: greedy-lazy), then the
 same four with an optimal parse. A larger minimum match is fewer tokens, a faster decode and a lower ratio.
 Specification: [docs/FORMAT_FAST.md](docs/FORMAT_FAST.md).
+Level 26 (2.12.0) is level 9's parse with absolute sources and the XXH3-64 of every block, header version 8: region reads of it
+are checked. Releases up to 2.11 and the GPU library refuse it.
 
 ```bash
 ./aceapex c --in silesia.tar --out silesia.axf --profile fast --level 1      # = --level 1 (2.8.0)
@@ -192,6 +194,10 @@ memory a block decoder needs is declared in the header and checked before anythi
 built with `AX_BWT` (the Makefile, CMake option `ACEAPEX_BWT`, the release package); a library built without it, the C99
 decoder, the Python package and the GPU library refuse version 5 with `ACEAPEX_ERR_DATA`. libsais (Apache-2.0 WITH
 LLVM-exception) is vendored in `third_party/libsais`; see NOTICE.
+
+Since 2.12.0 level 22 cuts a tar at the ends of its records, up to 64 MiB per block, and writes header version 7 for it (other
+inputs: version 5, the same bytes as before). Releases up to 2.11, the C99 decoder, the Python package and the GPU library
+refuse version 7. A 64 MiB block needs up to about 640 MiB per decoding thread (`ACEAPEX_BWT7_MEM_LIMIT`).
 
 ---
 
@@ -466,8 +472,8 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 
 ## Citation
 
-Software release v2.10.0 (2026-12-19): [10.5281/zenodo.25412701](https://doi.org/10.5281/zenodo.25412701);
-the DOIs of earlier releases (v2.2.0 … v2.9.2; v2.9.3 has no Zenodo record) are listed in [CITATION.cff](CITATION.cff).
+Software release v2.11.0 (2026-12-20): [10.5281/zenodo.25442954](https://doi.org/10.5281/zenodo.25442954);
+the DOIs of earlier releases (v2.2.0 … v2.10.0; v2.9.3 has no Zenodo record) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
 Every release with its commit, DOI, Release files (sha256), format profiles, branches and how to roll back: [docs/VERSIONS.md](docs/VERSIONS.md).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result

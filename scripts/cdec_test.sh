@@ -204,6 +204,17 @@ if ${CC:-gcc} -std=c99 $C99_SAN -Ic -o $T/c99a_test verify/repro/c99_alloc/c99_a
   ao=$(ASAN_OPTIONS=allocator_may_return_null=1 $T/c99a_test verify/repro/c99_alloc 2>$T/c99a.log); rc=$?
   echo "$ao" | grep '^head_c99_alloc' || printf 'head_c99_alloc\tfail\taborted (exit %s): %s\n' "$rc" "$(grep -m1 -E 'ERROR|runtime error' $T/c99a.log | head -c 200)"
 else printf 'head_c99_alloc\tfail\tbuild failed: %s\n' "$(head -c 150 $T/c99a.err | tr '\n\t' '  ')"; fi
+# head_c99_ranges_stale (+ control): the C99 one-shot ranges after a block that fails to decode - a later range of the block
+# cached before it is decoded again (until 2.11.0: success with other bytes; verify/repro/c99_ranges_stale). The C++ library too
+RS=verify/repro/c99_ranges_stale
+if ${CC:-gcc} -std=c99 $C99_SAN -Ic -o $T/rs_c $RS/c99_ranges_stale_test.c c/aceapex_decode.c -lzstd -lm 2>$T/rs.err \
+   && ${CC:-gcc} -std=c99 -O2 -DAX_C99_STALE_BLOCK -Ic -o $T/rs_old $RS/c99_ranges_stale_test.c c/aceapex_decode.c -lzstd -lm 2>>$T/rs.err \
+   && cp $RS/c99_ranges_stale_test.c $T/rs_test.cpp && ${CXX:-g++} -std=c++17 -O2 -DRS_CPP -Isrc -o $T/rs_cpp $T/rs_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>>$T/rs.err; then
+  rc1=0; o1=$($T/rs_c $RS 2>$T/rs.log) || rc1=$?; rc2=0; o2=$($T/rs_cpp $RS 2>>$T/rs.log) || rc2=$?
+  if [ $rc1 = 0 ] && [ $rc2 = 0 ]; then printf 'head_c99_ranges_stale\tpass\tthree archives (versions 2, 3, 6), one damaged byte in block 1, ranges A (block 0), B (into block 1), C (block 0): C99 one-shot and handle - A right, B refused, C right; C++ library - B refused, no success with other bytes (%s; %s)\n' "$o1" "$o2"
+  else printf 'head_c99_ranges_stale\tfail\tC99 rc %d (%s), C++ rc %d (%s) %s\n' $rc1 "$o1" $rc2 "$o2" "$(grep -m1 -E 'ERROR|runtime error' $T/rs.log | head -c 150)"; fi
+  $T/rs_old $RS 2>/dev/null || true
+else printf 'head_c99_ranges_stale\tfail\tbuild failed: %s\nhead_c99_ranges_stale_control\tfail\tbuild failed\n' "$(head -c 150 $T/rs.err | tr '\n\t' '  ')"; fi
 # 2.6.4: fuzz/fuzz_c99.c (every C99 entry point) without libFuzzer: 20 s of mutants of the conformance fixtures up to
 # 120 KB and the repro archives under ASan+UBSan, allocations above 128 MiB abort; v2.6.3 aborts on the seeds alone
 FZ_SEEDS=$(find verify/fixtures/conf -name '*.aet' -size -120k | sort; ls verify/repro/c99_alloc/*.aet verify/repro/zstd_legacy/*.aet verify/repro/tiny_alloc/*.aet)
@@ -303,6 +314,25 @@ for m in check control; do D=; [ $m = control ] && D=-DAX_HDR_VERSION_NO_CHECK
   else hv="$hv | $m build failed"; hvf=1; fi
 done
 printf 'head_hdr_version_reject\t%s\t%s\n' "$([ $hvf = 0 ] && echo pass || echo fail)" "${hv# | }"
+# head_unknown_version (+ control): an unknown header version through every entry point, on an archive of each version (VERCHECK-1)
+UVD=verify/repro/unknown_version; uvb=""; UVI="-DAX_BWT -Ithird_party/libsais/include"; UVO="src/bwt/archive_h23.o src/bwt/entropy_qf.o src/bwt/entropy_v3.o src/bwt/library_bwt.o src/bwt/preprocess.o third_party/libsais/src/libsais.o"
+if [ -x ./aceapex ] && ls $UVO >/dev/null 2>&1; then
+  cat README.md CHANGELOG.md > $T/uv.raw; for x in "2 --level 12" "3 --level 4" "4 --level 21" "5 --level 22" "6 --profile fastq" "8 --level 26"; do set -- $x; v=$1; shift
+    ./aceapex c --in $T/uv.raw --out $T/uv$v.aet "$@" >/dev/null 2>&1 && [ "$(od -An -tu4 -j8 -N4 $T/uv$v.aet | tr -d ' ')" = $v ] || uvb="$uvb make:v$v"; done
+  cp verify/fixtures/bwt/v7/bwt_tar3_default.aet $T/uv7.aet; ./aceapex d --in $T/uv7.aet --out $T/uv7.raw >/dev/null 2>&1 || uvb="$uvb make:v7"
+  UVA="$T/uv7.aet=$T/uv7.raw"; for v in 2 3 4 5 6 8; do UVA="$UVA $T/uv$v.aet=$T/uv.raw"; done
+  ${CC:-gcc} -std=c99 -O2 -Ic -c c/aceapex_decode.c -o $T/uvdec.o 2>$T/uv.err \
+    && ${CXX:-g++} -std=c++17 -O1 $UVI -Isrc -o $T/uv_cpp $UVD/unknown_version_test.cpp src/aceapex_api.cpp $UVO -lzstd -lpthread 2>>$T/uv.err \
+    && ${CXX:-g++} -std=c++17 -O1 $UVI -DAX_HDR_VERSION_NO_CHECK -Isrc -o $T/uv_ctl $UVD/unknown_version_test.cpp src/aceapex_api.cpp $UVO -lzstd -lpthread 2>>$T/uv.err \
+    && ${CXX:-g++} -std=c++17 -O1 -DUV_C99 -Ic -o $T/uv_c99 $UVD/unknown_version_test.cpp $T/uvdec.o -lzstd 2>>$T/uv.err \
+    && ${CC:-gcc} -std=c99 -O2 -Ic -o $T/uv_axdec c/axdec.c c/aceapex_decode.c -lzstd 2>>$T/uv.err && ${CC:-gcc} -std=c99 -O2 -fPIC -shared -Ic -o $T/uv_dec.so c/aceapex_decode.c -lzstd 2>>$T/uv.err || uvb="$uvb build:$(head -c 120 $T/uv.err | tr '\n\t' '  ')"
+  if [ -z "$uvb" ]; then
+    u1=$($T/uv_cpp verify/fixtures/empty.aet $UVA 2>/dev/null) || uvb="$uvb cpp"; u2=$($T/uv_c99 verify/fixtures/empty.aet $UVA 2>/dev/null) || uvb="$uvb c99"
+    u3=$(python3 $UVD/cli_test.py ./aceapex $T/uv_axdec $T/uv_dec.so $T verify/fixtures/empty.aet $T/uv[2-8].aet 2>/dev/null) || uvb="$uvb cli"
+    u4=$($T/uv_ctl verify/fixtures/empty.aet $UVA 2>/dev/null) && uvb="$uvb control_not_caught"; fi
+  [ -z "$uvb" ] && printf 'head_unknown_version\tpass\tC++ and GPU plan: %s | C99: %s | CLI, axdec, Python: %s refused | control (2.6.5 rule): %s\n' "$u1" "$u2" "$u3" "$(echo "$u4" | cut -c1-40)" \
+    || printf 'head_unknown_version\tfail\tfailed:%s | %s | %s | %s\n' "$uvb" "$(echo "${u1:-}" | cut -c1-200)" "$(echo "${u2:-}" | cut -c1-200)" "$(echo "${u3:-}" | cut -c1-200)"
+else printf 'head_unknown_version\tfail\t./aceapex or the BWT objects missing (built by make in the judge)\n'; fi
 # 2.6.6 (J3-K of the 2.6.6 gates): a DNA pack (literal chunk mode 1) with exceptions but no gap or val frame is refused -
 # C++ on six entry points (dna_exc_test.cpp), C99 = the Python decoder on three (dna_exc_c99.c); before, C++ read the
 # exceptions from unwritten heap and C99 put zeros. Negative control -DAX_DNA_EXC_NO_CHECK: the damaged archive returns the full size

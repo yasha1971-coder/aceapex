@@ -19,6 +19,15 @@
 #if defined(__SSE4_2__) && !defined(AX_BWT_SCALAR)   // aceapex: SSE4.2 CRC32C, else the bytewise table (same values)
 #include <nmmintrin.h>
 #define AX_BWT_HW_CRC 1
+#elif defined(__aarch64__) && !defined(AX_BWT_SCALAR) && (defined(__ARM_FEATURE_CRC32) || (defined(__linux__) && defined(__GNUC__) && !defined(__clang__)))
+// BWT-ARM-1: the ARMv8 CRC32C instructions - always with __ARM_FEATURE_CRC32 (macOS arm64, -march=armv8.1-a and later); else on
+// Linux with GCC chosen at run time (getauxval HWCAP_CRC32: TurboBench builds ARM with -march=armv8-a, where CRC is optional)
+#include <arm_acle.h>
+#define AX_BWT_ARM_CRC 1
+#if !defined(__ARM_FEATURE_CRC32)
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
 #endif
 
 namespace crown2h23 {
@@ -135,7 +144,33 @@ std::uint32_t crc32c(const std::uint8_t* data,std::size_t n) {
 }
 #else
 // aceapex (BWT-1): hosts without SSE4.2 - the same CRC-32C (polynomial CrcPolynomial, reflected), one byte at a time
+#if defined(AX_BWT_ARM_CRC)
+#if defined(__ARM_FEATURE_CRC32)
+std::uint32_t crc32c_arm(const std::uint8_t* data,std::size_t n) {
+#else
+__attribute__((target("+crc"))) std::uint32_t crc32c_arm(const std::uint8_t* data,std::size_t n) {
+#endif
+    std::uint32_t crc=~std::uint32_t{0};
+    while (n>=8) { std::uint64_t w; std::memcpy(&w,data,8); crc=__crc32cd(crc,w); data+=8; n-=8; }
+    while (n!=0) { crc=__crc32cb(crc,*data++); --n; }
+    return ~crc;
+}
+bool arm_crc_available() {
+#if defined(__ARM_FEATURE_CRC32)
+    return true;
+#else
+    static const bool yes=(getauxval(AT_HWCAP)&HWCAP_CRC32)!=0; return yes;
+#endif
+}
+#endif
+std::uint32_t crc32c_table(const std::uint8_t* data,std::size_t n);
 std::uint32_t crc32c(const std::uint8_t* data,std::size_t n) {
+#if defined(AX_BWT_ARM_CRC)
+    if (arm_crc_available()) return crc32c_arm(data,n);   // BWT-ARM-1: the same values as the table
+#endif
+    return crc32c_table(data,n);
+}
+std::uint32_t crc32c_table(const std::uint8_t* data,std::size_t n) {
     static const std::array<std::uint32_t,256> table = [] {
         std::array<std::uint32_t,256> t{};
         for (std::uint32_t i=0;i<256;++i) { std::uint32_t c=i; for (int k=0;k<8;++k) c=(c>>1)^(0x82f63b78u&(0u-(c&1u))); t[i]=c; }
@@ -276,7 +311,7 @@ bool candidate(const Bytes& original,Entropy entropy,Filter filter,
 
 void check_encode(const Bytes& input,Entropy entropy,const Bytes& frame) {
     require(std::addressof(input)!=std::addressof(frame),"full archive input/frame vectors alias");
-    require(input.size()<ArchiveFormatBound,"full archive original exceeds strict 2^24 bound");
+    require(input.size()<ArchiveFormatBound,"full archive original exceeds the strict format bound");
     require(valid_entropy(entropy),"unsupported full archive entropy ID");
 }
 
@@ -382,7 +417,7 @@ bool decode(const Bytes& frame,std::uint32_t expected_n,Bytes& output,std::strin
     error.clear();
     try {
         require(std::addressof(frame)!=std::addressof(output),"full archive frame/output vectors alias");
-        require(expected_n<ArchiveFormatBound,"full archive expected output exceeds strict 2^24 bound");
+        require(expected_n<ArchiveFormatBound,"full archive expected output exceeds the strict format bound");
         require(frame.size()>=ArchiveHeaderBytes &&
                 frame.size()<=std::size_t{ArchiveHeaderBytes}+4*MaxIndexes+ArchiveFormatBound+EntropySlack,
                 "full archive input length exceeds bounded framing");

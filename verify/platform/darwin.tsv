@@ -18,6 +18,12 @@ head_lz_tiny_alloc	GNU ld and glibc only: -Wl,--wrap=malloc,calloc,realloc (C99 
 head_bwt_memlimit	glibc only: verify/repro/bwt/bwt_test.cpp replaces malloc over __libc_* (<malloc.h>)
 head_bwt_memlimit_control	glibc only: as head_bwt_memlimit
 head_bwt_alloc_fail	glibc only: verify/repro/bwt/bwt_test.cpp (__libc_*)
+head_bwt7_memlimit	glibc only: as head_bwt_memlimit (bwt_test mem7, BWT-TAR-1)
+head_bwt7_memlimit_control	glibc only: as head_bwt_memlimit
+head_bwt7_alloc_fail	glibc only: as head_bwt_alloc_fail (bwt_test allocfail7, BWT-TAR-1)
+head_bwt7_cld2_memlimit	glibc only: bwt_test cld2mem replaces malloc over __libc_*
+head_bwt7_cld2_memlimit_control	glibc only: as head_bwt7_cld2_memlimit
+head_bwt7_cld2_alloc_fail	glibc only: bwt_test cld2mem (__libc_*)
 head_gpu_isolate	Linux only: aceapex_gpu_decompress_isolated uses memfd_create (src/aceapex_gpu_isolate.cpp); elsewhere it returns ACEAPEX_GPU_E_WORKER by design
 head_gpu_isolate_control_trust	Linux only: the control of head_gpu_isolate
 head_gpu_isolate_control_timeout	Linux only: the control of head_gpu_isolate
