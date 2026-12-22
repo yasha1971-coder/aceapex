@@ -31,6 +31,17 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     the AVX2 clone are 256-bit moves), `head_fast8_fuzz` (the block decoder against a
     byte-by-byte model of the specification under ASan/UBSan, two negative controls); level 26 in api_fuzz and in the
     ClusterFuzzLite seeds; regression inputs `verify/repro/fast8/`.
+- **Level 22 (BWT profile): blocks along the records of a tar (BWT-TAR-1, header version 7, `docs/FORMAT_BWT.md` §6).** For a
+  tar archive level 22 cuts its blocks only at the ends of tar records - a record of 8 MiB or more gets its own block, smaller
+  records are grouped to at least 8 MiB, blocks up to 64 MiB - and writes header version 7 (a second table of block lengths).
+  Every other input is version 5, the same bytes as 2.11.0; levels other than 22 unchanged.
+  - Price: a version-7 block of up to 64 MiB needs up to about 640 MiB per decoding thread (explicit limit
+    `ACEAPEX_BWT7_MEM_LIMIT`; `ACEAPEX_BWT7_TOTAL_MEM` = 2 GiB bounds the threads that decode at once). Releases up to 2.11 refuse
+    version 7; the C99 decoder, Python and the GPU library refuse it.
+  - Block method 2 (CLD2, FORMAT_BWT 6.5): in version 7 a block may be a match-coder record instead of the BWT frame - DENSE-L's
+    parse with predicted literals (port of HW-CROWN-LAB-1's prototype); the encoder takes it when it is at most 1 % larger than the
+    BWT frame, after a probe on three 512 KiB slices (CLD2 coded in full only if its sample is <= 110 % of the BWT sample). Its decoder writes into the output and needs 5 x (block, at most 16 MiB) + 1 MiB.
+  - Numbers: see the PR (silesia.tar, the machine of the measurement named there).
 
 ## v2.11.0 — 2026-12-20
 

@@ -276,7 +276,7 @@ bool candidate(const Bytes& original,Entropy entropy,Filter filter,
 
 void check_encode(const Bytes& input,Entropy entropy,const Bytes& frame) {
     require(std::addressof(input)!=std::addressof(frame),"full archive input/frame vectors alias");
-    require(input.size()<ArchiveFormatBound,"full archive original exceeds strict 2^24 bound");
+    require(input.size()<ArchiveFormatBound,"full archive original exceeds the strict format bound");
     require(valid_entropy(entropy),"unsupported full archive entropy ID");
 }
 
@@ -382,7 +382,7 @@ bool decode(const Bytes& frame,std::uint32_t expected_n,Bytes& output,std::strin
     error.clear();
     try {
         require(std::addressof(frame)!=std::addressof(output),"full archive frame/output vectors alias");
-        require(expected_n<ArchiveFormatBound,"full archive expected output exceeds strict 2^24 bound");
+        require(expected_n<ArchiveFormatBound,"full archive expected output exceeds the strict format bound");
         require(frame.size()>=ArchiveHeaderBytes &&
                 frame.size()<=std::size_t{ArchiveHeaderBytes}+4*MaxIndexes+ArchiveFormatBound+EntropySlack,
                 "full archive input length exceeds bounded framing");

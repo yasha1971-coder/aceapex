@@ -87,7 +87,13 @@ def approved_speed(event, manual):
     return declared
 
 
-def archive_verdict(changed, allowed, sizes, verify_release):
+# BWT-TAR-1 (Yakiv 22.12): the one exception to the released-decoder rule - a level whose new archives use a header version newer than
+# every release (FORMAT_ACEPX2 6: older readers refuse it by design). Level 22 -> version 7 only; every other level, and level 22 when
+# it writes version 5, is checked by the released decoder as before. The head decoder's own round trip is in every timed round.
+NEW_HEADER_VERSION = {22: 7}
+
+
+def archive_verdict(changed, allowed, sizes, verify_release, new_header_version=None):
     if not changed:
         return "PASS", "byte-identical"
     if not allowed:
@@ -95,6 +101,8 @@ def archive_verdict(changed, allowed, sizes, verify_release):
     # Compare against exactly +0.05%, without rounding a displayed percentage.
     if sizes[1] * 2000 > sizes[0] * 2001:
         return "FAIL", "archive grew by more than 0.05%"
+    if new_header_version is not None:
+        return "CHANGED", f"new header version {new_header_version}: the released decoder refuses it by design; the head decoder restored it in every round"
     if not verify_release():
         return "FAIL", "released decoder did not restore the original bytes"
     return "CHANGED", "released decoder restored byte-identically"
@@ -175,8 +183,9 @@ def measure_round(process, input_bytes):
 def check_profile(archive, level):
     with archive.open("rb") as stream:
         header = stream.read(50)
-    expected = 3 if level in (1, 3, 9, 10) else 4 if level in (21, 23) else 5 if level == 22 else 2
-    if header[:8] != b"ACEPX2\0\0" or int.from_bytes(header[8:12], "little") != expected:
+    # BWT-TAR-1: level 22 writes version 7 for a tar whose record cuts differ from 8 MiB blocks (silesia.tar), else version 5
+    expected = {3} if level in (1, 3, 9, 10) else {4} if level in (21, 23) else {5, 7} if level == 22 else {2}
+    if header[:8] != b"ACEPX2\0\0" or int.from_bytes(header[8:12], "little") not in expected:
         raise RuntimeError(f"expected profile for level {level} is absent in one revision; rebase on dev")
     if level == 23 and (len(header) < 50 or header[48] != 4):
         raise RuntimeError("CM model for level 23 is absent in one revision; rebase on dev")
@@ -234,7 +243,10 @@ def measure(args):
         release_checked = True
         return release_round_trip(args.release_decoder, head_path, raw, args.work)
 
-    archive_state, archive_reason = archive_verdict(changed, level in declared, archive_sizes, verify_release)
+    with head_path.open("rb") as stream:
+        head_version = int.from_bytes(stream.read(12)[8:12], "little")
+    new_version = head_version if NEW_HEADER_VERSION.get(level) == head_version and not case else None
+    archive_state, archive_reason = archive_verdict(changed, level in declared, archive_sizes, verify_release, new_version)
     same_invocation = not changed and not delay and head_level == level and worker_digests[0] == worker_digests[1]
     speed = {"C": compression_info(rounds),
              "D": speed_result([[r["D"] for r in triplet] for triplet in rounds], same_invocation=same_invocation,

@@ -7,7 +7,7 @@
 
 namespace crown2h23 {
 
-inline constexpr uint32_t QfFormatBound = uint32_t{1} << 24;
+inline constexpr uint32_t QfFormatBound = uint32_t{1} << 27;   // aceapex BWT-TAR-1: 2^27 (was 2^24); a bound of the reader only - the bytes do not depend on it
 
 enum class QfRankSuffix : uint8_t {
     Adaptive = 0, UniformFrom4 = 4, UniformFrom6 = 6, Categorical = 8

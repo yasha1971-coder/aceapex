@@ -2676,7 +2676,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
         free(dst); return ok ? 0 : 1;
     }
-    if (axb::is_v5((const uint8_t*)&hdr, sizeof hdr)) {   // BWT profile (2.8.0): the whole file in memory, blocks on the pool
+    if (axb::is_bwt((const uint8_t*)&hdr, sizeof hdr)) {   // BWT profile (2.8.0; version 7: BWT-TAR-1): the whole file in memory, blocks on the pool
         fprintf(stderr,"[*] Decompress: %s -> %s (BWT profile)\n",in_path,out_path);
         fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
         if (fsz < 68) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
@@ -2690,7 +2690,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         const double t0 = now_sec(); const int dr = ax_bwt_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
         const bool ok = dr == 0 && OUR_CHECKSUM(dst, (size_t)a.orig) == a.xxh;
         if (ok) { FILE* fout = fopen(out_path, "wb"); if (!fout || fwrite(dst, 1, (size_t)a.orig, fout) != (size_t)a.orig) { fprintf(stderr,"Cannot write: %s\n",out_path); if (fout) fclose(fout); free(dst); return 1; } if (fclose(fout)) { free(dst); return 1; } }
-        fprintf(stderr,"  Profile: BWT, %u blocks of %u, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time);
+        fprintf(stderr,"  Profile: BWT (version %u), %u blocks of %s%u, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", a.ver, a.nb, a.ver == axb::VERSION7 ? "up to " : "", a.bs, T, a.orig / dec_time / 1e6, dec_time);
         if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
         free(dst); return ok ? 0 : 1;
     }
@@ -2713,7 +2713,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         free(dst); return ok ? 0 : 1;
     }
     if (axf_le32(hdr.version) != 2) {
-        fprintf(stderr,"Unsupported format version %u (this build reads 2 to 6 and 8)\n", axf_le32(hdr.version));
+        fprintf(stderr,"Unsupported format version %u (this build reads 2 to 8)\n", axf_le32(hdr.version));
         return 1;
     }
     fprintf(stderr,"[*] Decompress: %s -> %s\n",in_path,out_path);
