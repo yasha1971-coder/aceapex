@@ -8,7 +8,7 @@ fewer ranges than asked.
 
 - Needs a damaged archive and, in one call, a range that reaches into the damaged block followed (in offset order) by a range
   that lies wholly in the block before it.
-- Affected releases: every release with the C99 decoder, 2.1.0 to 2.11.0. Fixed in the next release.
+- Affected releases: every release with the C99 decoder, 2.1.0 to 2.11.0. Fixed in 2.12.0.
 - Not affected: the C++ library and CLI, the GPU library, the persistent handle (`aceapex_dec_ranges`, it drops the block first)
   and so the Python package, `aceapex_decompress_region`, whole decodes. `axdec -r` removes its output and exits with an error
   when any range fails.

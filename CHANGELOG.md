@@ -4,7 +4,17 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased
+## v2.12.0 — 2026-12-22
+
+Level 26, tar-aware blocks at level 22, and a fix in the C99 decoder.
+- **Level 22 on a tar archive now writes header version 7.** No release up to 2.11 reads it, nor do the C99 decoder, the Python
+  package and the GPU library. Level 22 on any other input writes the bytes of 2.11.0.
+- **Level 26 writes header version 8.** No release up to 2.11 reads it, nor does the GPU library. Until 2.11 level 26 was an
+  unlisted level that wrote the default profile.
+- Each of these readers refuses such an archive with an error code and hands out no bytes.
+- Price: level 22 compresses a tar about four times slower than 2.11.0 - silesia.tar 5.7 -> 1.5 MB/s (2.11.0 and 2.12.0 packages,
+  AMD EPYC 4344P, 1 thread, median of 5); decompression 88.6 -> 93.7 MB/s.
+- Unchanged: the bytes of levels 0-21 and 23-25, of `--ra`, `--ra-gpu` and `--profile fastq`.
 
 - **Fixed, C99 decoder, `aceapex_decompress_ranges` (affects 2.1.0 to 2.11.0): on a damaged archive one range could return
   success with other bytes.** After a block failed to decode, a later range of the same call that lies wholly in the block
@@ -41,12 +51,20 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   - Block method 2 (CLD2, FORMAT_BWT 6.5): in version 7 a block may be a match-coder record instead of the BWT frame - DENSE-L's
     parse with predicted literals (port of HW-CROWN-LAB-1's prototype); the encoder takes it when it is at most 1 % larger than the
     BWT frame, after a probe on three 512 KiB slices (CLD2 coded in full only if its sample is <= 110 % of the BWT sample). Its decoder writes into the output and needs 5 x (block, at most 16 MiB) + 1 MiB.
-  - Numbers: see the PR (silesia.tar, the machine of the measurement named there).
+  - silesia.tar: 47 508 293 bytes = 22.4151 % (2.11.0: 49 764 935 = 23.4798 %), compressed at 1.5 MB/s (2.11.0: 5.7 MB/s; EPYC
+    4344P, 1 thread).
+  - The DENSE-L parse of this encoder read one entry past the match finder's buffers in every 1 MiB chunk but the last (found as a
+    Bus error on Apple M1; the value was not used, the archives were right). Fixed before this release; no release had this
+    code. Claims `head_cld2_chunk_edge` (+ control), inputs `verify/repro/dense_oob/` (DENSE-OOB-1).
+- Level 22 on AArch64: the QF entropy coder uses NEON instead of a scalar emulation, the CRC32C of the BWT frames uses the ARMv8
+  instructions where the CPU has them. The same bytes. Measured on header version 5 (silesia.tar, 1 thread, GCP c4a, median of 3):
+  decompression 41.5 -> 55.2 MB/s; not measured on version 7 (BWT-ARM-1).
 
 - Decompression of the fast levels (header version 3) in builds made with GCC 11 or 12 for x86-64, the release package among
   them: the 32-byte copy of the block decoder is one 256-bit move (V3COPY-1). These compilers expanded `memcpy(d, s, 32)` into two
   16-byte moves even with AVX2 enabled. One thread, EPYC 4344P, the package's flags, levels 1, 2, 3, 4, 7, 10 of the block
-  decoder in `ax_fast.h`: silesia +2.2 to +4.9 %. In the C++ library levels 4, 8 and 9 use another decoder on AVX2 CPUs, which had
+  decoder in `ax_fast.h`: silesia +2.2 to +4.9 %; whole CLI, 2.12.0
+  against the 2.11.0 package: levels 1, 2, 3 +1.1, -0.1, +2.0 %. In the C++ library levels 4, 8 and 9 use another decoder on AVX2 CPUs, which had
   the 256-bit moves already; the C99 decoder and the Python package use this one at every fast level. Builds with GCC 13, 14 or
   Clang: the same machine code as before. No archive byte changes. Claim `head_fast_copy256`.
 
