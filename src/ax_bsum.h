@@ -13,22 +13,26 @@ static inline uint64_t axbs_size(uint64_t nb) { return 24 + 8 * nb; }
 static inline uint64_t axbs_rd(const uint8_t* p, int n) { uint64_t v = 0; int i; for (i = n - 1; i >= 0; i--) v = v << 8 | p[i]; return v; }
 static inline void axbs_wr(uint8_t* p, uint64_t v, int n) { int i; for (i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 static inline uint64_t axbs_digest(const uint8_t* dig, size_t b) { return axbs_rd(dig + 8 * b, 8); }
+/* a: the archive, n bytes; e: the end of its command stream (e <= n, checked by the caller, as nb). *t: the trailer. AXBS_VALID here means:
+ * everything but the seal holds - the caller compares it (axbs_find below; the GPU plan, which has its own XXH3). */
+static inline int axbs_probe(const uint8_t* a, size_t n, size_t e, uint32_t nb, const uint8_t** t) {
+    const size_t left = n - e;
+    *t = a + e;
+    if (!nb || left < 8 || memcmp(*t, AXBS_MAGIC, 8) != 0) return AXBS_ABSENT;
+    if ((uint64_t)left < axbs_size(nb) || axbs_rd(*t + 8, 4) != nb || axbs_rd(*t + 12, 4) != 0) return AXBS_DAMAGED;
+    return AXBS_VALID;
+}
+#ifdef AX_XXH_DISPATCH_H
 /* h: the 68 header bytes; t: the trailer; n: its bytes before the seal */
 static inline uint64_t axbs_seal(const uint8_t* h, const uint8_t* t, size_t n) {
     XXH3_state_t st; XXH3_64bits_reset(&st); ax_xxh3_update(&st, h, 68); ax_xxh3_update(&st, t, n); return XXH3_64bits_digest(&st); }
-/* a: the archive, n bytes; e: the end of its command stream (e <= n, checked by the caller, as nb); *dig: the digests when AXBS_VALID.
- * AXBS_NO_SEAL: negative control of head_bsum_reject only (the seal is not compared). */
+/* the state of the trailer; *dig: the digests when AXBS_VALID. AXBS_NO_SEAL: negative control of head_bsum_seal only (seal not compared) */
 static inline int axbs_find(const uint8_t* a, size_t n, size_t e, uint32_t nb, const uint8_t** dig) {
-    const uint8_t* t = a + e; const size_t left = n - e; size_t k;
+    const uint8_t* t; const int r = axbs_probe(a, n, e, nb, &t);
     *dig = NULL;
-    if (!nb || left < 8 || memcmp(t, AXBS_MAGIC, 8) != 0) return AXBS_ABSENT;
-    if ((uint64_t)left < axbs_size(nb)) return AXBS_DAMAGED;
-    k = 16 + 8 * (size_t)nb;
-    if (axbs_rd(t + 8, 4) != nb || axbs_rd(t + 12, 4) != 0) return AXBS_DAMAGED;
+    if (r != AXBS_VALID) return r;
 #ifndef AXBS_NO_SEAL
-    if (axbs_seal(a, t, k) != axbs_rd(t + k, 8)) return AXBS_DAMAGED;
-#else
-    (void)k;
+    if (axbs_seal(a, t, 16 + 8 * (size_t)nb) != axbs_rd(t + 16 + 8 * (size_t)nb, 8)) return AXBS_DAMAGED;
 #endif
     *dig = t + 16; return AXBS_VALID;
 }
@@ -39,4 +43,5 @@ static inline void axbs_write(uint8_t* t, const uint8_t* h, const uint8_t* src, 
     for (b = 0; b < nb; b++) { const uint64_t o = (uint64_t)b * bs, l = n - o < bs ? n - o : bs; axbs_wr(t + 16 + 8 * (size_t)b, ax_xxh3_64(src + o, (size_t)l), 8); }
     axbs_wr(t + k, axbs_seal(h, t, k), 8);
 }
+#endif   /* AX_XXH_DISPATCH_H */
 #endif

@@ -50,6 +50,15 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   the 256-bit moves already; the C99 decoder and the Python package use this one at every fast level. Builds with GCC 13, 14 or
   Clang: the same machine code as before. No archive byte changes. Claim `head_fast_copy256`.
 
+- **`--ra` and `--ra-gpu` archives carry the XXH3-64 of every block (BLOCKSUM-1, `docs/FORMAT_ACEPX2.md` 5.1).** An optional trailer behind the
+  command stream, 24 bytes + 8 per block (+0.03 to +0.06 %); header version 2 stays. Readers from 2.0 to 2.11 ignore it; in front of it the
+  archives are the bytes of 2.11.0. The levels without `--ra` do not change.
+  - C++ and C99: region and range reads check every block they decode (until now: structure only). 4 KiB, one thread, EPYC 4344P: +0.9 to
+    +1.5 us. Whole decodes keep the header's XXH3.
+  - GPU library: whole decodes check the digests instead of the one serial XXH3; ranges, windows and plans of blocks are checked too.
+  - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3.
+  - Claims `head_bsum_*`.
+
 ## v2.11.0 — 2026-12-20
 
 The FASTQ record-block profile, header version 6.

@@ -148,6 +148,9 @@ for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL"; do case "$v" in "") n="head_bsu
 for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL"; do case "$v" in "") n="head_bsum_roundtrip_c99 head_bsum_reject_c99";; *DIGEST) n=head_bsum_reject_c99_control;; *) n=head_bsum_seal_c99_control;; esac
   if ${CC:-gcc} -std=c99 -O2 $v -Ic -c c/aceapex_decode.c -o $T/bs_d.o 2>$T/bs.err && ${CXX:-g++} -std=c++17 -O2 $v -DBS_C99 -Ic -o $T/bs_c verify/repro/bsum/bsum_test.cpp $T/bs_d.o -lzstd 2>>$T/bs.err; then timeout 600 $T/bs_c $T/bsum 2>/dev/null || true
   else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; done; fi; done
+# head_bsum_gpu_plan: the trailer in the GPU library's plan and the lane functions of its kernels, on the CPU
+if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/bs_p verify/repro/bsum/bsum_plan_test.cpp -lzstd 2>$T/bs.err; then $T/bs_p $T/bsum 2>/dev/null || true
+else printf 'head_bsum_gpu_plan\tfail\tbuild failed: %s\n' "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; fi
 # head_zstd_checksum (+ control): the writer's zstd frames carry their content checksum - a damaged literal/offset frame is refused
 # by aceapex_decompress without XXH3, levels 11-14, text and DNA (2.10, ZCHKD-210); control = the 2.9 frames, silent damage
 for v in "" "-DAX_ZSTD_NO_CHECKSUM"; do n=head_zstd_checksum; [ -n "$v" ] && n=head_zstd_checksum_control

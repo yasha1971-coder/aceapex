@@ -229,3 +229,4 @@ head_bsum_roundtrip_c99	always
 head_bsum_reject_c99	always
 head_bsum_reject_c99_control	always
 head_bsum_seal_c99_control	always
+head_bsum_gpu_plan	always
