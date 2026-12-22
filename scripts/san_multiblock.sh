@@ -8,7 +8,7 @@
 # Usage: bash scripts/san_multiblock.sh   (from the repository root; CC / CXX as the judge's; about 2 min on one core)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 S0=$(date +%s)   # the claim line reports the whole script's seconds (SANCLAIM-1: at most 3 min per CI job)
-CC=${CC:-gcc}; CXX=${CXX:-g++}; SAN="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
+CC=${CC:-gcc}; CXX=${CXX:-g++}; SAN="-O1 -g1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
 export ASAN_OPTIONS=detect_leaks=0
 if $CXX $SAN -std=c++17 -DXXH_INLINE_ALL -DACEAPEX_ENV_TUNING -Isrc -c src/aceapex_api.cpp -o $T/api.o 2>$T/b.err \
    && $CXX $SAN -std=c++17 -Isrc verify/repro/san_multiblock/san_multiblock_test.cpp $T/api.o -o $T/smt -lzstd -lpthread 2>>$T/b.err \
