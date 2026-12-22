@@ -132,13 +132,20 @@ AXF_INLINE uint32_t axf_block_len(const axf_arc_t* a, uint32_t b) {
    then they are 8-byte loads and stores. Without it (strict align: -march=rv64gc, the TurboBench build) gcc expands
    each 8-byte memcpy of unknown alignment into bytes, so the 32-byte copy became 32 lbu + 32 sb and the block decoder
    grew from 2 124 to 7 137 instructions (RV-DIAG-1, 26.11.2026; TH1520: fast 1 decode 214.70 -> 171.14 MB/s after
-   2.6.5); there the call to memcpy (word copies in glibc) of 2.6.4 is kept */
+   2.6.5); there the call to memcpy (word copies in glibc) of 2.6.4 is kept.
+   x86-64, GCC before 13: a 256-bit vector assignment. GCC 11 and 12 expand memcpy(d, s, 32) into two 16-byte moves even where
+   AVX2 is enabled (the avx2 clone below, -march=haswell); the assignment is one vmovdqu load and store there (without AVX2 it is
+   two 16-byte moves, as before). GCC 13, 14 and Clang 14-18 already emit the 256-bit move for memcpy: they keep it, so their
+   code does not change (ACEAPEX V3COPY-1: GCC 11, levels 1-10, silesia +2.8 to +7.1 %, one thread, Zen 4) */
 #if defined(__riscv) && defined(__riscv_misaligned_fast)
 AXF_INLINE void axf_cp32(uint8_t* d, const uint8_t* s) {
     uint64_t a, b, c, e;
     memcpy(&a, s, 8); memcpy(&b, s + 8, 8); memcpy(&c, s + 16, 8); memcpy(&e, s + 24, 8);
     memcpy(d, &a, 8); memcpy(d + 8, &b, 8); memcpy(d + 16, &c, 8); memcpy(d + 24, &e, 8);
 }
+#elif defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 13
+typedef long long axf_v32 __attribute__((vector_size(32), aligned(1), may_alias));
+AXF_INLINE void axf_cp32(uint8_t* d, const uint8_t* s) { *(axf_v32*)d = *(const axf_v32*)s; }
 #else
 AXF_INLINE void axf_cp32(uint8_t* d, const uint8_t* s) { memcpy(d, s, 32); }
 #endif

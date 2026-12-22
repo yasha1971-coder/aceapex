@@ -43,6 +43,13 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     BWT frame, after a probe on three 512 KiB slices (CLD2 coded in full only if its sample is <= 110 % of the BWT sample). Its decoder writes into the output and needs 5 x (block, at most 16 MiB) + 1 MiB.
   - Numbers: see the PR (silesia.tar, the machine of the measurement named there).
 
+- Decompression of the fast levels (header version 3) in builds made with GCC 11 or 12 for x86-64, the release package among
+  them: the 32-byte copy of the block decoder is one 256-bit move (V3COPY-1). These compilers expanded `memcpy(d, s, 32)` into two
+  16-byte moves even with AVX2 enabled. One thread, EPYC 4344P, the package's flags, levels 1, 2, 3, 4, 7, 10 of the block
+  decoder in `ax_fast.h`: silesia +2.2 to +4.9 %. In the C++ library levels 4, 8 and 9 use another decoder on AVX2 CPUs, which had
+  the 256-bit moves already; the C99 decoder and the Python package use this one at every fast level. Builds with GCC 13, 14 or
+  Clang: the same machine code as before. No archive byte changes. Claim `head_fast_copy256`.
+
 ## v2.11.0 — 2026-12-20
 
 The FASTQ record-block profile, header version 6.
