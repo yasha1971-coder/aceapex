@@ -136,7 +136,7 @@ other version, any profile other than 1, any `min_match` outside 4..32, non-zero
 takes a new `profile` value under version 3 with its own reserved-field semantics; an incompatible change to
 the header takes version 4.
 
-## 7. Header version 8 — absolute-source commands with block digests (level 26; not in a release yet)
+## 7. Header version 8 — absolute-source commands with block digests (level 26, ACEAPEX 2.12.0)
 
 Status: specification written before the code (ACEAPEX-FASTP7-EMBED-1). Origin: HW's research prototype "fast 9 with
 the cap" (HW-MISA-WIN-1: formats P7 / AGROUP02; measured on x86 and ARM in ACEAPEX-MISAWIN-ARM-1). Version 3 and its
