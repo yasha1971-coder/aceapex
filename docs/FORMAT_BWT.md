@@ -187,16 +187,19 @@ distance before the start, streams not used exactly, trailing bytes; need above 
 
 **The encoder's choice (not a reader rule).** For each block of a version-7 archive the encoder writes method 2 when
 `100 · (1 + record) ≤ 101 · (the method 0 / 1 record)` (HW-CROWN-LAB-1's local rule). A block above 2 MiB is probed first: three
-slices of 512 KiB (start, middle, end) are coded both ways and CLD2 is coded in full only if its sample is at most 110 % of the BWT
-sample - the coding speed of level 22 stays where CLD2 loses anyway. Tuning builds: `ACEAPEX_BWT7_CLD` = off / force / noprobe.
+slices of 512 KiB (start, middle, end) are coded both ways and CLD2 is coded in full only if its sample is at most 95 % of the BWT
+sample (110 % until BWTENC-2; the samples of the blocks CLD2 wins are at most 93.7 % on silesia, DEV-2 and HOLD-2) - the coding speed
+of level 22 stays where CLD2 loses anyway. Tuning builds: `ACEAPEX_BWT7_CLD` = off / force / noprobe.
 
 ### 6.6 The encoder's entropy coder in version 7 (BWT-TAR-1 step 4; not a reader rule)
 
 Every BWT reader reads the five entropy coders of the C2BWT001 frame (field `entropy`: 0 V3, 1 QF, 2 QF4, 3 QF6, 4 QFCdf). Version 5's
-encoder writes V3 or QFCdf. In version 7 the encoder also codes QF, QF4 and QF6 over the same three filters and takes the smallest
-of them only when its frame is at least 1.25 % smaller than the best V3 / QFCdf frame: they decode about 2 times slower than QFCdf
-on x86 (about as fast on ARM, where QFCdf runs on scalar SSE stand-ins), so a small gain is not worth its decode time. On silesia
-they win on 5 of the 11 BWT blocks. Tuning builds: `ACEAPEX_BWT7_ALT=off` keeps V3 / QFCdf.
+encoder writes V3 or QFCdf. In version 7 the encoder codes QFCdf and QF over the same three filters (BWTENC-2; until then V3, QFCdf,
+QF, QF4 and QF6) and takes QF only when its frame is at least 1.25 % smaller than the QFCdf frame: QF decodes about 2 times slower
+than QFCdf on x86, so a small gain is not worth its decode time. On silesia QF wins on 4 of the 11 BWT blocks (with QF4 and QF6 the
+alternatives won on 5; QF4 was never the frame kept on silesia, DEV-2 and HOLD-2): silesia +54 790 B (22.4410 %), DEV-2 -2 090 B,
+HOLD-2 +207 B, level 22 codes silesia about 2 times faster. Archives of the earlier rule decode as
+before (fixtures `bwt_tar3.aet`, `bwt_tar3_default.aet`). Tuning builds: `ACEAPEX_BWT7_ALT=off` keeps QFCdf alone.
 
 ### 6.4 Readers and refusal rules
 
