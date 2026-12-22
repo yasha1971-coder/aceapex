@@ -50,6 +50,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   the 256-bit moves already; the C99 decoder and the Python package use this one at every fast level. Builds with GCC 13, 14 or
   Clang: the same machine code as before. No archive byte changes. Claim `head_fast_copy256`.
 
+- `xxhash.h` (xxHash 0.8.3, copies in `src/`, `c/`, `python/csrc/`): on AArch64 with GCC the NEON load goes through an unaligned
+  type, as proposed upstream (Cyan4973/xxHash#1199). XXH3 read through a type with 16-byte alignment from addresses without it:
+  undefined behaviour in C, reported by UBSan on every input above 240 bytes; the hash values were right. The sanitizer claims of the
+  judge now run on AArch64 (ARMSAN-1).
+
 ## v2.11.0 — 2026-12-20
 
 The FASTQ record-block profile, header version 6.
