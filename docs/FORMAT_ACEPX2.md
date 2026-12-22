@@ -321,8 +321,26 @@ block digests: [FORMAT_FAST.md](FORMAT_FAST.md) §7 (written by level 26; read b
 library refuses it). A future
 incompatible change increments `version`; readers MUST reject versions
 they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; the next release reads 2 to 8). Flag bits in stream words are reserved: unknown set bits are an
-error, not a hint. Compatibility rule: a reader of version N reads every archive of
-version <= N; a writer writes only the version it declares.
+error, not a hint. Compatibility rule: a release of the C++ library (built with `AX_BWT`) reads every version earlier releases
+wrote; the other decoders read the versions of their column in 6.1 and refuse the rest. A writer writes only the version it declares.
+
+Numbers of the field `version`:
+
+| number | use |
+|---|---|
+| 0, 1 | never written by a release; refused |
+| 2 | default profile |
+| 3 | FAST |
+| 4 | CM |
+| 5 | BWT |
+| 6 | FASTQ |
+| 7 | BWT along tar records |
+| 8 | FAST with absolute sources and block digests |
+| 9 | the next free number |
+| 99 | never to be assigned: the tests use it as a version no reader knows |
+
+Numbers of the field `profile` (offset 36; not in version 2, where a stream size stands there): 1 FAST, 2 CM, 3 BWT, 4 FASTQ, 5 FAST with absolute sources; 6 is the
+next free. DENSE ([FORMAT_DENSE.md](FORMAT_DENSE.md)) is a draft and has neither.
 
 ### 6.1 Which decoder reads which version (2.11.0)
 

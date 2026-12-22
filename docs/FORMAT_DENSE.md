@@ -1,6 +1,15 @@
-# ACEPX2 header version 6 — the DENSE profile (TRINITY-DENSEL-EMBED-1, 2.9.x)
+# DENSE-L: the frame format, and a draft container that has no version number
 
-Status: the specification `src/ax_dense.h` (container) and `src/dense/dense_codec.h` (frame codec) implement; claims `head_dense_*`.
+Status:
+- **The frame (section 4) is in use:** `src/dense/dense_codec.h` implements it, and block method 2 of header version 7 (CLD2,
+  [FORMAT_BWT.md](FORMAT_BWT.md) 6.5) takes its command table, filters and Huffman streams.
+- **The container (sections 1-3, 5, 6) is a frozen draft (TRINITY-DENSEL-EMBED-1, draft PR #100).** It is not in the library: no
+  release and no code on `dev` writes or reads it; level 19 writes the default profile, as level 14. It has no header version and no profile
+  number. The draft was written for version 6 and profile 4; both belong to the FASTQ profile since 2.11.0
+  ([FORMAT_FASTQ.md](FORMAT_FASTQ.md)). If it is ever embedded, it takes the next free numbers of
+  [FORMAT_ACEPX2.md](FORMAT_ACEPX2.md) 6. Below, DV and DP stand for them. The files `src/ax_dense.h`, `verify/fixtures/dense/`,
+  `verify/repro/dense/`, `fuzz/fuzz_dense.cpp` and the claims `head_dense_*` exist only on the branch of that draft.
+
 Source of the frame format: xqbpb `dense1/FORMAT_DENSE.md` version 1 (TRINITY-DENSEL-2, branch dlprod1, MIT, same owner); the
 library writes the frames of that research encoder byte for byte (xqbpb dlembed1 `dlembed/codec_test.cpp`). Reference archives:
 `verify/fixtures/dense/v6/` (`manifest.tsv`, inputs from `verify/fixtures/dense/gen.py`).
@@ -10,8 +19,8 @@ archive is the same bytes on every host. Each block is one DENSE-L frame: an LZ 
 coded per E block of about 256 KiB in five Huffman (or raw) streams, after an optional filter per 1 MiB (x86 E8/E9, byte delta).
 It aims at a dense LZ that still decodes at about 2 GB/s on one core.
 
-Library level 19, CLI `--profile dense` (= `--level 19`; 2.7.x level 19 was unlisted). The empty input is a version-2 archive
-(one header), as in every profile. A library built without `AX_BWT` (no libsais) refuses level 19 and version 6 with
+In the draft: library level 19, CLI `--profile dense` (= `--level 19`). The empty input is a version-2 archive
+(one header), as in every profile. A library built without `AX_BWT` (no libsais) refuses level 19 and version DV with
 `ACEAPEX_ERR_DATA`; there is no fallback to another profile.
 
 All integers are little-endian. CRC32C as in FORMAT_BWT.md (Castagnoli, reflected; "123456789" → 0xE3069283).
@@ -23,12 +32,12 @@ All integers are little-endian. CRC32C as in FORMAT_BWT.md (Castagnoli, reflecte
 | offset | size | field | value |
 |---|---|---|---|
 | 0 | 8 | magic | `ACEPX2\0\0` |
-| 8 | 4 | version | 6 |
+| 8 | 4 | version | DV (not assigned) |
 | 12 | 8 | orig_size | bytes of the original, > 0 |
 | 20 | 4 | block_size | 1 ≤ block_size ≤ 2^24 (16 MiB); the reference encoder writes 16 MiB |
 | 24 | 4 | num_blocks | ceil(orig_size / block_size) |
 | 28 | 8 | xxhash | XXH3-64 of the original |
-| 36 | 4 | profile | 4 = DENSE |
+| 36 | 4 | profile | DP = DENSE (not assigned) |
 | 40 | 4 | mem_kib | KiB of buffers one block decoder needs besides its output (§3), ≥ 1 |
 | 44 | 4 | table_crc | CRC32C of the block table (`num_blocks + 1` u64) |
 | 48 | 4 | header_crc | CRC32C of the 68 header bytes computed with this field (bytes 48..51) set to 0 |
@@ -121,15 +130,15 @@ Refused: position + lit + len > n − 32 (n < 32: no tokens); fewer than lit lit
 minus the start of its sub-frame; after the last token, offset bytes not used exactly (c0, c1, c2), or the rest of the literal
 stream not bringing the E block to exactly out bytes.
 
-## 5. Readers
+## 5. Readers (of the draft; no reader of a release or of `dev`)
 
-| reader | version 6 |
+| reader | version DV |
 |---|---|
 | C++ library and CLI built with `AX_BWT` (the project's Makefile, CMake, release package, TurboBench) | read and write it |
 | the library built without `AX_BWT` | refuses it with `ACEAPEX_ERR_DATA` |
 | C99 decoder, Python package, GPU library | refuse it with `ACEAPEX_ERR_DATA` |
 
-`aceapex_decode_streams` refuses it. Readers of 2.8.x and earlier refuse version 6.
+`aceapex_decode_streams` refuses it. Every released reader refuses a version it does not know.
 
 ## 6. Refusal rules
 
