@@ -4,6 +4,15 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- **Fixed, C99 decoder, `aceapex_decompress_ranges` (affects 2.1.0 to 2.11.0): on a damaged archive one range could return
+  success with other bytes.** After a block failed to decode, a later range of the same call that lies wholly in the block
+  before it was served from the buffer the failed decode had overwritten. The failing range itself was reported and the call
+  returned fewer ranges than asked. Intact archives are not affected; neither are the C++ library and CLI, the GPU library, the
+  persistent handle (`aceapex_dec_ranges`), the Python package (it uses the handle), `aceapex_decompress_region` and whole
+  decodes. Claim `head_c99_ranges_stale` (+ control), inputs `verify/repro/c99_ranges_stale/`.
+
 ## v2.11.0 — 2026-12-20
 
 The FASTQ record-block profile, header version 6.
