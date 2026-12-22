@@ -56,7 +56,9 @@ int main(int c, char** v) {
                 setenv("ACEAPEX_BS", "65536", 1); setenv("LIT_CHUNK", "65536", 1); setenv("FSE_CHUNK", "4096", 1); if (mode == 2) setenv("AX_PROFILE", "open", 1);
                 const std::vector<unsigned char> e = comp(I, 12, 0);
                 unsetenv("ACEAPEX_BS"); unsetenv("LIT_CHUNK"); unsetenv("FSE_CHUNK"); unsetenv("AX_PROFILE");
-                if (e == a && (mode == 1 || e != comp(I, 12, 1))) ok2++; else bad += " " + tag + ":env";   // the open archive differs from --ra
+                // BLOCKSUM-1: the archive in front of the block digest trailer; the trailer is 24 + 8 x blocks bytes (its content: head_bsum_roundtrip)
+                uint32_t nb = 0; if (a.size() > 28) memcpy(&nb, &a[24], 4);
+                if (a.size() == e.size() + 24 + 8 * (size_t)nb && std::equal(e.begin(), e.end(), a.begin()) && !memcmp(&a[e.size()], "AXBSUM01", 8) && (mode == 1 || e != comp(I, 12, 1))) ok2++; else bad += " " + tag + ":env";   // the open archive differs from --ra
 #endif
                 agp::Plan P2; if (agp::build(a.data(), a.size(), P2, nvt) == 0) ok5++;
                 wr(D + "/ra_" + tag + ".aet", a); wr(D + "/ra_" + tag + ".raw", I); } }
@@ -72,7 +74,7 @@ int main(int c, char** v) {
 #else
     const bool pass = ok1 == n1 && ok2 == 4 && ok3 == 4 && ok4 == 12 && ok5 == 4;
     printf("head_ra_profile\t%s\taceapex_compress_ra and _ra_gpu (open profile), DNA and text 4 MiB: levels 0/11-14 version 2, 64 KiB blocks, verified decode + 200 regions + GPU plan %d/%d; "
-           "bytes == tuning-environment parameters %d/4; default bytes before/after unchanged %d/4; other profiles refused %d/12%s\n",
+           "bytes in front of the digest trailer == tuning-environment parameters %d/4; default bytes before/after unchanged %d/4; other profiles refused %d/12%s\n",
            pass ? "pass" : "fail", ok1, n1, ok2, ok3, ok4, bad.c_str());
     return pass ? 0 : 1;
 #endif

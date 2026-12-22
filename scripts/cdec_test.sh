@@ -54,8 +54,9 @@ if cmp -s c/aceapex_decode.c python/csrc/aceapex_decode.c && cmp -s c/aceapex_de
    && cmp -s src/ax_fast.h c/ax_fast.h && cmp -s src/ax_fast.h python/csrc/ax_fast.h \
    && cmp -s src/ax_zframe.h c/ax_zframe.h && cmp -s src/ax_zframe.h python/csrc/ax_zframe.h \
    && cmp -s src/xxhash.h c/xxhash.h && cmp -s src/xxhash.h python/csrc/xxhash.h \
+   && cmp -s src/ax_bsum.h c/ax_bsum.h && cmp -s src/ax_bsum.h python/csrc/ax_bsum.h \
    && cmp -s src/ax_xxh_dispatch.h c/ax_xxh_dispatch.h && cmp -s src/ax_xxh_dispatch.h python/csrc/ax_xxh_dispatch.h; then r=pass; else r=fail; fi
-printf 'head_python_csrc_in_sync\t%s\tpython/csrc == c/ (aceapex_decode.c, .h); ax_rans.h, ax_lit_open.h, ax_fast.h, ax_zframe.h, xxhash.h and ax_xxh_dispatch.h identical in src/, c/, python/csrc/\n' "$r"
+printf 'head_python_csrc_in_sync\t%s\tpython/csrc == c/ (aceapex_decode.c, .h); ax_rans.h, ax_lit_open.h, ax_fast.h, ax_zframe.h, xxhash.h, ax_bsum.h and ax_xxh_dispatch.h identical in src/, c/, python/csrc/\n' "$r"
 # the GPU rANS chunk decoder (k_rans, per-lane steps in src/ax_rans_warp.h) run on the CPU
 # lane by lane against axr_decode: round-trips, the conformance rANS chunks, mutations
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/rans_emu scripts/rans_warp_emu.cpp 2>$T/emu.err; then
@@ -138,6 +139,15 @@ for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profi
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/ra.err | tr '\n\t' '  ')"; fi; done
 ok=0; for k in dna txt dna-gpu txt-gpu; do env -i PATH="$PATH" $T/axdec $T/ra/ra_$k.aet $T/ra/ra_$k.out >/dev/null 2>&1 && cmp -s $T/ra/ra_$k.out $T/ra/ra_$k.raw && ok=$((ok+1)); done
 [ $ok = 4 ] && r=pass || r=fail; printf 'head_ra_c99\t%s\tC99 axdec (XXH3 checked) restores %d/4 aceapex_compress_ra and _ra_gpu archives (DNA, text, 64 KiB blocks) byte for byte\n' "$r" $ok
+# head_bsum_roundtrip, head_bsum_reject (+ 2 controls), the same for C99: the block digest trailer of --ra / --ra-gpu archives (BLOCKSUM-1,
+# FORMAT_ACEPX2 5.1; verify/repro/bsum/bsum_test.cpp). The C99 run reads the archives the C++ run wrote
+mkdir -p $T/bsum
+for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL"; do case "$v" in "") n="head_bsum_roundtrip head_bsum_reject";; *DIGEST) n=head_bsum_reject_control;; *) n=head_bsum_seal_control;; esac
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/bs_t verify/repro/bsum/bsum_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/bs.err; then timeout 600 $T/bs_t $T/bsum 2>/dev/null || true
+  else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; done; fi; done
+for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL"; do case "$v" in "") n="head_bsum_roundtrip_c99 head_bsum_reject_c99";; *DIGEST) n=head_bsum_reject_c99_control;; *) n=head_bsum_seal_c99_control;; esac
+  if ${CC:-gcc} -std=c99 -O2 $v -Ic -c c/aceapex_decode.c -o $T/bs_d.o 2>$T/bs.err && ${CXX:-g++} -std=c++17 -O2 $v -DBS_C99 -Ic -o $T/bs_c verify/repro/bsum/bsum_test.cpp $T/bs_d.o -lzstd 2>>$T/bs.err; then timeout 600 $T/bs_c $T/bsum 2>/dev/null || true
+  else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; done; fi; done
 # head_zstd_checksum (+ control): the writer's zstd frames carry their content checksum - a damaged literal/offset frame is refused
 # by aceapex_decompress without XXH3, levels 11-14, text and DNA (2.10, ZCHKD-210); control = the 2.9 frames, silent damage
 for v in "" "-DAX_ZSTD_NO_CHECKSUM"; do n=head_zstd_checksum; [ -n "$v" ] && n=head_zstd_checksum_control

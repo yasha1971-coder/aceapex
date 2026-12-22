@@ -91,7 +91,8 @@ static int64_t ax_compress_impl(
 
     size_t total=sizeof(hdr)+nb*sizeof(BlockOffsets)
                  +zls+zos+zns+zcs;
-    if (total>dst_capacity) return ACEAPEX_ERR_BUFFER;
+    const size_t tr = g_ra ? (size_t)axbs_size(nb) : 0;   // --ra, --ra-gpu: the block digest trailer (BLOCKSUM-1)
+    if (total>dst_capacity || tr>dst_capacity-total) return ACEAPEX_ERR_BUFFER;
 
     uint8_t* p=(uint8_t*)dst;
     memcpy(p,&hdr,sizeof(hdr)); p+=sizeof(hdr);
@@ -101,7 +102,8 @@ static int64_t ax_compress_impl(
     memcpy(p,zo,zos);p+=zos;
     memcpy(p,zn,zns);p+=zns;
     memcpy(p,zc,zcs);
-    return (int64_t)total;
+    if (tr) axbs_write(p+zcs, (const uint8_t*)&hdr, (const uint8_t*)src, src_size, hdr.block_size, hdr.num_blocks);
+    return (int64_t)(total+tr);
 }
 
 // Header validation + entropy phase shared by aceapex_decompress_mt and
@@ -390,6 +392,16 @@ static bool ax_span_ok(const BlockOffsets* t, size_t b0, size_t b1, size_t nb, c
     return true;
 }
 
+// BLOCKSUM-1 (FORMAT_ACEPX2 5.1): the block digest trailer behind the command stream. end is inside the archive (ax_header_ok).
+// AXBS_NO_DIGEST: negative control of head_bsum_reject only (the digests are not compared).
+static inline int ax_bsum_of(const uint8_t* a, size_t n, const uint8_t* end, uint32_t nb, const uint8_t** dig) { return axbs_find(a, n, (size_t)(end - a), nb, dig); }
+static inline bool ax_bsum_ok(const uint8_t* dig, size_t b, const uint8_t* p, size_t n) {
+#ifndef AXBS_NO_DIGEST
+    return !dig || ax_xxh3_64(p, n) == axbs_digest(dig, b);
+#else
+    (void)dig; (void)b; (void)p; (void)n; return true;
+#endif
+}
 static int64_t ax_decompress_region_impl(
     const void* src, size_t src_size,
     void*       dst, size_t dst_capacity,
@@ -445,6 +457,10 @@ static int64_t ax_decompress_region_impl(
     const uint8_t* zcmd = zlen + hdr.zlen_sz;
     AxSizes S; if (!ax_stream_sizes(hdr, zlit, zoff, zlen, zcmd, S)) return ACEAPEX_ERR_DATA;
 
+    // BLOCKSUM-1 (FORMAT_ACEPX2 5.1): with a valid trailer every decoded block is checked before a byte is handed out; a damaged one is an error
+    const uint8_t* dig; const int bsum = ax_bsum_of((const uint8_t*)src, src_size, zcmd + hdr.zcmd_sz, hdr.num_blocks, &dig);
+    if (bsum == AXBS_DAMAGED) return ACEAPEX_ERR_DATA;
+
     size_t b0 = (size_t)(offset / hdr.block_size);
     size_t b1 = (size_t)((offset + length - 1) / hdr.block_size);
     if (b1 >= hdr.num_blocks) return ACEAPEX_ERR_DATA;
@@ -475,7 +491,8 @@ static int64_t ax_decompress_region_impl(
         const size_t bsize = (size_t)std::min<uint64_t>((uint64_t)hdr.orig_size - bstart, (uint64_t)hdr.block_size);
         if (!decompress_streams(span + (size_t)(bstart - span_start), bsize,
             lit + (bo.lit_off-wl), bo.lit_sz, off + (bo.off_off-wo), bo.off_sz,
-            len + (bo.len_off-wn), bo.len_sz, cmd + (bo.cmd_off-wc), bo.cmd_sz)) {   // a short block: no output (SEC-DEC-2)
+            len + (bo.len_off-wn), bo.len_sz, cmd + (bo.cmd_off-wc), bo.cmd_sz)
+            || !ax_bsum_ok(dig, b, span + (size_t)(bstart - span_start), bsize)) {   // a short block (SEC-DEC-2) or a digest that differs: no output
             free(lit); free(off); free(len); free(cmd); free(span); return ACEAPEX_ERR_DATA; }
     }
     memcpy(dst, span + (size_t)(offset - span_start), (size_t)length);
@@ -508,6 +525,7 @@ struct BatchTask {
     const BlockOffsets* boffs;
     const uint8_t      *zlit, *zoff, *zlen, *zcmd;
     const AxSizes*      S;     // decoded stream sizes, checked (2.6.4)
+    const uint8_t*      dig;   // the block digests of a valid trailer, or nullptr (BLOCKSUM-1)
     RangeWork*          w;
     Group*              g;
     size_t              ng;
@@ -560,7 +578,8 @@ void* batch_worker(void* arg) {
             const size_t bsz=(size_t)std::min<uint64_t>((uint64_t)h.orig_size-bs,(uint64_t)h.block_size);
             if(!decompress_streams(span+(size_t)(bs-span_start),bsz,
                 lit+(bo.lit_off-wl),bo.lit_sz, off+(bo.off_off-wo),bo.off_sz,
-                len+(bo.len_off-wn),bo.len_sz, cmd+(bo.cmd_off-wc),bo.cmd_sz)) short_block=true;
+                len+(bo.len_off-wn),bo.len_sz, cmd+(bo.cmd_off-wc),bo.cmd_sz)
+                || !ax_bsum_ok(t->dig,b,span+(size_t)(bs-span_start),bsz)) short_block=true;
         }
         if(short_block){                                         // the group's requests fail; others go on (SEC-DEC-2)
             free(lit);free(off);free(len);free(cmd);free(span);
@@ -609,6 +628,7 @@ static int64_t ax_decompress_ranges_impl(
     const uint8_t* zlen=zoff+hdr.zoff_sz;
     const uint8_t* zcmd=zlen+hdr.zlen_sz;
     AxSizes S; if (!ax_stream_sizes(hdr, zlit, zoff, zlen, zcmd, S)) return ACEAPEX_ERR_DATA;
+    const uint8_t* dig; if (ax_bsum_of((const uint8_t*)src, src_size, zcmd + hdr.zcmd_sz, hdr.num_blocks, &dig) == AXBS_DAMAGED) return ACEAPEX_ERR_DATA;   // BLOCKSUM-1
 
     // Проверяем каждый запрос отдельно: плохой диапазон не должен ронять батч.
     std::vector<RangeWork> w; w.reserve(count);
@@ -644,7 +664,7 @@ static int64_t ax_decompress_ranges_impl(
         i=j;
     }
 
-    BatchTask t{(const uint8_t*)src,&hdr,boffs,zlit,zoff,zlen,zcmd,&S,
+    BatchTask t{(const uint8_t*)src,&hdr,boffs,zlit,zoff,zlen,zcmd,&S,dig,
                 w.data(),groups.data(),groups.size(),{0},{0}};
     // Порог: поднимать восемь потоков ради сотни запросов дороже, чем выполнить их
     // последовательно. Замер: при N=100 батч был вдвое медленнее цикла.
