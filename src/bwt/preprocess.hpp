@@ -9,7 +9,7 @@ namespace crown2h23 {
 
 using Bytes = std::vector<uint8_t>;
 enum class Filter : uint32_t { Plain = 0, E8E9 = 1, Dictionary = 2 };
-inline constexpr uint32_t PreprocessBound = uint32_t{1} << 24;
+inline constexpr uint32_t PreprocessBound = uint32_t{1} << 27;   // aceapex BWT-TAR-1: 2^27 (was 2^24)
 
 // Adapted from MIT xqbpb/fast evolve_fast.cpp at the commit recorded in
 // PREPROCESS_SOURCES.md. Three exclusive candidates, not combined filters.

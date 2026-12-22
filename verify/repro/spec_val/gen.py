@@ -2,7 +2,9 @@
 """gen.py - the archives of verify/repro/spec_val (2.6.7, SPEC-VAL-1): one archive per reader rule made one rule in 2.6.7
 (FORMAT_ACEPX2 8). Each breaks exactly that rule and is otherwise an archive the decoders of 2.6.6 accepted (the negative
 controls of the tests decode it).
-  empty_v7.aet        verify/fixtures/empty.aet with version 7 (D1: the C++ in-memory paths returned 0 for any version)
+  empty_v7.aet        verify/fixtures/empty.aet with version 7 (D1: the C++ in-memory paths returned 0 for any version); kept, no
+                      longer in the claim: version 7 is the BWT profile along tar records since BWT-TAR-1 (FORMAT_BWT 6)
+  empty_v99.aet       the same with version 99 - the D1 case of the claim since BWT-TAR-1 (an unknown version)
   empty_bs128m.aet    the same with block_size 128 MiB (D2)
   lit_ch32k.aet       text_767B, chunked literal CH 65536 -> 32768 (D7: CH >= 65536; NW stays 1)
   lit_ch65636.aet     text_767B, CH -> 65636, not a multiple of 4096 (D6)
@@ -27,6 +29,7 @@ def lit(b):                                             # start of the literal s
 
 e = rd("verify/fixtures/empty.aet"); assert u32(e, 24) == 0
 c = bytearray(e); struct.pack_into("<I", c, 8, 7); put("empty_v7", c)
+c = bytearray(e); struct.pack_into("<I", c, 8, 99); put("empty_v99", c)   # BWT-TAR-1: version 7 is now read by the BWT path
 c = bytearray(e); struct.pack_into("<I", c, 20, 128 << 20); put("empty_bs128m", c)
 
 t = rd("verify/fixtures/conf/text_767B.aet"); L, zl = lit(t)

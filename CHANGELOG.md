@@ -4,6 +4,45 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- **Fixed, C99 decoder, `aceapex_decompress_ranges` (affects 2.1.0 to 2.11.0): on a damaged archive one range could return
+  success with other bytes.** After a block failed to decode, a later range of the same call that lies wholly in the block
+  before it was served from the buffer the failed decode had overwritten. The failing range itself was reported and the call
+  returned fewer ranges than asked. Intact archives are not affected; neither are the C++ library and CLI, the GPU library, the
+  persistent handle (`aceapex_dec_ranges`), the Python package (it uses the handle), `aceapex_decompress_region` and whole
+  decodes. Claim `head_c99_ranges_stale` (+ control), inputs `verify/repro/c99_ranges_stale/`.
+- **Level 26: the fast profile with absolute-source commands and an XXH3-64 per block, header version 8 (FASTP7-EMBED-1,
+  `docs/FORMAT_FAST.md` 7).** Level 9's parse recoded: a command stores the match source as an
+  offset in the block, matches of the common command are at most 32 bytes, long runs of copies are one command, far short
+  matches are dropped under a cap - the archive is never larger than the level-9 archive plus 8 bytes per block. Origin:
+  HW's research prototype "fast 9 with the cap" (HW-MISA-WIN-1), measured on ARM in ACEAPEX-MISAWIN-ARM-1.
+  - Bytes of levels 0-25, `--ra`, `--ra-gpu` and `--profile fastq`: unchanged. The bytes of level 26 do not depend on the
+    number of threads.
+  - Integrity: every block carries the XXH3-64 of its original bytes. `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3`,
+    the stream decoder with `ACEAPEX_STREAM_VERIFY`, `aceapex d`, `axdec` and - new for a region - `aceapex_decompress_region`
+    and `aceapex_decompress_ranges` check the blocks they decode; `aceapex_decompress` / `_mt` do not hash, as for every
+    version.
+  - Readers: the C++ library and CLI, the C99 decoder (`axdec`, the Python package). The GPU library refuses version 8
+    (`ACEAPEX_GPU_E_ARCHIVE`); releases up to 2.11 refuse it with an error code.
+  - Open debt: the encoder is level 9's optimal parse plus a recoding pass, about 1 MB/s per core.
+  - Claims `head_fast8_roundtrip`, `head_fast8_reject` (+ control), `head_fast8_fixture`, `head_fast8_c99` (+ 2 controls),
+    `head_fast8_cli` (+ control), `head_fast8_python`, `head_fast8_gpu_reject`, `head_fast8_copy256` (the 32-byte copies of
+    the AVX2 clone are 256-bit moves), `head_fast8_fuzz` (the block decoder against a
+    byte-by-byte model of the specification under ASan/UBSan, two negative controls); level 26 in api_fuzz and in the
+    ClusterFuzzLite seeds; regression inputs `verify/repro/fast8/`.
+- **Level 22 (BWT profile): blocks along the records of a tar (BWT-TAR-1, header version 7, `docs/FORMAT_BWT.md` §6).** For a
+  tar archive level 22 cuts its blocks only at the ends of tar records - a record of 8 MiB or more gets its own block, smaller
+  records are grouped to at least 8 MiB, blocks up to 64 MiB - and writes header version 7 (a second table of block lengths).
+  Every other input is version 5, the same bytes as 2.11.0; levels other than 22 unchanged.
+  - Price: a version-7 block of up to 64 MiB needs up to about 640 MiB per decoding thread (explicit limit
+    `ACEAPEX_BWT7_MEM_LIMIT`; `ACEAPEX_BWT7_TOTAL_MEM` = 2 GiB bounds the threads that decode at once). Releases up to 2.11 refuse
+    version 7; the C99 decoder, Python and the GPU library refuse it.
+  - Block method 2 (CLD2, FORMAT_BWT 6.5): in version 7 a block may be a match-coder record instead of the BWT frame - DENSE-L's
+    parse with predicted literals (port of HW-CROWN-LAB-1's prototype); the encoder takes it when it is at most 1 % larger than the
+    BWT frame, after a probe on three 512 KiB slices (CLD2 coded in full only if its sample is <= 110 % of the BWT sample). Its decoder writes into the output and needs 5 x (block, at most 16 MiB) + 1 MiB.
+  - Numbers: see the PR (silesia.tar, the machine of the measurement named there).
+
 ## v2.11.0 — 2026-12-20
 
 The FASTQ record-block profile, header version 6.
