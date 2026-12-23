@@ -180,7 +180,7 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
 // three slices of PROBE_SLICE bytes (start, middle, end) are coded both ways and CLD2 is coded in full only when its sample is at most
 // PROBE_PCT % of the BWT sample (100 since BWT161-PROBE-1: CLD2 in full when its sample is not larger; 95 in BWTENC-2 lost CLD2 on programs, 110 before) - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
 // off (never), force (always, when CLD2 codes), noprobe (no probe).
-constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 100;   // BWT161-PROBE-1: CLD2 in full when its sample is not larger than the BWT sample (95 in #161 lost CLD2 on programs: elf / armhf samples 96.9 / 97.9 %)
+constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 102;   // BWT161-PROBE-1 (variant 102 for the robot measurement): CLD2 in full when its sample is at most 102 % of the BWT sample (95 in #161 lost CLD2 on programs: elf / armhf samples 96.9 / 97.9 %)
 inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit = mem_limit(), bool cld = false);
 inline bool cld_wins(const uint8_t* src, size_t n, size_t bwt_rec, std::vector<uint8_t>& rec, bool force) {
 #ifdef AX_BWT
