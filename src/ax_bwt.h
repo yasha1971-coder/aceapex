@@ -13,6 +13,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <new>
 #include <string>
@@ -178,22 +179,39 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
 // FORMAT_BWT 6.5, the encoder's choice of method 2 (version 7 only; not a reader rule): CLD2 replaces the block's record when
 // 100 x (1 + its record) <= 101 x the record of method 0 / 1 (HW-CROWN-LAB-1's local rule). A block above PROBE_MIN is first probed:
 // three slices of PROBE_SLICE bytes (start, middle, end) are coded both ways and CLD2 is coded in full only when its sample is at most
-// PROBE_PCT % of the BWT sample (95 since BWTENC-2, 110 before: the samples of the blocks CLD2 wins are <= 93.7 % on silesia, DEV-2 and HOLD-2) - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
+// PROBE_LOW % of the BWT sample - or, between PROBE_LOW and PROBE_HIGH %, if a second sample of 8 slices is at most PROBE2_PCT % (BWT161-PROBE-2) - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
 // off (never), force (always, when CLD2 codes), noprobe (no probe).
-constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 95;   // BWTENC-2 (b): 95 (was 110): the winners' samples <= 93.7 % (silesia, DEV-2, HOLD-2)
+// BWT161-PROBE-2: a two-stage probe. The first sample (3 slices) decides alone outside (PROBE_LOW, PROBE_HIGH]: at most PROBE_LOW %
+// -> CLD2 in full, above PROBE_HIGH % -> no CLD2. Inside, a second sample of 8 slices spread evenly over the block decides: CLD2 in full
+// when it is at most PROBE2_PCT % of the BWT sample (by the meaning of the probe: not larger on the larger sample; fixed before the
+// measurement). 95 alone (BWTENC-2) lost CLD2 on programs (elf / armhf / windows samples 96.9 / 97.9 / 100-102 %); 100 or 102 alone
+// coded CLD2 in full on blocks it then lost, C on EPYC 9V74 1.64 (BWT161-PROBE-1).
+constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_LOW = 95, PROBE_HIGH = 102, PROBE2_PCT = 100;
 inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit = mem_limit(), bool cld = false);
 inline bool cld_wins(const uint8_t* src, size_t n, size_t bwt_rec, std::vector<uint8_t>& rec, bool force) {
 #ifdef AX_BWT
     const char* m = ax_getenv("ACEAPEX_BWT7_CLD");
     if (m && !strcmp(m, "off")) return false;
-    if (!(m && !strcmp(m, "noprobe")) && !force && n > PROBE_MIN) {
-        std::vector<uint8_t> smp; smp.reserve(3 * PROBE_SLICE);
-        for (int k = 0; k < 3; k++) { const size_t o = k == 0 ? 0 : k == 1 ? (n - PROBE_SLICE) / 2 : n - PROBE_SLICE; smp.insert(smp.end(), src + o, src + o + PROBE_SLICE); }
-        std::vector<uint8_t> sb, sc; uint64_t sn = 0;
-        if (enc_block(smp.data(), smp.size(), sb, sn, limit_probe(), false) != 0 || !axcl::encode(smp.data(), smp.size(), sc)) return false;
-        if (100 * (1 + sc.size()) > PROBE_PCT * sb.size()) return false;
+    const bool noprobe = m && !strcmp(m, "noprobe"), plog = ax_getenv("ACEAPEX_BWT7_PROBELOG") != nullptr;   // tuning builds only
+    if ((!noprobe || plog) && !force && n > PROBE_MIN) {
+        // k slices of PROBE_SLICE bytes: 3 = start, middle, end (the first stage, as before); 8 = spread evenly (the second stage)
+        auto sample = [&](int k, uint64_t& bz, uint64_t& cz) {
+            std::vector<uint8_t> smp; smp.reserve((size_t)k * PROBE_SLICE);
+            for (int i = 0; i < k; i++) { const size_t o = k == 3 ? (i == 0 ? 0 : i == 1 ? (n - PROBE_SLICE) / 2 : n - PROBE_SLICE) : (size_t)((uint64_t)(n - PROBE_SLICE) * (uint64_t)i / (uint64_t)(k - 1));
+                smp.insert(smp.end(), src + o, src + o + PROBE_SLICE); }
+            std::vector<uint8_t> sb, sc; uint64_t sn = 0;
+            if (enc_block(smp.data(), smp.size(), sb, sn, limit_probe(), false) != 0 || !axcl::encode(smp.data(), smp.size(), sc)) return false;
+            bz = sb.size(); cz = sc.size(); return true; };
+        uint64_t b1 = 0, c1 = 0, b2 = 0, c2 = 0;
+        if (!sample(3, b1, c1)) return false;
+        const bool low = 100 * (1 + c1) <= PROBE_LOW * b1, high = 100 * (1 + c1) > PROBE_HIGH * b1, second = !low && !high;
+        if ((second || plog) && !sample(8, b2, c2)) return false;
+        const bool full = low || (second && 100 * (1 + c2) <= PROBE2_PCT * b2);
+        if (plog) fprintf(stderr, "PROBE n=%zu p1=%.2f p2=%.2f stage=%d decision=%d\n", n, 100.0 * (1 + c1) / b1, 100.0 * (1 + c2) / b2, second ? 2 : 1, (int)full);
+        if (!noprobe && !full) return false;
     }
     if (!axcl::encode(src, n, rec)) return false;
+    if (plog) fprintf(stderr, "FULL n=%zu rec=%zu bwt=%zu win=%d\n", n, rec.size(), bwt_rec, (int)(100 * (1 + rec.size()) <= 101 * bwt_rec));
     return force || 100 * (1 + rec.size()) <= 101 * bwt_rec;
 #else
     (void)src; (void)n; (void)bwt_rec; (void)rec; (void)force; return false;
