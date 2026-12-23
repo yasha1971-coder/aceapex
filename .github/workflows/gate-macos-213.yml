@@ -6,7 +6,7 @@ on: push
 permissions:
   contents: read
 env:
-  CAND: "c89b1a690a640e94454c9cc2c8a709c155fcee6f"
+  CAND: "74fd7033dc7585181d5142bfa077b2ff22d06fb2"
   SIL_SHA: "a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2"
 jobs:
   mac:
@@ -16,7 +16,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with: {path: gate}
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with: {ref: "c89b1a690a640e94454c9cc2c8a709c155fcee6f", path: src}
+      with: {ref: "74fd7033dc7585181d5142bfa077b2ff22d06fb2", path: src}
     - name: build
       run: |
         brew install zstd pkg-config >/dev/null 2>&1 || true
