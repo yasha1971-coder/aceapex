@@ -5,6 +5,7 @@
 // (every position), optionally the two suffix-order neighbours (sa=1) instead of chains of depth 64. Segments of 64 KiB.
 #pragma once
 #if defined(__x86_64__)
+#include <immintrin.h>
 #include <x86intrin.h>
 #else
 static inline unsigned long long __rdtsc() { return 0; }   // phase shares are printed on x86 only
@@ -16,6 +17,68 @@ struct Q { uint32_t sa = 0, nice = 96, tp = 0, b1 = 17, w1 = 4, b2 = 17, w2 = 2,
 constexpr uint32_t SEG = 1u << 16; static uint64_t TSA = 0, TFI = 0, TDP = 0, TEM = 0;
 inline int32_t bits16(uint64_t part, uint64_t tot) {   // -16*log2(part/tot), 16..176
     const double x = -16.0 * __builtin_log2((double)(part + 0.5) / (double)(tot + 1)); return x < 16 ? 16 : x > 176 ? 176 : (int32_t)(x + 0.5); }
+#if defined(__AVX2__)
+constexpr uint32_t VL = 32;
+inline uint32_t vlen(const uint8_t* a, const uint8_t* b) { const uint32_t m = ~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i*)a), _mm256_loadu_si256((const __m256i*)b))); return m ? (uint32_t)__builtin_ctz(m) : 32; }
+#elif defined(__aarch64__)
+constexpr uint32_t VL = 16;
+inline uint32_t vlen(const uint8_t* a, const uint8_t* b) { const uint64_t m = ~vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(vceqq_u8(vld1q_u8(a), vld1q_u8(b))), 4)), 0); return m ? (uint32_t)__builtin_ctzll(m) >> 2 : 16; }
+#else
+constexpr uint32_t VL = 8;
+inline uint32_t vlen(const uint8_t* a, const uint8_t* b) { const uint64_t x = ld64(a) ^ ld64(b); return x ? (uint32_t)__builtin_ctzll(x) >> 3 : 8; }
+#endif
+// one segment's candidates: the longest match per distance class (S, N, F) of every position. In its own function: the loop needs the registers.
+struct Fnd { const uint8_t* B; uint32_t* T1; uint32_t* T2; const int32_t* A; uint64_t K1, K2; uint32_t W1, W2, S1, S2, nice; };
+__attribute__((noinline)) static void find_seg(const Fnd& f, uint32_t c0, uint32_t m, uint16_t* const l0, uint16_t* const l1, uint16_t* const l2, uint32_t* const d0, uint32_t* const d1, uint32_t* const d2) {
+    const uint8_t* const B = f.B; const uint64_t K1 = f.K1, K2 = f.K2; const uint32_t W1 = f.W1, W2 = f.W2, S1 = f.S1, S2 = f.S2; uint32_t skip_to = 0; uint32_t pc[4] = {~0u, ~0u, ~0u, ~0u}, pl[4] = {0, 0, 0, 0};   // the last position's candidate of each source and its match length (0 = unknown)
+    for (uint32_t i = 0; i < m; i++) { const uint32_t p = c0 + i; const uint64_t v = ld64(B + p); uint32_t bl[4] = {0, 0, 0, 0}, bd[4] = {0, 0, 0, 0};
+        uint32_t* const r = f.T1 + (size_t)W1 * ((v * K1) >> S1); uint32_t* const z = W2 ? f.T2 + (size_t)W2 * ((v * K2) >> S2) : nullptr;
+        if (i >= skip_to) { const uint32_t cap = std::min<uint32_t>(MM, m - i);
+            auto tryc = [&](uint32_t c, uint32_t q) __attribute__((always_inline)) { uint32_t d = p - c; if (c == pc[q] + 1 && pl[q] > 1 && d >= MIND) {   // the same distance as at p - 1: the match is one shorter, nothing to read
+                    const uint32_t l = pl[q] - 1, k = (d > MIND + 255) + (d > MIND + 65535); pc[q] = c; pl[q] = l; if (l >= 4 && l > bl[k]) { bl[k] = l; bd[k] = d; } return; }
+                pc[q] = c; pl[q] = 0; if (__builtin_expect(d < MIND, 0)) { if (!d) return; d *= (MIND + d - 1) / d; if (d > p) return; }
+                const uint8_t* const s = B + p - d; const uint32_t k = (d > MIND + 255) + (d > MIND + 65535); uint32_t l = vlen(B + p, s); if (l == VL && cap > VL) l += mlenf(B + p + VL, s + VL, cap - VL);
+                pl[q] = l < cap && s == B + c ? l : 0; l = std::min(l, cap); const bool g = (l > bl[k]) & (l >= 4); bl[k] = g ? l : bl[k]; bd[k] = g ? d : bd[k]; };
+            for (uint32_t x = 0; x < W1; x++) if (r[x] != 0xFFFFFFFFu) tryc(r[x], x & 1);
+            for (uint32_t x = 0; x < W2; x++) if (z[x] != 0xFFFFFFFFu) tryc(z[x], x & 1);
+            if (f.A) { const int32_t* const a = f.A + 2 * (size_t)p; __builtin_prefetch(B + (uint32_t)a[48]); __builtin_prefetch(B + (uint32_t)a[49]); if (a[0] >= 0) tryc((uint32_t)a[0], 2); if (a[1] >= 0) tryc((uint32_t)a[1], 3); }
+            const uint32_t bm = std::max(bl[0], std::max(bl[1], bl[2])); if (bm >= f.nice) { skip_to = i + bm - 1; pl[0] = pl[1] = pl[2] = pl[3] = 0; } }
+        if (W1 == 2) r[1] = r[0]; else for (uint32_t x = W1; --x > 0;) r[x] = r[x - 1];
+        r[0] = p; if (W2) { for (uint32_t x = W2; --x > 0;) z[x] = z[x - 1]; z[0] = p; }
+        l0[i] = (uint16_t)bl[0]; l1[i] = (uint16_t)bl[1]; l2[i] = (uint16_t)bl[2]; d0[i] = bd[0]; d1[i] = bd[1]; d2[i] = bd[2]; } }
+// the same for the suffix-neighbour setting (W2 = 0, W1 = 1 or 2 fixed at compile time): the same candidates in the same order, the same result
+template <uint32_t W> __attribute__((noinline)) static void find_sa(const Fnd& f, uint32_t c0, uint32_t m, uint16_t* const l0, uint16_t* const l1, uint16_t* const l2, uint32_t* const d0, uint32_t* const d1, uint32_t* const d2) {
+    const uint8_t* const B = f.B + c0; const uint64_t K1 = f.K1; const uint32_t S1 = f.S1; uint32_t* const T1 = f.T1; const int32_t* const A = f.A + 2 * (size_t)c0; uint32_t i = 0, dp[2] = {0, 0}, lp[2] = {0, 0};
+    while (i < m) { const uint32_t p = c0 + i, cap = std::min<uint32_t>(MM, m - i); const uint8_t* const P = B + i; uint32_t* const r = T1 + (size_t)W * ((ld64(P) * K1) >> S1);
+        uint32_t L[3] = {0, 0, 0}, D[3] = {0, 0, 0};
+        auto lift = [&](uint32_t d) { return d == 0 ? 0u : d * ((MIND + d - 1) / d); };
+        auto cmp = [&](uint32_t d) __attribute__((always_inline)) { const uint8_t* const s = P - d; uint32_t l = vlen(P, s); if (__builtin_expect(l == VL, 0) && cap > VL) l += mlenf(P + VL, s + VL, cap - VL); return l; };
+        auto put = [&](uint32_t l, uint32_t d) __attribute__((always_inline)) { const uint32_t k = (d > MIND + 255) + (d > MIND + 65535), o = L[k], q = D[k]; l = std::min(l, cap); const bool g = (l > o) & (l >= 4); L[k] = g ? l : o; D[k] = g ? d : q; };
+        for (uint32_t x = 0; x < W; x++) if (r[x] != 0xFFFFFFFFu) { uint32_t d = p - r[x]; if (__builtin_expect(d < MIND, 0)) { d = lift(d); if (!d || d > p) continue; } put(cmp(d), d); }
+        __builtin_prefetch(f.B + (uint32_t)A[2 * i + 48]); __builtin_prefetch(f.B + (uint32_t)A[2 * i + 49]);
+        for (uint32_t x = 0; x < 2; x++) { const int32_t c = A[2 * i + x]; if (c < 0) { lp[x] = 0; continue; } uint32_t d = p - (uint32_t)c, l;
+            if (d == dp[x] && lp[x] > 1) l = lp[x] - 1; else { const uint32_t raw = d; dp[x] = d; if (__builtin_expect(d < MIND, 0)) { d = lift(d); if (d > p) { lp[x] = 0; continue; } } l = cmp(d); if (l >= cap || raw != d) { lp[x] = 0; put(l, d); continue; } }
+            lp[x] = l; put(l, d); }
+        if (W == 2) r[1] = r[0]; r[0] = p;
+        l0[i] = (uint16_t)L[0]; l1[i] = (uint16_t)L[1]; l2[i] = (uint16_t)L[2]; d0[i] = D[0]; d1[i] = D[1]; d2[i] = D[2]; i++;
+        const uint32_t bm = std::max(L[0], std::max(L[1], L[2]));
+        if (__builtin_expect(bm >= f.nice, 0)) { for (const uint32_t e = std::min(m, i + bm - 2); i < e; i++) { uint32_t* const q = T1 + (size_t)W * ((ld64(B + i) * K1) >> S1); if (W == 2) q[1] = q[0]; q[0] = c0 + i; l0[i] = l1[i] = l2[i] = 0; } lp[0] = lp[1] = 0; } } }
+// one segment's parse. Node i: C cost, R the repeat distance there (after a match: its distance), I = length | kind << 16 | literal run << 20
+typedef int32_t v8i __attribute__((vector_size(32))); typedef int16_t v8s __attribute__((vector_size(16)));
+struct Dp { const uint8_t* B; const Cov* cv; const int32_t* lc; const int32_t* ob; const int32_t* hi2; const int32_t* lr; int32_t tb, tp; uint32_t nice; const uint8_t* NT; };
+__attribute__((noinline)) static void dp_seg(const Dp& q, uint32_t c0, uint32_t m, int32_t* const C, uint32_t* const R, uint32_t* const I, const uint16_t* const len[3], const uint32_t* const dst[3]) {
+    const uint8_t* const B = q.B; const int32_t* const lc = q.lc; const int32_t* const lr = q.lr; const int16_t* const TC[4] = {q.cv->tc[KR].data(), q.cv->tc[KS].data(), q.cv->tc[KN].data(), q.cv->tc[KF].data()};
+    for (uint32_t i = 0; i < m; i++) { const int32_t c = C[i]; const uint32_t u = I[i] >> 20, r = R[i], p = c0 + i;
+        { const uint32_t u2 = u + (u < 63); const int32_t v = c + lc[B[p]] + lr[u2] - lr[u]; if (v < C[i + 1]) { C[i + 1] = v; R[i + 1] = r; I[i + 1] = 1 | (uint32_t)KL << 16 | u2 << 20; } }
+        const uint32_t row = std::min(u, LM) * 128; const int32_t cb = c - lr[u] + q.tp;
+        auto one = [&](uint32_t L, int32_t v, uint32_t k, uint32_t d) { if (v < C[i + L]) { C[i + L] = v; R[i + L] = d; I[i + L] = L | k << 16; } };
+        auto many = [&](uint32_t lo, uint32_t M, int32_t o, const int16_t* y, uint32_t k, uint32_t d) __attribute__((always_inline)) {   // lengths lo..M (<= 96), 8 at a time; the last group by its mask
+            const v8i seq = {0, 1, 2, 3, 4, 5, 6, 7}; const v8i vd = seq * 0 + (int32_t)d;
+            for (uint32_t L = lo; L <= M; L += 8) { v8s y8; memcpy(&y8, y + L, 16); v8i cc, rr, ii; memcpy(&cc, C + i + L, 32); const v8i v = __builtin_convertvector(y8, v8i) + o, Ls = seq + (int32_t)L; const v8i g = (v < cc) & (Ls <= (int32_t)M);
+                memcpy(&rr, R + i + L, 32); memcpy(&ii, I + i + L, 32); cc = (cc & ~g) | (v & g); rr = (rr & ~g) | (vd & g); ii = (ii & ~g) | ((Ls | (int32_t)(k << 16)) & g); memcpy(C + i + L, &cc, 32); memcpy(R + i + L, &rr, 32); memcpy(I + i + L, &ii, 32); } };
+        if (r && u && r <= p && B[p] == B[p - r] && B[p + 1] == B[p + 1 - r]) { const uint32_t M = mlenf(B + p, B + p - r, std::min<uint32_t>(MM, m - i)); if (M > 96) one(M, cb + q.tb * q.NT[M], KR, r); else if (M >= 2) many(2, M, cb, TC[0] + row, KR, r); }
+        uint32_t lo = 4; for (uint32_t k = 0; k < 3; k++) { const uint32_t M = len[k][i]; if (M < lo) continue; const uint32_t d = dst[k][i]; const int32_t o = cb + q.ob[KS + k] + (k == 2 ? q.hi2[(uint8_t)((d - MIND) >> 16)] : 0);
+            if (M >= q.nice || M > 96) one(M, o + q.tb * q.NT[M], KS + k, d); else many(lo, M, o, TC[1 + k] + row, KS + k, d); lo = M + 1; } } }
 inline bool encode_opt(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out, uint64_t& need, const Q& q, Tabs& T, uint64_t* ntok = nullptr, uint64_t* nlit = nullptr) {
     const Cov& CV = axdf::cover(); std::vector<uint8_t> b(src, src + n), fl;
     for (uint32_t o = 0; o < n || (n == 0 && o == 0); o += CHUNK) { const uint32_t k = std::min(n - o, CHUNK); const uint8_t f = n ? probe(b.data() + o, k) : 0; fl.push_back(f);
@@ -46,30 +109,15 @@ inline bool encode_opt(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out
     auto emit = [&](uint32_t e, uint32_t d) { const Ent& t = TAB[e]; sc.push_back((uint8_t)e); if (t.lit) { const size_t z = sl.size(); sl.resize(z + t.lit); memcpy(sl.data() + z, B + anc, t.lit); }
         if (t.kind >= KS) { const uint32_t v = d - MIND; s0.push_back((uint8_t)v); if (t.kind >= KN) s1.push_back((uint8_t)(v >> 8)); if (t.kind == KF) s2.push_back((uint8_t)(v >> 16)); rep = d; }
         anc += t.lit + t.len; blk += t.lit + t.len; if (blk >= EBLK) flush(0); };
-    std::vector<uint16_t> len[3], fl_(SEG + 1), ru(SEG + 1); std::vector<uint32_t> dst[3], ra(SEG + 1), da(SEG + 1); std::vector<int32_t> cs(SEG + 1); std::vector<uint8_t> kd(SEG + 1); for (int k = 0; k < 3; k++) { len[k].resize(SEG); dst[k].resize(SEG); }
+    std::vector<uint16_t> len[3]; std::vector<uint32_t> dst[3], ra(SEG + 16), inf(SEG + 16); std::vector<int32_t> cs(SEG + 16); const Fnd fd_{B, T1, T2, q.sa && n > 1 ? s1a.data() : nullptr, K1, K2, W1, W2, S1, S2, q.nice}; for (int k = 0; k < 3; k++) { len[k].resize(SEG); dst[k].resize(SEG); }
     struct St { uint32_t p, d; uint16_t l; uint8_t k; }; std::vector<St> path;
     for (uint32_t c0 = 0; c0 < lim; c0 += SEG) {
-        const uint32_t m = std::min(SEG, lim - c0); uint32_t skip_to = 0; const uint64_t t1_ = __rdtsc();
-        for (uint32_t i = 0; i < m; i++) { const uint32_t p = c0 + i; const uint64_t v = ld64(B + p); const uint32_t w = (uint32_t)v; uint32_t bl[3] = {0, 0, 0}, bd[3] = {0, 0, 0};
-            uint32_t* r = T1 + (size_t)W1 * ((v * K1) >> S1); uint32_t* z = T2 + (size_t)W2 * ((v * K2) >> S2);
-            if (i >= skip_to) { const uint32_t cap = std::min<uint32_t>(MM, m - i);
-                auto tryc = [&](uint32_t c) { if (c == 0xFFFFFFFFu) return; uint32_t d = p - c; if (d < MIND) { if (!d) return; d *= (MIND + d - 1) / d; if (d > p) return; }
-                    const uint8_t* s = B + p - d; if (rd32(s) != w) return; const int k = d <= MIND + 255 ? 0 : d <= MIND + 65535 ? 1 : 2; if (bl[k] >= cap || s[bl[k]] != B[p + bl[k]]) return;
-                    const uint32_t l = mlenf(B + p, s, cap); if (l > bl[k]) { bl[k] = l; bd[k] = d; } };
-                for (uint32_t x = 0; x < W1; x++) tryc(r[x]); for (uint32_t x = 0; x < W2; x++) tryc(z[x]); if (q.sa) { const int32_t* a = s1a.data() + 2 * (size_t)p; __builtin_prefetch(B + (uint32_t)a[40]); __builtin_prefetch(B + (uint32_t)a[41]); if (a[0] >= 0) tryc((uint32_t)a[0]); if (a[1] >= 0) tryc((uint32_t)a[1]); }
-                const uint32_t bm = std::max(bl[0], std::max(bl[1], bl[2])); if (bm >= q.nice) skip_to = i + bm - 1; }
-            for (uint32_t x = W1; --x > 0;) r[x] = r[x - 1]; r[0] = p; if (W2) { for (uint32_t x = W2; --x > 0;) z[x] = z[x - 1]; z[0] = p; }
-            for (int k = 0; k < 3; k++) { len[k][i] = (uint16_t)std::min(bl[k], m - i); dst[k][i] = bd[k]; } }
-        const uint64_t t2_ = __rdtsc(); TFI += t2_ - t1_; int32_t tl[4][97]; (void)tl; for (int k = 0; k < 4; k++) for (uint32_t L = 1; L <= 96; L++) tl[k][L] = tb * NT[L] + (k == 0 && L < 4 ? 8 : 0) + (L > 12 ? 12 : 0) + (L > 24 ? 16 : 0);
-        int32_t lr[64]; lr[0] = 0; for (uint32_t x = 1; x < 64; x++) lr[x] = x <= 3 ? 10 * (int32_t)x : x < 8 ? 60 : tb; 
-        std::fill(cs.begin(), cs.begin() + m + 1, INT32_MAX / 2); cs[0] = 0; ru[0] = (uint16_t)std::min(63u, c0 - anc); ra[0] = rep; int32_t* const C = cs.data();
-        for (uint32_t i = 0; i < m; i++) { const int32_t c = C[i]; const uint32_t u = ru[i], r = ra[i], p = c0 + i;
-            { const uint32_t u2 = std::min(63u, u + 1); const int32_t v = c + lc[B[p]] + lr[u2] - lr[u]; if (v < C[i + 1]) { C[i + 1] = v; fl_[i + 1] = 1; kd[i + 1] = KL; ru[i + 1] = (uint16_t)u2; ra[i + 1] = r; } }
-            auto rx = [&](uint32_t L, int32_t v, int k, uint32_t d) { if (v < C[i + L]) { C[i + L] = v; fl_[i + L] = (uint16_t)L; kd[i + L] = (uint8_t)k; ru[i + L] = 0; ra[i + L] = d; da[i + L] = d; } };
-            if (r && u && r <= p && B[p] == B[p - r] && B[p + 1] == B[p + 1 - r]) { const uint32_t M = mlenf(B + p, B + p - r, std::min<uint32_t>(MM, m - i)); const int16_t* y = CV.tc[KR].data() + std::min(u, LM) * 128; const int32_t o = c - lr[u] + (int32_t)q.tp; if (M > 96) rx(M, o + tb * NT[M], KR, r); else for (uint32_t L = 2; L <= M; L++) rx(L, o + y[L], KR, r); }
-            uint32_t lo = 4; for (int k = 0; k < 3; k++) { const uint32_t M = len[k][i]; if (M < lo) continue; const uint32_t d = dst[k][i]; const int16_t* y = CV.tc[KS + k].data() + std::min(u, LM) * 128; const int32_t o = c - lr[u] + (int32_t)q.tp + ob[KS + k] + (k == 2 ? hi2[(uint8_t)((d - MIND) >> 16)] : 0);
-                if (M >= q.nice || M > 96) rx(M, o + tb * NT[M], KS + k, d); else for (uint32_t L = lo; L <= M; L++) rx(L, o + y[L], KS + k, d); lo = M + 1; } }
-        const uint64_t t3_ = __rdtsc(); TDP += t3_ - t2_; path.clear(); for (uint32_t i = m; i > 0;) { const uint32_t L = fl_[i]; if (kd[i] != KL) path.push_back({c0 + i - L, da[i], (uint16_t)L, kd[i]}); i -= L; }
+        const uint32_t m = std::min(SEG, lim - c0); const uint64_t t1_ = __rdtsc();
+        (fd_.A && !W2 && W1 <= 2 ? W1 == 2 ? find_sa<2> : find_sa<1> : find_seg)(fd_, c0, m, len[0].data(), len[1].data(), len[2].data(), dst[0].data(), dst[1].data(), dst[2].data());
+        const uint64_t t2_ = __rdtsc(); TFI += t2_ - t1_;         int32_t lr[64]; lr[0] = 0; for (uint32_t x = 1; x < 64; x++) lr[x] = x <= 3 ? 10 * (int32_t)x : x < 8 ? 60 : tb; 
+        std::fill(cs.begin(), cs.begin() + m + 1, INT32_MAX / 2); cs[0] = 0; ra[0] = rep; inf[0] = std::min(63u, c0 - anc) << 20;
+        { const Dp q_{B, &CV, lc, ob, hi2, lr, tb, (int32_t)q.tp, q.nice, NT.data()}; const uint16_t* const L3[3] = {len[0].data(), len[1].data(), len[2].data()}; const uint32_t* const D3[3] = {dst[0].data(), dst[1].data(), dst[2].data()}; dp_seg(q_, c0, m, cs.data(), ra.data(), inf.data(), L3, D3); }
+        const uint64_t t3_ = __rdtsc(); TDP += t3_ - t2_; path.clear(); for (uint32_t i = m; i > 0;) { const uint32_t L = inf[i] & 0xFFFF, k = (inf[i] >> 16) & 15; if (k != KL) path.push_back({c0 + i - L, ra[i], (uint16_t)L, (uint8_t)k}); i -= L; }
         for (size_t t = path.size(); t-- > 0;) { St x = path[t]; uint32_t p = x.p, l = x.l; int k = x.k; if (p < anc) continue;
             while (p - anc > LM) { uint32_t y = 128; while (y > p - anc) y >>= 1; emit(CV.kl[y], 0); }
             uint32_t ll = p - anc; if (k == KR && (x.d != rep || !ll)) k = x.d <= MIND + 255 ? KS : x.d <= MIND + 65535 ? KN : KF; if (k != KR && l < 4) continue;

@@ -14,7 +14,9 @@
 #include <utility>
 #include <vector>
 #include "libsais.h"
-#if defined(__SSSE3__)
+#if defined(__AVX__)
+#include <immintrin.h>
+#elif defined(__SSSE3__)
 #include <tmmintrin.h>
 #elif defined(__aarch64__)
 #include <arm_neon.h>
@@ -55,7 +57,11 @@ inline uint32_t get24(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1]
 inline void put24(std::vector<uint8_t>& a, uint32_t v) { a.push_back((uint8_t)v); a.push_back((uint8_t)(v >> 8)); a.push_back((uint8_t)(v >> 16)); }
 inline uint64_t ld64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }   // little-endian hosts only (the container checks)
 inline uint64_t ld64s(const uint8_t* p, const uint8_t* ae) { if (ae - p >= 8) return ld64(p); uint64_t v = 0; for (int k = 0; k < 8 && p + k < ae; ++k) v |= (uint64_t)p[k] << (8 * k); return v; }
+#if defined(__AVX__)
+inline void cp32(uint8_t* d, const uint8_t* s) { _mm256_storeu_si256((__m256i*)d, _mm256_loadu_si256((const __m256i*)s)); }   // GCC 11 and 12 split memcpy(32) in two (V3COPY-1)
+#else
 inline void cp32(uint8_t* d, const uint8_t* s) { memcpy(d, s, 32); }
+#endif
 
 // ---- filters (encoder side; the inverse is in decode) ----
 inline uint64_t log2q(uint32_t f) {   // log2(f) in 32.32 fixed point, integer arithmetic only (f >= 1)

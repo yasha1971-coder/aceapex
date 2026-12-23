@@ -23,7 +23,7 @@ jobs:
       run: |
         case "$(uname -m)" in x86_64) M=-march=haswell;; arm64) M=;; *) M=-march=armv8-a;; esac
         cc -O3 $M -Id/libsais/include -c d/libsais/src/libsais.c -o sais.o; c++ -std=c++17 -O3 $M -w -Id/src -Id/libsais/include -Id d/rbench.cpp sais.o -o rbench
-        ./rbench tb/silesia.tar 15 sa=1 w1=2 w2=0 tp=20; ./rbench tb/silesia.tar 15 sa=1 w1=1 w2=0 b1=16 tp=40
+        for i in 1 2; do ./rbench tb/silesia.tar 15 sa=1 w1=2 w2=0 tp=20 raw=40; done
     - &build
       name: build
       run: |
@@ -33,7 +33,7 @@ jobs:
       run: |
         cd tb; if [ "$(uname)" = Linux ]; then ./turbobench silesia.tar -U -V0 -eFAST -i1,3; else ./turbobench silesia.tar -U -V0; fi > fast.log 2>&1; ./turbobench silesia.tar.tbb -p4 > /dev/null 2>&1; cat silesia.tar.md; ./turbobench silesia.tar -eaceapex,13/zstd,9/misa77,11 -i1,3 2>/dev/null | tail -5
     - name: DENSE-L after
-      run: ./rbench tb/silesia.tar 15 sa=1 w1=2 w2=0 tp=20; ./rbench tb/silesia.tar 5 stock=1
+      run: for i in 1 2; do ./rbench tb/silesia.tar 15 sa=1 w1=2 w2=0 tp=20 raw=40; done; ./rbench tb/silesia.tar 15 sa=1 w1=1 w2=0 b1=14 tp=20 raw=20
   bwt:
     strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04]}}
     runs-on: ${{ matrix.os }}

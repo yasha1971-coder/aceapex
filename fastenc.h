@@ -32,7 +32,9 @@ inline const Cov& cover() {
 struct Tabs { std::vector<uint32_t> t1, t2; };
 inline uint32_t mlenf(const uint8_t* a, const uint8_t* b, uint32_t lim) { uint32_t l = 0; while (l + 8 <= lim) { const uint64_t x = ld64(a + l) ^ ld64(b + l); if (x) return l + (uint32_t)(__builtin_ctzll(x) >> 3); l += 8; }
     while (l < lim && a[l] == b[l]) ++l; return l; }
-// the same bytes as axdl::huff_enc, written with whole-word stores
+// the same bytes as axdl::huff_enc, written with whole-word stores. RAWT: a stream is kept raw when Huffman saves less than RAWT / 1024 of it -
+// the decoder copies it instead of decoding (the format allows it; the product keeps Huffman unless it is 64 bytes longer)
+static uint32_t RAWT = 0;
 inline void put_stream2(std::vector<uint8_t>& o, const std::vector<uint8_t>& sv) {
     const uint32_t n = (uint32_t)sv.size(); const uint8_t* s = sv.data(); if (!n) { o.push_back(0); put24(o, 0); return; }
     uint32_t h[4][256] = {{0}}; uint32_t i = 0; for (; i + 4 <= n; i += 4) { h[0][s[i]]++; h[1][s[i + 1]]++; h[2][s[i + 2]]++; h[3][s[i + 3]]++; } for (; i < n; i++) h[0][s[i]]++;
@@ -48,7 +50,7 @@ inline void put_stream2(std::vector<uint8_t>& o, const std::vector<uint8_t>& sv)
 #undef AXP
         if (k) *w++ = (uint8_t)acc; memset(w, 0, 8); w += 8; ss[j] = (uint32_t)(w - w0); }
     for (int j = 0; j < 3; ++j) { H[128 + 3 * j] = (uint8_t)ss[j]; H[129 + 3 * j] = (uint8_t)(ss[j] >> 8); H[130 + 3 * j] = (uint8_t)(ss[j] >> 16); }
-    uint32_t sz = (uint32_t)(w - H); uint8_t m = 1; if (sz >= n + 64) { m = 0; sz = n; memcpy(H, s, n); }
+    uint32_t sz = (uint32_t)(w - H); uint8_t m = 1; if (sz >= n + 64 || (RAWT && (uint64_t)sz * 1024 > (uint64_t)n * (1024 - RAWT))) { m = 0; sz = n; memcpy(H, s, n); }
     o[base] = m; o[base + 1] = (uint8_t)sz; o[base + 2] = (uint8_t)(sz >> 8); o[base + 3] = (uint8_t)(sz >> 16); o.resize(base + 4 + sz); }
 
 inline bool encode_fast(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out, uint64_t& need, const P& pr, Tabs& T, uint64_t* ntok = nullptr, uint64_t* nlit = nullptr) {
