@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from fractions import Fraction
 import filecmp
 import hashlib
 import json
@@ -87,24 +88,65 @@ def approved_speed(event, manual):
     return declared
 
 
+SIZE_ENTRY = re.compile(r"(\d+)[ \t]+\+(\d+(?:\.\d+)?)%[ \t]+reason=([A-Za-z0-9._-]+)")
+SIZE_MAX_PERCENT = Fraction(1, 2)   # a declaration may allow at most +0.5 %
+
+
+def size_declarations(text):
+    """PERFGUARD-SIZE-CHANGES: <level> +<percent>% reason=<word>[; ...] - an accepted archive growth per level above the 0.05 % limit
+    (TRINITY-PERFGUARD-SIZE-1, 23.12). The declared percent is the most the level's archive may grow, at most 0.5 %; the level must
+    also be listed in PERFGUARD-ARCHIVE-CHANGES, and the released decoder must still restore the original bytes."""
+    lines = re.findall(r"^PERFGUARD-SIZE-CHANGES:[ \t]*([^\r\n]*)", text, re.MULTILINE)
+    if not lines:
+        return {}
+    if len(lines) != 1:
+        raise ValueError("PERFGUARD-SIZE-CHANGES must be one line")
+    declared = {}
+    for entry in (e.strip() for e in lines[0].split(";")):
+        match = SIZE_ENTRY.fullmatch(entry)
+        if not match:
+            raise ValueError("PERFGUARD-SIZE-CHANGES entries are '<level> +<percent>% reason=<word>'")
+        level, percent, reason = int(match[1]), Fraction(match[2]), match[3]
+        if level not in LEVELS or level in declared or not 0 < percent <= SIZE_MAX_PERCENT:
+            raise ValueError("PERFGUARD-SIZE-CHANGES contains an unknown or duplicate level or a percent outside (0, 0.5]")
+        declared[level] = {"percent": percent, "text": match[2], "reason": reason}
+    return declared
+
+
+def approved_size(event):
+    """Pull requests only: the size-change label and its declaration line, else no declared growth (the 0.05 % limit holds)."""
+    pr = event.get("pull_request")
+    if pr is None or not any(label["name"] == "size-change" for label in pr.get("labels", [])):
+        return {}
+    declared = size_declarations(pr.get("body") or "")
+    if not declared:
+        raise ValueError("size-change requires a PERFGUARD-SIZE-CHANGES declaration")
+    return declared
+
+
 # The exception to the released-decoder rule for a level whose new archives use a header version newer than every release (FORMAT_ACEPX2
 # 6: older readers refuse it by design): {level: version}. BWT-TAR-1 had {22: 7} until 2.12.0, the first release that reads version 7
 # (TRINITY-PERFGUARD22-1, 23.12): since then level 22 is checked by the released decoder like every other level. Empty = no exception.
 NEW_HEADER_VERSION = {}
 
 
-def archive_verdict(changed, allowed, sizes, verify_release, new_header_version=None):
+def archive_verdict(changed, allowed, sizes, verify_release, new_header_version=None, declared_size=None):
     if not changed:
         return "PASS", "byte-identical"
     if not allowed:
         return "FAIL", "change outside approved levels"
-    # Compare against exactly +0.05%, without rounding a displayed percentage.
-    if sizes[1] * 2000 > sizes[0] * 2001:
-        return "FAIL", "archive grew by more than 0.05%"
+    # Compare against exactly +0.05% (or the declared growth), without rounding a displayed percentage.
+    if declared_size is None:
+        if sizes[1] * 2000 > sizes[0] * 2001:
+            return "FAIL", "archive grew by more than 0.05%"
+    elif sizes[1] * 100 > sizes[0] * (100 + declared_size["percent"]):
+        return "FAIL", f"archive grew by more than the declared +{declared_size['text']}% (reason={declared_size['reason']})"
     if new_header_version is not None:
         return "CHANGED", f"new header version {new_header_version}: the released decoder refuses it by design; the head decoder restored it in every round"
     if not verify_release():
         return "FAIL", "released decoder did not restore the original bytes"
+    if declared_size is not None and sizes[1] * 2000 > sizes[0] * 2001:
+        return "CHANGED", f"declared growth +{declared_size['text']}% (reason={declared_size['reason']}); released decoder restored byte-identically"
     return "CHANGED", "released decoder restored byte-identically"
 
 
@@ -201,6 +243,7 @@ def measure(args):
         raw.write_bytes(generator.randbytes(2 << 20) + b"0123456789 example match length " * 65536)
         declared = set()
         declared_speed = {}
+        declared_size = {}
         level = 1
     else:
         raw = args.input
@@ -209,6 +252,7 @@ def measure(args):
         event = json.loads(args.event.read_text(encoding="utf-8"))
         declared = approved_levels(event, args.declared)
         declared_speed = approved_speed(event, args.declared_speed)
+        declared_size = approved_size(event)
 
     # Pin both comparison workers to the first allowed logical CPU.
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
@@ -246,7 +290,8 @@ def measure(args):
     with head_path.open("rb") as stream:
         head_version = int.from_bytes(stream.read(12)[8:12], "little")
     new_version = head_version if NEW_HEADER_VERSION.get(level) == head_version and not case else None
-    archive_state, archive_reason = archive_verdict(changed, level in declared, archive_sizes, verify_release, new_version)
+    archive_state, archive_reason = archive_verdict(changed, level in declared, archive_sizes, verify_release, new_version,
+                                                   declared_size.get(level))
     same_invocation = not changed and not delay and head_level == level and worker_digests[0] == worker_digests[1]
     speed = {"C": compression_info(rounds),
              "D": speed_result([[r["D"] for r in triplet] for triplet in rounds], same_invocation=same_invocation,
