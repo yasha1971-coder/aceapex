@@ -242,7 +242,7 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
     int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { ++nz; for (uint32_t r = C[a]; r < (1u << HL); r += 1u << L[a]) tab[r] = (uint16_t)(a << 8 | L[a]); }   // symbol high, length low: a shift takes the count as it is
     if (nz == 1) for (uint32_t r = 1; r < (1u << HL); r += 2) tab[r] = tab[r ^ 1];
     const uint32_t s0 = get24(p + 128), s1 = get24(p + 131), s2 = get24(p + 134);
-    if ((uint64_t)137 + s0 + s1 + s2 + 8 > psz) return false;
+    if (s0 < 8 || s1 < 8 || s2 < 8 || (uint64_t)137 + s0 + s1 + s2 + 8 > psz) return false;   // each sub-stream holds its 8 pad bytes
     const uint8_t* b0 = p + 137; const uint8_t* b1 = b0 + s0; const uint8_t* b2 = b1 + s1; const uint8_t* b3 = b2 + s2; const uint8_t* e3 = p + psz;
     const uint32_t q = (n + 3) / 4, n0 = std::min(n, q), n1 = std::min(n - n0, q), n2 = std::min(n - n0 - n1, q), n3 = n - n0 - n1 - n2;
     uint8_t* oo[4] = {out, out + n0, out + n0 + n1, out + n0 + n1 + n2}; const uint32_t nn[4] = {n0, n1, n2, n3};
@@ -336,8 +336,7 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
     if (fls & 0x40) { if (e - p < 4) return -2; const uint32_t nf = rd32(p); p += 4;
         if ((uint64_t)nf != std::max<uint64_t>(1, (n + CHUNK - 1) / CHUNK) || nf > (uint64_t)(e - p)) return -2;
         for (uint32_t c = 0; c < nf; ++c) if (p[c] > 5) return -2; fl = p; p += nf; }
-    if (p >= e || *p < 20 || *p > FRAME_LOG) return -2;
-    const uint64_t FR = 1ull << *p++;
+    if (p >= e || *p++ != FRAME_LOG) return -2;   // 24 only: a frame is one window (FORMAT_DENSE 4.2)
     const PE* TP = ptab(); const uint64_t lim = n >= SUF ? n - SUF : 0; uint64_t op = 0; uint32_t rep = 0;
     std::vector<uint8_t> own; std::vector<uint8_t>& scr = work ? *work : own; std::vector<uint16_t> tab(1u << HL); std::vector<uint8_t> hl;
     do {   // at least one block (n = 0: exactly one empty block)
@@ -352,14 +351,12 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
         uint8_t* const q0s = q0; uint8_t* const q1s = q1; uint8_t* const q2s = q2;
         if (!get_stream(p, e, sc, tc, tab.data()) || !get_stream(p, e, sl, lc, tab.data()) || !get_stream(p, e, q0, c0, tab.data()) || !get_stream(p, e, q1, c1, tab.data()) || !get_stream(p, e, q2, c2, tab.data())) return -2;
         const uint8_t* li = sl; const uint8_t* const le = sl + lc; const uint64_t end = op + bo;
-        if ((op & (FR - 1)) == 0) rep = 0;   // the repeat distance starts at 0 in every sub-frame
-        const uint64_t bbase = op & ~(FR - 1);
         uint64_t o = op; uint32_t r = rep;
         uint32_t t = 0;
         // DENSEL-PATH-1: batches of commands whose worst case (128 literals + 1024 copied each) fits both bounds need one check per batch;
         // the distance is still checked before every copy reads. The loop below takes the commands that are left near a bound.
 #ifndef AX_DENSE_REF
-        { const FT* const FTB = ftab(); uint8_t* const ob = out + bbase; uint8_t* w = out + o; uint32_t rr = r; bool bad = false;
+        { const FT* const FTB = ftab(); uint8_t* const ob = out; uint8_t* w = out + o; uint32_t rr = r; bool bad = false;
           while (t < tc) { const uint64_t room = lim - (uint64_t)(w - out), nb = std::min<uint64_t>(std::min<uint64_t>(tc - t, (uint64_t)(w - out) <= lim ? room / 1152 : 0), (uint64_t)(le - li) / 128);
             if (nb < 8) break; const uint8_t* cs = sc + t; const uint8_t* const ce = cs + nb; t += (uint32_t)nb;
             do { const uint32_t c = *cs++; const FA& A = FTB->a[c]; const FB& Bm = FTB->b[c];
@@ -378,7 +375,7 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
             li += en.lit; o += en.lit;
             const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & en.mask; q0 += en.i0; q1 += en.i1; q2 += en.i2;
             const uint32_t d = (r & en.rmask) | ((MIND + v) & ~en.rmask); r = d;
-            if (en.len != 0 && (uint64_t)(d - 1) >= o - bbase) return -2;   // distance inside the sub-frame, before the copy reads
+            if (en.len != 0 && (uint64_t)(d - 1) >= o) return -2;   // the source inside the frame, before the copy reads
             uint8_t* dst = out + o; const uint8_t* srcp = dst - d;
             cp32(dst, srcp); if (__builtin_expect(en.len > 32, 0)) for (uint32_t k = 32; k < en.len; k += 32) cp32(dst + k, srcp + k);
             o += en.len; }
