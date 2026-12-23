@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from perfguard import approved_levels, approved_speed, archive_verdict, release_round_trip, speed_declarations, speed_result
+from perfguard import approved_levels, approved_size, approved_speed, archive_verdict, size_declarations, release_round_trip, speed_declarations, speed_result
 
 
 def pull_request(labels, body="PERFGUARD-ARCHIVE-CHANGES: 21, 23"):
@@ -29,6 +29,38 @@ class ArchivePolicyTest(unittest.TestCase):
         decoder.assert_not_called()
         self.assertEqual(archive_verdict(True, allowed, [2_000_000, 2_001_000], decoder)[0], "CHANGED")
         decoder.assert_called_once_with()
+
+    def test_declared_size_growth(self):
+        # TRINITY-PERFGUARD-SIZE-1: #161's level 22 grows 47 508 293 -> 47 563 083 B (+0.1153 %); declared +0.12 % with the size-change label
+        body = "PERFGUARD-ARCHIVE-CHANGES: 22\nPERFGUARD-SIZE-CHANGES: 22 +0.12% reason=encoder-2x\n"
+        event = json.loads(json.dumps(pull_request(["bytes-change", "size-change"], body)))
+        allowed, declared = 22 in approved_levels(event, ""), approved_size(event)
+        sizes = [47_508_293, 47_563_083]
+        ok = Mock(return_value=True)
+        state, reason = archive_verdict(True, allowed, sizes, ok, None, declared.get(22))
+        self.assertEqual(state, "CHANGED"); self.assertIn("declared growth +0.12%", reason); ok.assert_called_once_with()
+        # above the declared percent: fails before the released decoder is asked
+        tight = size_declarations("PERFGUARD-SIZE-CHANGES: 22 +0.1% reason=encoder-2x")
+        bad = Mock(return_value=True)
+        self.assertEqual(archive_verdict(True, True, sizes, bad, None, tight[22])[0], "FAIL"); bad.assert_not_called()
+        # without the size-change label the declaration is ignored: the 0.05 % limit holds
+        nolabel = json.loads(json.dumps(pull_request(["bytes-change"], body)))
+        self.assertEqual(approved_size(nolabel), {})
+        self.assertEqual(archive_verdict(True, True, sizes, Mock(return_value=True), None, approved_size(nolabel).get(22))[0], "FAIL")
+        # a level that is not declared keeps 0.05 %; a level outside PERFGUARD-ARCHIVE-CHANGES fails as before
+        self.assertIsNone(declared.get(13))
+        self.assertEqual(archive_verdict(True, True, sizes, Mock(return_value=True), None, declared.get(13))[0], "FAIL")
+        self.assertEqual(archive_verdict(True, False, sizes, Mock(return_value=True), None, declared.get(22))[0], "FAIL")
+        # the released decoder must still restore the bytes
+        self.assertEqual(archive_verdict(True, True, sizes, Mock(return_value=False), None, declared.get(22))[0], "FAIL")
+        # declarations: at most +0.5 %, known levels, one line, the label needs the line
+        for text in ("PERFGUARD-SIZE-CHANGES: 22 +0.6% reason=x", "PERFGUARD-SIZE-CHANGES: 2 +0.1% reason=x",
+                     "PERFGUARD-SIZE-CHANGES: 22 -0.1% reason=x", "PERFGUARD-SIZE-CHANGES: 22 +0.1%",
+                     "PERFGUARD-SIZE-CHANGES: 22 +0.1% reason=x\nPERFGUARD-SIZE-CHANGES: 23 +0.1% reason=x"):
+            with self.assertRaises(ValueError):
+                size_declarations(text)
+        with self.assertRaises(ValueError):
+            approved_size(json.loads(json.dumps(pull_request(["size-change"], "PERFGUARD-ARCHIVE-CHANGES: 22\n"))))
 
     def test_no_header_version_exception_after_2_12(self):
         # TRINITY-PERFGUARD22-1: 2.12.0 reads version 7 - level 22 goes to the released decoder again (no exception left)

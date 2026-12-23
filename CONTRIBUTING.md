@@ -43,6 +43,11 @@ the `speed-change` label and one line such as `PERFGUARD-SPEED-CHANGES: 13 D -6.
 the declared percent plus that run's A/A gap; a larger loss, or a slowdown at an unlisted level, fails as before
 (max(3%, 2 x A/A)). The limit itself does not change. Judge: claim `head_perfguard_speed` (+ control: -3% declared for a
 -6.13% loss fails).
+An accepted archive growth above 0.05% (a decision of the maintainer, e.g. a faster encoder) is declared the same way: the
+`size-change` label and one line such as `PERFGUARD-SIZE-CHANGES: 22 +0.12% reason=encoder-2x` (at most +0.5% per level,
+several levels separated by `;`), next to the level in `PERFGUARD-ARCHIVE-CHANGES`. The archive then passes only within the
+declared percent and only if the latest stable release still restores the original bytes; without the label, at an
+undeclared level or above the declared percent it fails as before (TRINITY-PERFGUARD-SIZE-1).
 
 ## License
 
