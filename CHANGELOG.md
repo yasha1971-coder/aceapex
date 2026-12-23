@@ -4,6 +4,18 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- **Level 22 codes about 2 times faster (BWTENC-2, version 7 only).** The version-7 encoder codes QFCdf and QF (no longer V3, QF4
+  and QF6) and probes CLD2 at 95 % (was 110 %); with three changes that keep every choice (a cache of the QF run transform, a one-byte
+  test in the CLD2 match finder, a flat CLD2 parse loop). silesia.tar, 1 thread, ace-core: 1.62 -> 3.22 MB/s, 47 508 293 -> 47 563 083 B
+  (22.4151 -> 22.4410 %), decode about 4 % faster; DEV-2 tar -2 090 B, HOLD-2 tar +207 B. Version 5 (non-tar inputs): the same bytes.
+  Archives of 2.12.0 decode as before (`verify/fixtures/bwt/v7`: the earlier archives decode-only, new ones re-encoded).
+  - Price: on a tar of programs, decoding can be up to 38 % slower - HW-BWT161-HOLD-1, elf.tar: D 626.7 -> 387.5 MB/s, the archive
+    5 701 B smaller: a block of 3 335 168 B that was CLD2 (fast to decode) is a BWT frame now, since the 95 % probe threshold no
+    longer sends it to CLD2. Over the nine inputs of that check: size -134 B, C x2.32, D x0.98. The archive of silesia.tar grows by
+    0.115 % (declared to Perfguard, word of Yakiv 23.12).
+
 ## v2.12.0 — 2026-12-22
 
 Level 26, tar-aware blocks at level 22, and a fix in the C99 decoder.
