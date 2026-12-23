@@ -318,9 +318,10 @@ and the C99 decoder; the GPU library refuses it). No release up to 2.10 writes i
 along the records of a tar: [FORMAT_BWT.md](FORMAT_BWT.md) §6 (written by level 22 for such inputs; read by the C++ library
 with `AX_BWT`; refused elsewhere). Version 8 (ACEAPEX 2.12.0) is the fast profile with absolute sources and
 block digests: [FORMAT_FAST.md](FORMAT_FAST.md) §7 (written by level 26; read by the C++ library and the C99 decoder; the GPU
-library refuses it). A future
+library refuses it). Version 9 (not in a release yet) is the DENSE profile: [FORMAT_DENSE.md](FORMAT_DENSE.md) (written by level 27; read by the
+C++ library with `AX_BWT`; refused elsewhere). A future
 incompatible change increments `version`; readers MUST reject versions
-they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; 2.12 reads 2 to 8). Flag bits in stream words are reserved: unknown set bits are an
+they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; 2.12 reads 2 to 8; the next release reads 2 to 9). Flag bits in stream words are reserved: unknown set bits are an
 error, not a hint. Compatibility rule: a release of the C++ library (built with `AX_BWT`) reads every version earlier releases
 wrote; the other decoders read the versions of their column in 6.1 and refuse the rest. A writer writes only the version it declares.
 
@@ -336,11 +337,12 @@ Numbers of the field `version`:
 | 6 | FASTQ |
 | 7 | BWT along tar records |
 | 8 | FAST with absolute sources and block digests |
-| 9 | the next free number |
+| 9 | DENSE (level 27; not in a release yet) |
+| 10 | the next free number |
 | 99 | never to be assigned: the tests use it as a version no reader knows |
 
-Numbers of the field `profile` (offset 36; not in version 2, where a stream size stands there): 1 FAST, 2 CM, 3 BWT, 4 FASTQ, 5 FAST with absolute sources; 6 is the
-next free. DENSE ([FORMAT_DENSE.md](FORMAT_DENSE.md)) is a draft and has neither.
+Numbers of the field `profile` (offset 36; not in version 2, where a stream size stands there): 1 FAST, 2 CM, 3 BWT, 4 FASTQ, 5 FAST with absolute sources, 6 DENSE; 7 is the
+next free.
 
 ### 6.1 Which decoder reads which version (2.12.0)
 
@@ -363,6 +365,7 @@ the FPGA column is the host program of the FPGA decoder (repository xqbpb, branc
 | 6 (FASTQ, from 2.11) | `--profile fastq` (`aceapex_compress_fastq`); releases up to 2.10 refuse it | reads | reads | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 7 (BWT along tar records, from 2.12) | 22, for a tar whose record cuts differ from 8 MiB blocks; releases up to 2.11 refuse it | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 8 (fast, absolute sources + block digests; from 2.12) | 26; releases up to 2.11 refuse it | reads | reads; region and ranges reads are checked by the block digests | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
+| 9 (DENSE; not in a release yet) | 27; releases up to 2.12 refuse it | reads (builds with `AX_BWT`; others refuse); every read is checked by the block digests | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
 
 The default format, version 2 (level 0 = 12, levels 11-14), is one file that decodes byte for byte the same on the CPU and
 the GPU. The other profiles - version 3 (fast, levels 1-10; CPU and FPGA), 4 (CM) and 5 (BWT; C++ library and CLI) - are

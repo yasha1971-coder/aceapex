@@ -1,6 +1,6 @@
 /* san_multiblock_c99.c - the C99 half of head_san_multiblock: the C99 decoder (c/aceapex_decode.c) under ASan+UBSan on the archives
  * san_multiblock_test wrote (<dir>/<name>.aet with <name>.raw), exact-size buffers: whole, VERIFY, regions every 32 KiB across the
- * file and the tail, the handle's ranges. Versions it does not read (4 CM, 5 and 7 BWT) must be refused with a negative code.
+ * file and the tail, the handle's ranges. Versions it does not read (4 CM, 5 and 7 BWT, 9 DENSE) must be refused with a negative code.
  * Usage: san_multiblock_c99 <dir> <name>... */
 #include "aceapex_decode.h"
 #include <stdio.h>
@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
         snprintf(p, sizeof p, "%s/%s.aet", argv[1], argv[a]); z = load(p, &zn); snprintf(p, sizeof p, "%s/%s.raw", argv[1], argv[a]); in = load(p, &n);
         k++; if (!z || !in) { printf("%s: missing\n", argv[a]); bad++; continue; }
         memcpy(&ver, z + 8, 4); d = (unsigned char*)malloc(n); x = aceapex_decompress(z, zn, d, n);
-        if (ver == 4 || ver == 5 || ver == 7) { printf("%s: version %u refused, rc %lld\n", argv[a], ver, (long long)x); if (x >= 0) bad++; else refused++; free(d); free(z); free(in); continue; }
+        if (ver == 4 || ver == 5 || ver == 7 || ver == 9) { printf("%s: version %u refused, rc %lld\n", argv[a], ver, (long long)x); if (x >= 0) bad++; else refused++; free(d); free(z); free(in); continue; }
         if (!(x == (int64_t)n && !memcmp(d, in, n))) fb |= 1;
         x = aceapex_decompress_ex(z, zn, d, n, 1, ACEAPEX_VERIFY_XXH3); if (!(x == (int64_t)n && !memcmp(d, in, n))) fb |= 2; free(d);
         for (o = 32768; o < n && nr < 250; o += 32768) { ro[nr] = o - 1500; rl[nr] = n - ro[nr] < 3000 ? n - ro[nr] : 3000; nr++; }
@@ -27,6 +27,6 @@ int main(int argc, char** argv) {
             aceapex_dec_ranges(h, R, nr); for (i = 0; i < nr; i++) { if (!(R[i].written == (int64_t)R[i].length && !memcmp(R[i].dst, in + R[i].offset, R[i].length))) fb |= 8; free(R[i].dst); }
             aceapex_dec_close(h); } free(R); }
         printf("%s: version %u, %zu regions: %s (flags %d)\n", argv[a], ver, nr, fb ? "FAIL" : "ok", fb); if (fb) bad++; free(z); free(in); }
-    printf("head_san_multiblock_c99\t%s\t%d/%d archives through the C99 decoder under ASan+UBSan (%d of versions 4, 5, 7 refused with an error code): whole, verify, regions, the handle's ranges\n",
+    printf("head_san_multiblock_c99\t%s\t%d/%d archives through the C99 decoder under ASan+UBSan (%d of versions 4, 5, 7, 9 refused with an error code): whole, verify, regions, the handle's ranges\n",
            bad ? "fail" : "pass", k - bad, k, refused);
     return bad ? 1 : 0; }

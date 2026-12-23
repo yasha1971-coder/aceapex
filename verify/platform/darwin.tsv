@@ -27,3 +27,6 @@ head_bwt7_cld2_alloc_fail	glibc only: bwt_test cld2mem (__libc_*)
 head_gpu_isolate	Linux only: aceapex_gpu_decompress_isolated uses memfd_create (src/aceapex_gpu_isolate.cpp); elsewhere it returns ACEAPEX_GPU_E_WORKER by design
 head_gpu_isolate_control_trust	Linux only: the control of head_gpu_isolate
 head_gpu_isolate_control_timeout	Linux only: the control of head_gpu_isolate
+head_dense_memlimit	glibc only: verify/repro/dense/dense_test.cpp replaces malloc over __libc_* (<malloc.h>)
+head_dense_memlimit_control	glibc only: as head_dense_memlimit
+head_dense_alloc_fail	glibc only: verify/repro/dense/dense_test.cpp (__libc_*)

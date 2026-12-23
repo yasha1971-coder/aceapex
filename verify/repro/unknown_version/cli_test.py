@@ -9,7 +9,7 @@ n = 0; bad = []
 f, o = os.path.join(T, "uv_in.aet"), os.path.join(T, "uv_out")
 for path in sys.argv[5:]:
     b = open(path, "rb").read(); tag = "empty" if len(b) == 68 else "v%d" % b[8]
-    for u in (0, 1, 9, 10, 99, 0x102, 0x02000000, 0x80000002, 0xFFFFFFFF):
+    for u in (0, 1, 10, 11, 99, 0x102, 0x02000000, 0x80000002, 0xFFFFFFFF):
         z = bytearray(b); struct.pack_into("<I", z, 8, u); open(f, "wb").write(z)
         for name, c in (("d file", [A, "d", "--in", f, "--out", o]), ("d -", [A, "d", "--in", f, "--out", "-"]), ("r", [A, "r", "--in", f, "--out", o, "--region", "0", "1"]),
                         ("axdec", [X, f, o]), ("axdec --no-check", [X, "--no-check", f, o]), ("axdec region", [X, f, o, "0", "1"])):

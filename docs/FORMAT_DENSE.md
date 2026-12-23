@@ -1,27 +1,17 @@
-# DENSE-L: the frame format, and a draft container that has no version number
+# ACEPX2 header version 9 — the DENSE profile, and the DENSE-L frame
 
-Status:
-- **The frame (section 4) is in use:** `src/dense/dense_codec.h` implements it, and block method 2 of header version 7 (CLD2,
-  [FORMAT_BWT.md](FORMAT_BWT.md) 6.5) takes its command table, filters and Huffman streams.
-- **The container (sections 1-3, 5, 6) is a frozen draft (TRINITY-DENSEL-EMBED-1, draft PR #100).** It is not in the library: no
-  release and no code on `dev` writes or reads it; level 19 writes the default profile, as level 14. It has no header version and no profile
-  number. The draft was written for version 6 and profile 4; both belong to the FASTQ profile since 2.11.0
-  ([FORMAT_FASTQ.md](FORMAT_FASTQ.md)). If it is ever embedded, it takes the next free numbers of
-  [FORMAT_ACEPX2.md](FORMAT_ACEPX2.md) 6. Below, DV and DP stand for them. The files `src/ax_dense.h`, `verify/fixtures/dense/`,
-  `verify/repro/dense/`, `fuzz/fuzz_dense.cpp` and the claims `head_dense_*` exist only on the branch of that draft.
-
-Source of the frame format: xqbpb `dense1/FORMAT_DENSE.md` version 1 (TRINITY-DENSEL-2, branch dlprod1, MIT, same owner); the
-library writes the frames of that research encoder byte for byte (xqbpb dlembed1 `dlembed/codec_test.cpp`). Reference archives:
-`verify/fixtures/dense/v6/` (`manifest.tsv`, inputs from `verify/fixtures/dense/gen.py`).
+Status: on `dev`, not in a release yet (ACEAPEX-DENSEL-LEVEL-1). No release up to 2.12.0 reads version 9: they refuse it with an error code.
+- **The frame (section 4)** is also what block method 2 of header version 7 (CLD2, [FORMAT_BWT.md](FORMAT_BWT.md) 6.5) is built from.
+- **The container (sections 1-3)** comes from the draft TRINITY-DENSEL-EMBED-1 (PR #100, never merged: header version 6 and profile 4 there,
+  both since taken by the FASTQ profile). It differs from the draft by its numbers and by the digest of every frame (2.1).
 
 The profile keeps the two properties of ACEPX2: every block is independent (regions and parallel decode by block), and the
 archive is the same bytes on every host. Each block is one DENSE-L frame: an LZ stream of byte-aligned tokens from a fixed table,
-coded per E block of about 256 KiB in five Huffman (or raw) streams, after an optional filter per 1 MiB (x86 E8/E9, byte delta).
-It aims at a dense LZ that still decodes at about 2 GB/s on one core.
+coded per E block in five Huffman or raw streams, after an optional filter per 1 MiB (x86 E8/E9, byte delta).
 
-In the draft: library level 19, CLI `--profile dense` (= `--level 19`). The empty input is a version-2 archive
-(one header), as in every profile. A library built without `AX_BWT` (no libsais) refuses level 19 and version DV with
-`ACEAPEX_ERR_DATA`; there is no fallback to another profile.
+Library level 27, CLI `--profile dense` (= `--level 27`). The empty input is a version-2 archive (one header), as in every
+profile. A library built without `AX_BWT` (no libsais) refuses level 27 and version 9 with `ACEAPEX_ERR_DATA`; there is no
+fallback to another profile. Until 2.12.0 level 27 was an unlisted level that wrote the default profile, as level 14.
 
 All integers are little-endian. CRC32C as in FORMAT_BWT.md (Castagnoli, reflected; "123456789" → 0xE3069283).
 
@@ -32,12 +22,12 @@ All integers are little-endian. CRC32C as in FORMAT_BWT.md (Castagnoli, reflecte
 | offset | size | field | value |
 |---|---|---|---|
 | 0 | 8 | magic | `ACEPX2\0\0` |
-| 8 | 4 | version | DV (not assigned) |
+| 8 | 4 | version | 9 |
 | 12 | 8 | orig_size | bytes of the original, > 0 |
 | 20 | 4 | block_size | 1 ≤ block_size ≤ 2^24 (16 MiB); the reference encoder writes 16 MiB |
 | 24 | 4 | num_blocks | ceil(orig_size / block_size) |
 | 28 | 8 | xxhash | XXH3-64 of the original |
-| 36 | 4 | profile | DP = DENSE (not assigned) |
+| 36 | 4 | profile | 6 = DENSE |
 | 40 | 4 | mem_kib | KiB of buffers one block decoder needs besides its output (§3), ≥ 1 |
 | 44 | 4 | table_crc | CRC32C of the block table (`num_blocks + 1` u64) |
 | 48 | 4 | header_crc | CRC32C of the 68 header bytes computed with this field (bytes 48..51) set to 0 |
@@ -50,16 +40,23 @@ As version 5: `num_blocks + 1` u64 offsets from the start of the payload, `offs[
 `offs[num_blocks] = payload_size`; the archive is exactly `68 + 8·(num_blocks + 1) + payload_size` bytes. Block b decodes to
 `blen(b) = min(block_size, orig_size − b·block_size)` bytes.
 
-A whole decode (`aceapex_decompress`, `_mt`) checks the format, not the XXH3 of the output - as the fast profile (version 3);
-`aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3`, the stream decoder with `ACEAPEX_STREAM_VERIFY` and the CLI check it.
+Every decode - whole, region, ranges, stream - checks the digest (2.1) or CRC32C of every block it decodes, so changed bytes are refused
+by the plain functions too. `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3`, the stream decoder with `ACEAPEX_STREAM_VERIFY` and the CLI
+check the XXH3-64 of the whole original as well.
 
 ## 2. Block
 
     u8   kind           0 = stored, 1 = DENSE-L frame; any other value is refused
     kind 0:  u32 crc    CRC32C of the original bytes of the block, then exactly blen(b) bytes (the block is 5 + blen(b) bytes)
-    kind 1:  the frame (§4), the rest of the block
+    kind 1:  u64 digest (2.1), then the frame (§4), the rest of the block
 
 The reference encoder writes the frame unless the stored block is not larger.
+
+### 2.1 Digest
+XXH3-64 of the list: for every E block of the frame in order, the u64 XXH3-64 of the bytes it makes, taken before the inverse filters;
+then the frame's filter bytes (nf bytes; none when the frame has no filter block). A reader refuses the block when the digest differs.
+The bytes are hashed E block by E block, before the filters are undone, because they are still in the cache then; the filters are a
+bijection given their bytes, which the list contains.
 
 ## 3. Memory a reader may be asked for
 
@@ -70,7 +67,7 @@ block's five streams:
 
 (tc commands, lc literals, c0..c2 offset bytes, §4.3), plus a 4 KiB decoding table. Checked before anything is allocated:
 1. `mem_kib · 1024 ≤ ACEAPEX_DENSE_MEM_LIMIT`, the reader's limit per decoding thread (16 MiB in the reference library; the
-   reference encoder needs about 0.05–1.3 MiB); `mem_kib` = 0 is refused;
+   reference encoder needs about 0.05–2.6 MiB); `mem_kib` = 0 is refused;
 2. per E block, before its buffers: `need ≤ mem_kib · 1024`.
 The encoder writes `mem_kib` = the largest need of the archive's E blocks.
 
@@ -130,24 +127,31 @@ Refused: position + lit + len > n − 32 (n < 32: no tokens); fewer than lit lit
 minus the start of its sub-frame; after the last token, offset bytes not used exactly (c0, c1, c2), or the rest of the literal
 stream not bringing the E block to exactly out bytes.
 
-## 5. Readers (of the draft; no reader of a release or of `dev`)
+### 4.6 The encoder of level 27 (not a reader rule)
+`src/dense/dense_enc.h`. Candidates: the two suffix-order neighbours of a position (libsais) and a 2-way hash table; a dynamic-programming
+parse over 64 KiB segments with prices in bits after Huffman; E blocks of 512 KiB; a stream that Huffman would shorten by less than
+100/1024 is stored raw. Integer arithmetic only. `axdl::encode_frame` in `src/dense/dense_codec.h` is the first, slower encoder of the
+same frames (E blocks of 256 KiB); header version 7 keeps it, and with it the bytes of level 22.
 
-| reader | version DV |
+## 5. Readers
+
+| reader | version 9 |
 |---|---|
 | C++ library and CLI built with `AX_BWT` (the project's Makefile, CMake, release package, TurboBench) | read and write it |
 | the library built without `AX_BWT` | refuses it with `ACEAPEX_ERR_DATA` |
-| C99 decoder, Python package, GPU library | refuse it with `ACEAPEX_ERR_DATA` |
+| C99 decoder, Python package | refuse it with `ACEAPEX_ERR_DATA` |
+| GPU library | refuses it with `ACEAPEX_GPU_E_ARCHIVE` |
 
 `aceapex_decode_streams` refuses it. Every released reader refuses a version it does not know.
 
 ## 6. Refusal rules
 
 Every rule of §1–§4 is a refusal (`ACEAPEX_ERR_DATA`), never partial bytes: header CRC, table CRC, version, profile, block_size,
-num_blocks, mem_kib, reserved bytes, the table, block kind, stored length and CRC, frame version, n against the block, flags,
+num_blocks, mem_kib, reserved bytes, the table, block kind, stored length and CRC, digest, frame version, n against the block, flags,
 filter count and bytes, frame log, E block sizes and need, stream mode and size, Huffman lengths and bit budget, every token rule.
 One mutant per rule and every truncation of four frames: `verify/repro/dense/` (claims `head_dense_reject`, with a negative
 control). The frame decoder alone is fuzzed by `fuzz/fuzz_dense.cpp` (ClusterFuzzLite), the archive by `fuzz/fuzz_api.cpp` and
-`scripts/api_fuzz.cpp` (level 19).
+`scripts/api_fuzz.cpp` (level 27).
 
 ## 7. Dependencies
 

@@ -30,7 +30,10 @@ int64_t aceapex_compress(
                              (an unlisted level); 2.8.x level 10 is the PARSE-1 fast level.
                              26 (FASTP7-EMBED-1; 2.12.0): level 9's parse as header version 8 - absolute-source
                              commands and an XXH3-64 per block (docs/FORMAT_FAST.md 7); never larger than level 9 plus 8 bytes
-                             per block; region and ranges reads of it are checked by the block digests */
+                             per block; region and ranges reads of it are checked by the block digests;
+                             27 = the DENSE profile (docs/FORMAT_DENSE.md: header version 9, 16 MiB blocks, suffix-array
+                             candidates and a priced parse, Huffman streams; every read checks the digest of every block it
+                             decodes; builds with AX_BWT, refused without) */
     int         threads   /* 0=auto */
 );
 

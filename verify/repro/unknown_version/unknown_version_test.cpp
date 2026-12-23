@@ -55,7 +55,7 @@ static int64_t rcb(void* c, uint64_t off, void* d, size_t n) { St* s = (St*)c; i
 static int wcb(void* c, const void*, size_t) { ((St*)c)->wrote++; return 0; }
 #endif
 int main(int argc, char** argv) {
-    static const uint32_t UNK[] = {0, 1, 9, 10, 99, 0x102, 0x02000000u, 0x80000002u, 0xFFFFFFFFu}; const size_t NU = sizeof UNK / sizeof *UNK;
+    static const uint32_t UNK[] = {0, 1, 10, 11, 99, 0x102, 0x02000000u, 0x80000002u, 0xFFFFFFFFu}; const size_t NU = sizeof UNK / sizeof *UNK;
     std::vector<std::pair<std::string, V>> A; std::string seen; size_t biggest = 1;
     if (argc < 3) return 2;
     A.push_back({"empty", rd(argv[1])});
