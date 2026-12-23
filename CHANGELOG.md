@@ -8,7 +8,7 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 - **Level 27: the DENSE profile, header version 9 (`docs/FORMAT_DENSE.md`; DENSEL-LEVEL-1, from the draft PR #100).** Blocks of 16 MiB,
   each an LZ stream of byte-aligned commands in Huffman or raw streams, after an optional filter per 1 MiB. Between the default profile
-  and level 22: silesia.tar 56 418 679 bytes, 26.6192 %. CLI `--profile dense`.
+  and level 22: silesia.tar 56 957 763 bytes, 26.8735 %. CLI `--profile dense`.
   - Every read - whole, region, ranges, stream, the plain functions included - checks an XXH3-64 digest of every block it decodes.
   - Readers: the C++ library and CLI built with `AX_BWT`. The C99 decoder, the Python package and the GPU library refuse version 9 with
     an error code, as every release up to 2.12.0 does. Until 2.12.0 level 27 was an unlisted level that wrote the default profile.

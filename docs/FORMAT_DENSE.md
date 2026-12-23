@@ -130,7 +130,7 @@ stream not bringing the E block to exactly out bytes.
 ### 4.6 The encoder of level 27 (not a reader rule)
 `src/dense/dense_enc.h`. Candidates: the two suffix-order neighbours of a position (libsais) and a 2-way hash table; a dynamic-programming
 parse over 64 KiB segments with prices in bits after Huffman; E blocks of 512 KiB; a stream that Huffman would shorten by less than
-100/1024 is stored raw. Integer arithmetic only. `axdl::encode_frame` in `src/dense/dense_codec.h` is the first, slower encoder of the
+140/1024 is stored raw. Integer arithmetic only. `axdl::encode_frame` in `src/dense/dense_codec.h` is the first, slower encoder of the
 same frames (E blocks of 256 KiB); header version 7 keeps it, and with it the bytes of level 22.
 
 ## 5. Readers

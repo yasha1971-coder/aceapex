@@ -5,14 +5,14 @@
 //   parse       dynamic programming over 64 KiB segments, 8 lengths at a time. Prices are 1/16 bits after Huffman: literals by value, offset
 //               bytes by class, commands by their own frequency in the blocks before
 //   cover       a match and the literals before it are written with the cheapest sequence of table commands, from a table rebuilt per E block
-//   E blocks    512 KiB of output; a stream that Huffman would shorten by less than 100/1024 is stored raw - the decoder copies it
+//   E blocks    512 KiB of output; a stream that Huffman would shorten by less than 140/1024 is stored raw - the decoder copies it
 // Integer arithmetic only: the same bytes on every host and compiler (claim head_dense_fixtures).
 #pragma once
 #include "dense_codec.h"
 
 namespace axde {
 using namespace axdl;
-constexpr uint32_t LM = 32, MM = 1024, TM = 128, SEG = 1u << 16, HB1 = 17, WAYS = 2, NICE = 96, EB = 512u << 10, RAWT = 100;
+constexpr uint32_t LM = 32, MM = 1024, TM = 128, SEG = 1u << 16, HB1 = 17, WAYS = 2, NICE = 96, EB = 512u << 10, RAWT = 140;
 constexpr int32_t LB = 90, TP = 24;   // a literal's price inside a cover (5.6 bits); what a command costs beyond its bits (it costs the decoder time)
 
 // 16 * log2(b / a), rounded, for 1 <= a <= b
