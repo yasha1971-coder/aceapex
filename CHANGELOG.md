@@ -11,6 +11,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   test in the CLD2 match finder, a flat CLD2 parse loop). silesia.tar, 1 thread, ace-core: 1.62 -> 3.22 MB/s, 47 508 293 -> 47 563 083 B
   (22.4151 -> 22.4410 %), decode about 4 % faster; DEV-2 tar -2 090 B, HOLD-2 tar +207 B. Version 5 (non-tar inputs): the same bytes.
   Archives of 2.12.0 decode as before (`verify/fixtures/bwt/v7`: the earlier archives decode-only, new ones re-encoded).
+  - Price: on a tar of programs, decoding can be up to 38 % slower - HW-BWT161-HOLD-1, elf.tar: D 626.7 -> 387.5 MB/s, the archive
+    5 701 B smaller: a block of 3 335 168 B that was CLD2 (fast to decode) is a BWT frame now, since the 95 % probe threshold no
+    longer sends it to CLD2. Over the nine inputs of that check: size -134 B, C x2.32, D x0.98. The archive of silesia.tar grows by
+    0.115 % (declared to Perfguard, word of Yakiv 23.12).
 
 ## v2.12.0 — 2026-12-22
 

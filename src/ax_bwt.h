@@ -178,9 +178,9 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
 // FORMAT_BWT 6.5, the encoder's choice of method 2 (version 7 only; not a reader rule): CLD2 replaces the block's record when
 // 100 x (1 + its record) <= 101 x the record of method 0 / 1 (HW-CROWN-LAB-1's local rule). A block above PROBE_MIN is first probed:
 // three slices of PROBE_SLICE bytes (start, middle, end) are coded both ways and CLD2 is coded in full only when its sample is at most
-// PROBE_PCT % of the BWT sample (95 since BWTENC-2, 110 before: the samples of the blocks CLD2 wins are <= 93.7 % on silesia, DEV-2 and HOLD-2) - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
+// PROBE_PCT % of the BWT sample (100 since BWT161-PROBE-1: CLD2 in full when its sample is not larger; 95 in BWTENC-2 lost CLD2 on programs, 110 before) - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
 // off (never), force (always, when CLD2 codes), noprobe (no probe).
-constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 95;   // BWTENC-2 (b): 95 (was 110): the winners' samples <= 93.7 % (silesia, DEV-2, HOLD-2)
+constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 100;   // BWT161-PROBE-1: CLD2 in full when its sample is not larger than the BWT sample (95 in #161 lost CLD2 on programs: elf / armhf samples 96.9 / 97.9 %)
 inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit = mem_limit(), bool cld = false);
 inline bool cld_wins(const uint8_t* src, size_t n, size_t bwt_rec, std::vector<uint8_t>& rec, bool force) {
 #ifdef AX_BWT
@@ -191,7 +191,8 @@ inline bool cld_wins(const uint8_t* src, size_t n, size_t bwt_rec, std::vector<u
         for (int k = 0; k < 3; k++) { const size_t o = k == 0 ? 0 : k == 1 ? (n - PROBE_SLICE) / 2 : n - PROBE_SLICE; smp.insert(smp.end(), src + o, src + o + PROBE_SLICE); }
         std::vector<uint8_t> sb, sc; uint64_t sn = 0;
         if (enc_block(smp.data(), smp.size(), sb, sn, limit_probe(), false) != 0 || !axcl::encode(smp.data(), smp.size(), sc)) return false;
-        if (100 * (1 + sc.size()) > PROBE_PCT * sb.size()) return false;
+        uint64_t pct = PROBE_PCT; { const char* e = ax_getenv("ACEAPEX_BWT7_PROBE"); if (e) { const unsigned long v = strtoul(e, 0, 10); if (v >= 50 && v <= 200) pct = v; } }   // tuning builds
+        if (100 * (1 + sc.size()) > pct * sb.size()) return false;
     }
     if (!axcl::encode(src, n, rec)) return false;
     return force || 100 * (1 + rec.size()) <= 101 * bwt_rec;
