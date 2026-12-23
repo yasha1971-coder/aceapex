@@ -14,6 +14,13 @@
 #include <utility>
 #include <vector>
 #include "libsais.h"
+#if defined(__AVX__)
+#include <immintrin.h>
+#elif defined(__SSSE3__)
+#include <tmmintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace axdl {
 enum { KL = 0, KR = 1, KS = 2, KN = 3, KF = 4 };
@@ -50,7 +57,11 @@ inline uint32_t get24(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1]
 inline void put24(std::vector<uint8_t>& a, uint32_t v) { a.push_back((uint8_t)v); a.push_back((uint8_t)(v >> 8)); a.push_back((uint8_t)(v >> 16)); }
 inline uint64_t ld64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }   // little-endian hosts only (the container checks)
 inline uint64_t ld64s(const uint8_t* p, const uint8_t* ae) { if (ae - p >= 8) return ld64(p); uint64_t v = 0; for (int k = 0; k < 8 && p + k < ae; ++k) v |= (uint64_t)p[k] << (8 * k); return v; }
+#if defined(__AVX__)
+inline void cp32(uint8_t* d, const uint8_t* s) { _mm256_storeu_si256((__m256i*)d, _mm256_loadu_si256((const __m256i*)s)); }   // GCC 11 and 12 split memcpy(32) in two (V3COPY-1)
+#else
 inline void cp32(uint8_t* d, const uint8_t* s) { memcpy(d, s, 32); }
+#endif
 
 // ---- filters (encoder side; the inverse is in decode) ----
 inline uint64_t log2q(uint32_t f) {   // log2(f) in 32.32 fixed point, integer arithmetic only (f >= 1)
@@ -218,13 +229,17 @@ inline const PE* ptab() {
     static const std::vector<PE> t = [] { std::vector<PE> v(256); for (int c = 0; c < 256; ++c) { const int ob = offb(TAB[c].kind);
         v[c] = {TAB[c].lit, TAB[c].len, (uint8_t)(ob >= 1), (uint8_t)(ob >= 2), (uint8_t)(ob >= 3), ob == 0 ? 0u : ob == 1 ? 0xFFu : ob == 2 ? 0xFFFFu : 0xFFFFFFu, ob == 0 ? ~0u : 0u}; } return v; }();
     return t.data(); }
+// DENSEL-PATH-1: the same table for the batched loop, two 8-byte halves. nz: the command copies; big: more than one 32-byte store for a part;
+// mn: 33 for a new distance, 0 for the repeat distance (d = (r & rm) + offset + mn)
+struct FA { uint8_t lit, i0, i1, i2; uint16_t len; uint8_t mn, fl; }; struct FB { uint32_t mask, rm; }; struct FT { FA a[256]; FB b[256]; };
+inline const FT* ftab() { static const FT t = [] { FT v; for (int c = 0; c < 256; ++c) { const PE& e = ptab()[c]; v.a[c] = {(uint8_t)e.lit, e.i0, e.i1, e.i2, e.len, (uint8_t)(e.rmask ? 0 : MIND), (uint8_t)((e.len != 0) | ((e.lit > 32 || e.len > 32) << 1))}; v.b[c] = {e.mask, e.rmask}; } return v; }(); return &t; }
 // one Huffman stream of n symbols; ae = end of the frame (the bit reader never reads past it)
 inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, const uint8_t* ae, uint16_t* tab) {
     if (psz < 137) return false; int L[256]; for (int a = 0; a < 256; ++a) L[a] = (p[a >> 1] >> ((a & 1) * 4)) & 15;
     { uint64_t kr = 0; int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { if (L[a] > (int)HL) return false; kr += 1ull << (HL - L[a]); ++nz; }
       if (!(kr == (1ull << HL) || (nz == 1 && kr == (1ull << (HL - 1))))) return false; }
     uint32_t C[256] = {0}; huff_codes(L, C);   // a complete code writes every entry of tab; one symbol of length 1 writes the even ones
-    int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { ++nz; for (uint32_t r = C[a]; r < (1u << HL); r += 1u << L[a]) tab[r] = (uint16_t)(a | L[a] << 8); }
+    int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { ++nz; for (uint32_t r = C[a]; r < (1u << HL); r += 1u << L[a]) tab[r] = (uint16_t)(a << 8 | L[a]); }   // symbol high, length low: a shift takes the count as it is
     if (nz == 1) for (uint32_t r = 1; r < (1u << HL); r += 2) tab[r] = tab[r ^ 1];
     const uint32_t s0 = get24(p + 128), s1 = get24(p + 131), s2 = get24(p + 134);
     if ((uint64_t)137 + s0 + s1 + s2 + 8 > psz) return false;
@@ -232,33 +247,81 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
     const uint32_t q = (n + 3) / 4, n0 = std::min(n, q), n1 = std::min(n - n0, q), n2 = std::min(n - n0 - n1, q), n3 = n - n0 - n1 - n2;
     uint8_t* oo[4] = {out, out + n0, out + n0 + n1, out + n0 + n1 + n2}; const uint32_t nn[4] = {n0, n1, n2, n3};
     const uint8_t* st[4] = {b0, b1, b2, b3}; const uint8_t* en[4] = {b1 - 8, b2 - 8, b3 - 8, e3 - 8};   // sub-stream ends without their 8 pad bytes
-    const uint64_t m = (1u << HL) - 1; const uint32_t nm = std::min(std::min(n0, n1), std::min(n2, n3)) & ~3u; const uint8_t* const PL = ae - 8;
-    uint8_t* const o0 = oo[0]; uint8_t* const o1 = oo[1]; uint8_t* const o2 = oo[2]; uint8_t* const o3 = oo[3];   // locals: a byte store may alias oo[]
-    const uint8_t *P0 = b0, *P1 = b1, *P2 = b2, *P3 = b3; uint64_t B0 = 0, B1 = 0, B2 = 0, B3 = 0; uint32_t K0 = 0, K1 = 0, K2 = 0, K3 = 0; uint32_t i = 0;
-#define AXDL_RF(P, B, K) B |= ld64(P) << K; P += (63 - K) >> 3; K |= 56;
-#define AXDL_HD(B, K, O) { const uint32_t e = tab[B & m]; O = (uint8_t)e; B >>= e >> 8; K -= e >> 8; }
-    for (; i < nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 4) {   // 4 symbols per sub-stream per refill (4 x 11 <= 56 bits)
-        AXDL_RF(P0, B0, K0) AXDL_RF(P1, B1, K1) AXDL_RF(P2, B2, K2) AXDL_RF(P3, B3, K3)
-        AXDL_HD(B0, K0, o0[i]) AXDL_HD(B1, K1, o1[i]) AXDL_HD(B2, K2, o2[i]) AXDL_HD(B3, K3, o3[i])
-        AXDL_HD(B0, K0, o0[i + 1]) AXDL_HD(B1, K1, o1[i + 1]) AXDL_HD(B2, K2, o2[i + 1]) AXDL_HD(B3, K3, o3[i + 1])
-        AXDL_HD(B0, K0, o0[i + 2]) AXDL_HD(B1, K1, o1[i + 2]) AXDL_HD(B2, K2, o2[i + 2]) AXDL_HD(B3, K3, o3[i + 2])
-        AXDL_HD(B0, K0, o0[i + 3]) AXDL_HD(B1, K1, o1[i + 3]) AXDL_HD(B2, K2, o2[i + 3]) AXDL_HD(B3, K3, o3[i + 3]) }
+    const uint64_t m = (1u << HL) - 1; const uint32_t nm = std::min(std::min(n0, n1), std::min(n2, n3)); uint32_t i = 0; uint64_t bp[4] = {0, 0, 0, 0};   // bp: bits consumed
+    // DENSEL-PATH-1: a word is loaded with its top bit set, so the leading zeros count the bits consumed: no counter per symbol, and at least
+    // 56 bits after a refill hold 5 symbols of up to 11. Loads stay 16 bytes below ae; the rest is decoded one symbol at a time below.
+#ifndef AX_DENSE_REF
+    if (nm >= 5 && ae - p >= 32) { const uint8_t* const PL = ae - 16; const uint64_t TOP = 1ull << 63;
+        uint8_t* const o0 = oo[0]; uint8_t* const o1 = oo[1]; uint8_t* const o2 = oo[2]; uint8_t* const o3 = oo[3];   // locals: a byte store may alias oo[]
+        const uint8_t *P0 = b0, *P1 = b1, *P2 = b2, *P3 = b3;
+        if ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)) { uint64_t B0 = ld64(P0) | TOP, B1 = ld64(P1) | TOP, B2 = ld64(P2) | TOP, B3 = ld64(P3) | TOP;
+#define AXDL_HD(B, O) { const uint32_t e = tab[B & m]; B >>= e & 63; O = (uint8_t)(e >> 8); }
+#define AXDL_H4(j) AXDL_HD(B0, o0[i + j]) AXDL_HD(B1, o1[i + j]) AXDL_HD(B2, o2[i + j]) AXDL_HD(B3, o3[i + j])
+#define AXDL_RF(P, B) { const uint32_t z = (uint32_t)__builtin_clzll(B); P += z >> 3; B = (ld64(P) | TOP) >> (z & 7); }
+            // the first words hold 63 bits; every later one at least 56
+            for (; i + 5 <= nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 5) { AXDL_H4(0) AXDL_H4(1) AXDL_H4(2) AXDL_H4(3) AXDL_H4(4) AXDL_RF(P0, B0) AXDL_RF(P1, B1) AXDL_RF(P2, B2) AXDL_RF(P3, B3) }
 #undef AXDL_RF
+#undef AXDL_H4
 #undef AXDL_HD
-    const uint8_t* PP[4] = {P0, P1, P2, P3}; uint64_t BB[4] = {B0, B1, B2, B3}; uint32_t KK[4] = {K0, K1, K2, K3};
-    for (int j = 0; j < 4; ++j) { const uint8_t* P = PP[j]; uint64_t B = BB[j]; uint32_t K = KK[j];   // the rest one symbol at a time, bounded reads
-        for (uint32_t t = i; t < nn[j]; ++t) { B |= ld64s(P, ae) << K; P += (63 - K) >> 3; K |= 56; const uint32_t e = tab[B & m]; oo[j][t] = (uint8_t)e; B >>= e >> 8; K -= e >> 8; }
-        if ((uint64_t)(P - st[j]) * 8 - K > (uint64_t)(en[j] - st[j]) * 8) return false; }   // bits consumed past the sub-stream
+            bp[0] = (uint64_t)(P0 - b0) * 8 + (uint64_t)__builtin_clzll(B0); bp[1] = (uint64_t)(P1 - b1) * 8 + (uint64_t)__builtin_clzll(B1);
+            bp[2] = (uint64_t)(P2 - b2) * 8 + (uint64_t)__builtin_clzll(B2); bp[3] = (uint64_t)(P3 - b3) * 8 + (uint64_t)__builtin_clzll(B3); } }
+#endif
+    for (int j = 0; j < 4; ++j) { uint64_t b = bp[j]; const uint8_t* const s = st[j]; const uint64_t mx = (uint64_t)(en[j] - s) * 8;   // the rest one symbol at a time, bounded reads
+        for (uint32_t t = i; t < nn[j]; ++t) { if (b > mx) return false; const uint32_t e = tab[(ld64s(s + (b >> 3), ae) >> (b & 7)) & m]; oo[j][t] = (uint8_t)(e >> 8); b += e & 63; }
+        if (b > mx) return false; }   // bits consumed past the sub-stream
     return true; }
 inline bool get_stream(const uint8_t*& p, const uint8_t* e, uint8_t* out, uint32_t n, uint16_t* tab) {
     if (e - p < 4) return false; const uint8_t md = p[0]; const uint32_t sz = get24(p + 1); p += 4; if (sz > (uint64_t)(e - p)) return false;
     bool ok;
     if (md == 0) { ok = sz == n; if (ok) memcpy(out, p, n); } else if (md == 1) ok = huff_dec(p, sz, out, n, e, tab); else ok = false;   // modes 0 and 1 only (version 1)
     p += sz; return ok; }
+// DENSEL-PATH-1: the filters' inverses 16 bytes at a time with SSSE3 or AArch64 NEON (elsewhere the byte loops) - the same bytes.
+// AX_DENSE_REF (verify/repro/dense_dec only) builds this decoder from its plain loops: the reference the fast paths are compared with.
+#if (defined(__SSSE3__) || defined(__aarch64__)) && !defined(AX_DENSE_REF)
+#if defined(__SSSE3__)
+typedef __m128i V16;
+inline V16 v_ld(const uint8_t* p) { return _mm_loadu_si128((const __m128i*)p); }
+inline void v_st(uint8_t* p, V16 v) { _mm_storeu_si128((__m128i*)p, v); }
+inline V16 v_add(V16 a, V16 b) { return _mm_add_epi8(a, b); }
+template <int N> inline V16 v_sl(V16 a) { return _mm_slli_si128(a, N); }
+inline V16 v_tbl(V16 a, V16 t) { return _mm_shuffle_epi8(a, t); }
+inline uint32_t v_e8(const uint8_t* p) { return (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(v_ld(p), _mm_set1_epi8((char)0xFE)), _mm_set1_epi8((char)0xE8))); }
+#else
+typedef uint8x16_t V16;
+inline V16 v_ld(const uint8_t* p) { return vld1q_u8(p); }
+inline void v_st(uint8_t* p, V16 v) { vst1q_u8(p, v); }
+inline V16 v_add(V16 a, V16 b) { return vaddq_u8(a, b); }
+template <int N> inline V16 v_sl(V16 a) { return vextq_u8(vdupq_n_u8(0), a, 16 - N); }
+inline V16 v_tbl(V16 a, V16 t) { return vqtbl1q_u8(a, t); }
+inline uint32_t v_e8(const uint8_t* p) { static const uint8_t W[16] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+    const uint8x16_t x = vandq_u8(vceqq_u8(vandq_u8(vld1q_u8(p), vdupq_n_u8(0xFE)), vdupq_n_u8(0xE8)), vld1q_u8(W)); return (uint32_t)vaddv_u8(vget_low_u8(x)) | (uint32_t)vaddv_u8(vget_high_u8(x)) << 8; }
+#endif
+inline void d_inv(uint8_t* q, uint32_t k, uint32_t s) {   // q[i] += q[i - s], s = 1..4: prefix sums of stride s inside a vector + the last s sums carried on
+    uint32_t i = s; if (k < 32 + s) { for (; i < k; ++i) q[i] = (uint8_t)(q[i] + q[i - s]); return; }
+    const uint32_t st = s == 3 ? 15 : 16; uint8_t rp[16], tail[16]; for (uint32_t j = 0; j < 16; ++j) { rp[j] = (uint8_t)(st - s + j % s); tail[j] = (uint8_t)(j % s); }
+    const V16 R = v_ld(rp); V16 c = v_tbl(v_ld(q), v_ld(tail));
+    for (; i + 16 <= k; i += st) { V16 x = v_ld(q + i);
+        if (s == 1) { x = v_add(x, v_sl<1>(x)); x = v_add(x, v_sl<2>(x)); x = v_add(x, v_sl<4>(x)); x = v_add(x, v_sl<8>(x)); }
+        else if (s == 2) { x = v_add(x, v_sl<2>(x)); x = v_add(x, v_sl<4>(x)); x = v_add(x, v_sl<8>(x)); }
+        else if (s == 4) { x = v_add(x, v_sl<4>(x)); x = v_add(x, v_sl<8>(x)); }
+        else { x = v_add(x, v_sl<3>(x)); x = v_add(x, v_sl<6>(x)); x = v_add(x, v_sl<12>(x)); }
+        x = v_add(x, c); const uint8_t keep = q[i + 15]; v_st(q + i, x); if (st == 15) q[i + 15] = keep;
+        c = v_tbl(x, R); }
+    for (; i < k; ++i) q[i] = (uint8_t)(q[i] + q[i - s]); }
+inline void e8_inv(uint8_t* q, uint32_t k) {   // opcodes found 16 positions at a time; the 4 bytes after a found opcode are data, not opcodes
+    uint32_t i = 0, busy = 0;                  // busy: positions below it are used. The next 16 are looked at before this block's writes: only
+    if (k >= 48) { uint32_t m = v_e8(q);       // bytes below busy change under them, and those are masked out (no load waits for a store)
+        for (; i + 37 <= k; i += 16) { const uint32_t nx = v_e8(q + i + 16); if (busy > i) m &= ~0u << (busy - i);   // busy - i <= 4
+            while (m) { const uint32_t p = i + (uint32_t)__builtin_ctz(m); wr32(q + p + 1, rd32(q + p + 1) - (p + 5)); busy = p + 5; m &= busy - i >= 16 ? 0u : ~0u << (busy - i); }
+            m = nx; } }
+    for (i = std::max(i, busy); i + 5 <= k;) { if ((q[i] & 0xFE) == 0xE8) { wr32(q + i + 1, rd32(q + i + 1) - (i + 5)); i += 5; } else ++i; } }
+#else
+inline void d_inv(uint8_t* q, uint32_t k, uint32_t s) { for (uint32_t i = s; i < k; ++i) q[i] = (uint8_t)(q[i] + q[i - s]); }
+inline void e8_inv(uint8_t* q, uint32_t k) { for (uint32_t i = 0; i + 5 <= k;) { if ((q[i] & 0xFE) == 0xE8) { wr32(q + i + 1, rd32(q + i + 1) - (i + 5)); i += 5; } else ++i; } }
+#endif
 inline void unfilter(uint8_t* b, uint64_t n, const uint8_t* fl) {
-    for (uint64_t o = 0, c = 0; o < n; o += CHUNK, ++c) { const uint32_t k = (uint32_t)std::min<uint64_t>(n - o, CHUNK); uint8_t* q = b + o; const uint8_t f = fl[c];
-        if (f == 1) { for (uint32_t i = 0; i + 5 <= k;) { if ((q[i] & 0xFE) == 0xE8) { wr32(q + i + 1, rd32(q + i + 1) - (i + 5)); i += 5; } else ++i; } }
-        else if (f >= 2) { const uint32_t s = f - 1u; for (uint32_t i = s; i < k; ++i) q[i] = (uint8_t)(q[i] + q[i - s]); } } }
+    for (uint64_t o = 0, c = 0; o < n; o += CHUNK, ++c) { const uint32_t k = (uint32_t)std::min<uint64_t>(n - o, CHUNK); const uint8_t f = fl[c];
+        if (f == 1) e8_inv(b + o, k); else if (f >= 2) d_inv(b + o, k, f - 1u); } }
 // frame [f, f + fsz) -> exactly n bytes at out (n: the size the container expects). scratch_max: largest decoder buffer set of one E block.
 // work: the caller's buffer for the E-block streams, kept over the frames one thread decodes (none: a buffer of this call).
 // 0 ok, -2 refused, -3 allocation failed
@@ -289,7 +352,24 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
         if ((op & (FR - 1)) == 0) rep = 0;   // the repeat distance starts at 0 in every sub-frame
         const uint64_t bbase = op & ~(FR - 1);
         uint64_t o = op; uint32_t r = rep;
-        for (uint32_t t = 0; t < tc; ++t) { const PE en = TP[sc[t]];
+        uint32_t t = 0;
+        // DENSEL-PATH-1: batches of commands whose worst case (128 literals + 1024 copied each) fits both bounds need one check per batch;
+        // the distance is still checked before every copy reads. The loop below takes the commands that are left near a bound.
+#ifndef AX_DENSE_REF
+        { const FT* const FTB = ftab(); uint8_t* const ob = out + bbase; uint8_t* w = out + o; uint32_t rr = r; bool bad = false;
+          while (t < tc) { const uint64_t room = lim - (uint64_t)(w - out), nb = std::min<uint64_t>(std::min<uint64_t>(tc - t, (uint64_t)(w - out) <= lim ? room / 1152 : 0), (uint64_t)(le - li) / 128);
+            if (nb < 8) break; const uint8_t* cs = sc + t; const uint8_t* const ce = cs + nb; t += (uint32_t)nb;
+            do { const uint32_t c = *cs++; const FA& A = FTB->a[c]; const FB& Bm = FTB->b[c];
+                cp32(w, li); const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & Bm.mask; const uint32_t L = A.lit, fl = A.fl; q0 += A.i0; q1 += A.i1; q2 += A.i2;
+                const uint32_t d = (rr & Bm.rm) + v + A.mn; rr = d;
+                if (__builtin_expect(fl & 2, 0)) { for (uint32_t k = 32; k < L; k += 32) cp32(w + k, li + k); w += L; li += L; if ((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob)) { bad = true; break; }
+                    const uint8_t* sp = w - d; for (uint32_t k = 0; k < A.len; k += 32) cp32(w + k, sp + k); w += A.len; continue; }
+                w += L; li += L; if (__builtin_expect((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob), 0)) { bad = true; break; }
+                cp32(w, w - d); w += A.len; } while (cs != ce);
+            if (bad) return -2; }
+          o = (uint64_t)(w - out); r = rr; }
+#endif
+        for (; t < tc; ++t) { const PE en = TP[sc[t]];
             if ((o + en.lit + en.len > lim) | (en.lit > (uint64_t)(le - li))) return -2;   // the token ends <= n - 32: its 32-byte writes stay below n
             cp32(out + o, li); if (__builtin_expect(en.lit > 32, 0)) for (uint32_t k = 32; k < en.lit; k += 32) cp32(out + o + k, li + k);
             li += en.lit; o += en.lit;
