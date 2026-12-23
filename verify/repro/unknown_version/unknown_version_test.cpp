@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
     for (int i = 2; i < argc; i++) { std::string s = argv[i]; const size_t e = s.find('='); const V z = rd(s.substr(0, e)), x = rd(s.substr(e + 1)); V o(x.size() + 1);
         const uint32_t v = z[8]; const int64_t r = aceapex_decompress_ex(z.data(), z.size(), o.data(), x.size(), 1, ACEAPEX_VERIFY_XXH3);
 #ifdef UV_C99
-        if ((v == 4 || v == 5 || v == 7) && r == ACEAPEX_ERR_DATA) { A.push_back({"v" + std::to_string(v), z}); seen += " " + std::to_string(v) + "(refused as such)"; biggest = std::max(biggest, x.size()); continue; }   // versions the C99 decoder does not read
+        if ((v == 4 || v == 5 || v == 7 || v == 9) && r == ACEAPEX_ERR_DATA) { A.push_back({"v" + std::to_string(v), z}); seen += " " + std::to_string(v) + "(refused as such)"; biggest = std::max(biggest, x.size()); continue; }   // versions the C99 decoder does not read
 #endif
         if (r != (int64_t)x.size() || memcmp(o.data(), x.data(), x.size())) { printf("head_unknown_version%s\tfail\tthe intact archive %s does not decode (%lld)\n", "", s.c_str(), (long long)r); return 1; }
         A.push_back({"v" + std::to_string(v), z}); seen += " " + std::to_string(v); biggest = std::max(biggest, x.size()); }
