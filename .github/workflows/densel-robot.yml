@@ -16,7 +16,7 @@ jobs:
       run: |
         if [ "$(uname)" = Linux ]; then sudo apt-get update -qq; sudo apt-get install -y -qq build-essential nasm libomp-dev clang golang; lscpu | grep -E "Model name|^CPU\(s\)|Vendor"
         else brew install nasm libomp llvm golang >/dev/null 2>&1 || true; echo "$(brew --prefix llvm)/bin" >> $GITHUB_PATH; sysctl -n machdep.cpu.brand_string; fi
-        git init -q tb && cd tb && git remote add origin https://github.com/powturbo/TurboBench.git && git fetch -q --depth 1 origin 4c7b72d && git checkout -q FETCH_HEAD || { git fetch -q --depth 5 origin; git checkout -q 4c7b72d; }
+        git init -q tb && cd tb && git remote add origin https://github.com/powturbo/TurboBench.git && git fetch -q --depth 1 origin 4c7b72d9436f0db27df81cef05038b98b3cdfa56 && git checkout -q FETCH_HEAD
         git submodule update --init --recursive --depth 1 -j8 >/dev/null 2>&1; git log --oneline -1 | cat; git -C aceapex log --oneline -1 | cat
     - &build
       name: build
