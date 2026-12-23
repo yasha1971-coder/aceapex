@@ -30,6 +30,11 @@ class ArchivePolicyTest(unittest.TestCase):
         self.assertEqual(archive_verdict(True, allowed, [2_000_000, 2_001_000], decoder)[0], "CHANGED")
         decoder.assert_called_once_with()
 
+    def test_no_header_version_exception_after_2_12(self):
+        # TRINITY-PERFGUARD22-1: 2.12.0 reads version 7 - level 22 goes to the released decoder again (no exception left)
+        from perfguard import NEW_HEADER_VERSION
+        self.assertEqual(NEW_HEADER_VERSION, {})
+
     def test_new_header_version_skips_only_the_released_decoder(self):
         # BWT-TAR-1: level 22 writing header version 7 - the released decoder is not asked; approval and the size limit still apply
         decoder = Mock(return_value=False)
