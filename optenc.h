@@ -13,7 +13,7 @@ static inline unsigned long long __rdtsc() { return 0; }   // phase shares are p
 #include "fastenc.h"
 namespace axdo {
 using namespace axdl; using axdf::P; using axdf::Tabs; using axdf::Cov; using axdf::MM; using axdf::LM; using axdf::mlenf;
-struct Q { uint32_t sa = 0, nice = 96, tp = 0, b1 = 17, w1 = 4, b2 = 17, w2 = 2, hs = 4, adapt = 1; };
+struct Q { uint32_t sa = 0, nice = 96, tp = 0, b1 = 17, w1 = 4, b2 = 17, w2 = 2, hs = 4, adapt = 1, tkp = 1, lb = 90, eb = 256; };
 constexpr uint32_t SEG = 1u << 16; static uint64_t TSA = 0, TFI = 0, TDP = 0, TEM = 0;
 inline int32_t bits16(uint64_t part, uint64_t tot) {   // -16*log2(part/tot), 16..176
     const double x = -16.0 * __builtin_log2((double)(part + 0.5) / (double)(tot + 1)); return x < 16 ? 16 : x > 176 ? 176 : (int32_t)(x + 0.5); }
@@ -79,8 +79,21 @@ __attribute__((noinline)) static void dp_seg(const Dp& q, uint32_t c0, uint32_t 
         if (r && u && r <= p && B[p] == B[p - r] && B[p + 1] == B[p + 1 - r]) { const uint32_t M = mlenf(B + p, B + p - r, std::min<uint32_t>(MM, m - i)); if (M > 96) one(M, cb + q.tb * q.NT[M], KR, r); else if (M >= 2) many(2, M, cb, TC[0] + row, KR, r); }
         uint32_t lo = 4; for (uint32_t k = 0; k < 3; k++) { const uint32_t M = len[k][i]; if (M < lo) continue; const uint32_t d = dst[k][i]; const int32_t o = cb + q.ob[KS + k] + (k == 2 ? q.hi2[(uint8_t)((d - MIND) >> 16)] : 0);
             if (M >= q.nice || M > 96) one(M, o + q.tb * q.NT[M], KS + k, d); else many(lo, M, o, TC[1 + k] + row, KS + k, d); lo = M + 1; } } }
+// a cover table whose command prices are the commands' own code lengths in the blocks before (matches under 128 bytes; longer ones keep the fixed table)
+struct ByKind { std::vector<uint8_t> kl, mid[5], byl[5][33]; };
+inline const ByKind& bykind() { static const ByKind K = [] { ByKind k; for (int e = 0; e < 256; e++) { const Ent& t = TAB[e]; if (t.kind == KL) k.kl.push_back((uint8_t)e); else k.byl[t.kind][t.lit].push_back((uint8_t)e); }
+        for (int q : {(int)KR, (int)KS, (int)KN, (int)KF}) for (int e = 0; e < 256; e++) { const Ent& t = TAB[e]; if (t.len && t.lit + t.len < 128 && (t.kind == KR || (t.kind == q && !t.lit))) k.mid[q].push_back((uint8_t)e); } return k; }(); return K; }
+inline void recover(Cov& c, const int32_t* tk, const int32_t* ob, int32_t lb) {
+    const ByKind& K = bykind(); static thread_local std::vector<int32_t> g((LM + 1) * 128); int32_t f[128];
+    for (int k : {(int)KR, (int)KS, (int)KN, (int)KF}) { const int32_t o0 = ob[k] + (k == KF ? 80 : 0);
+        for (uint32_t m = 0; m < 128; m++) { int32_t b = (int32_t)m * lb + (m ? 40 : 0); uint8_t be = 0, bk = 0; for (const uint8_t e : K.mid[k]) { const Ent& t = TAB[e]; const uint32_t u = t.lit + t.len; if (u > m) continue; const int32_t v = tk[e] + (t.kind == KR ? t.lit * lb : o0) + f[m - u]; if (v < b) { b = v; be = e; bk = 1; } } f[m] = b; c.aft[k][m] = be; c.afk[k][m] = bk; }
+        for (uint32_t l = 0; l <= LM; l++) { int32_t* const G = g.data() + l * 128; uint8_t* const F = c.first[k].data() + l * (MM + 1);
+            for (uint32_t m = 0; m < 128; m++) G[m] = INT32_MAX / 4;
+            for (const uint8_t e : K.kl) if (TAB[e].lit <= l) { const int32_t* const H = g.data() + (l - TAB[e].lit) * 128; for (uint32_t m = 1; m < 128; m++) if (tk[e] + H[m] < G[m]) { G[m] = tk[e] + H[m]; F[m] = e; } }
+            for (const uint8_t e : K.byl[k][l]) { const uint32_t L = TAB[e].len; for (uint32_t m = L; m < 128; m++) if (tk[e] + f[m - L] < G[m]) { G[m] = tk[e] + f[m - L]; F[m] = e; } }
+            int16_t* const y = c.tc[k].data() + l * 128; for (uint32_t m = 1; m < 128; m++) y[m] = (int16_t)std::min(G[m], 30000); } } }
 inline bool encode_opt(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out, uint64_t& need, const Q& q, Tabs& T, uint64_t* ntok = nullptr, uint64_t* nlit = nullptr) {
-    const Cov& CV = axdf::cover(); std::vector<uint8_t> b(src, src + n), fl;
+    static thread_local Cov CV; CV = axdf::cover(); std::vector<uint8_t> b(src, src + n), fl; int32_t tk[256]; for (int i = 0; i < 256; i++) tk[i] = 100;
     for (uint32_t o = 0; o < n || (n == 0 && o == 0); o += CHUNK) { const uint32_t k = std::min(n - o, CHUNK); const uint8_t f = n ? probe(b.data() + o, k) : 0; fl.push_back(f);
         if (f == 1) e8_fwd(b.data() + o, k); else if (f >= 2) d_fwd(b.data() + o, k, f - 1u); if (n == 0) break; }
     b.resize((size_t)n + 16, 0); out.clear(); out.reserve(n / 2 + 1024);
@@ -104,11 +117,12 @@ inline bool encode_opt(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out
         if (q.adapt && sc.size() > 2000) { uint64_t h[256]; auto ent = [&](const std::vector<uint8_t>& s) { memset(h, 0, sizeof h); for (uint8_t x : s) h[x]++; double e = 0; for (int i = 0; i < 256; i++) if (h[i]) e -= (double)h[i] * __builtin_log2((double)h[i] / (double)s.size()); return s.empty() ? 0.0 : 16 * e / (double)s.size(); };
             tb = (int32_t)ent(sc); const int32_t e0 = (int32_t)ent(s0), e1 = (int32_t)ent(s1); if (s2.size() > 200) { ent(s2); for (int i = 0; i < 256; i++) hi2[i] = std::min(128, bits16(h[i], s2.size())); }
             ob[KS] = std::max(48, e0 - 8); ob[KN] = e0 + std::max(64, e1); ob[KF] = e0 + 126;                       // + hi2[top byte]
+            if (q.tkp) { memset(h, 0, sizeof h); for (uint8_t x : sc) h[x]++; for (int i = 0; i < 256; i++) { const int32_t w = std::min(176, std::max(32, (int32_t)(-16.0 * __builtin_log2(((double)h[i] + 0.3) / ((double)sc.size() + 77)) + 0.5))) + (int32_t)q.tp; tk[i] = (tk[i] + w) / 2; } recover(CV, tk, ob, (int32_t)q.lb); }
             if (sl.size() > 4000) { ent(sl); for (int i = 0; i < 256; i++) lc[i] = (lc[i] + std::min(160, bits16(h[i], sl.size()))) / 2; } }
         axdf::put_stream2(out, sc); axdf::put_stream2(out, sl); axdf::put_stream2(out, s0); axdf::put_stream2(out, s1); axdf::put_stream2(out, s2); blk = 0; sc.clear(); sl.clear(); s0.clear(); s1.clear(); s2.clear(); };
     auto emit = [&](uint32_t e, uint32_t d) { const Ent& t = TAB[e]; sc.push_back((uint8_t)e); if (t.lit) { const size_t z = sl.size(); sl.resize(z + t.lit); memcpy(sl.data() + z, B + anc, t.lit); }
         if (t.kind >= KS) { const uint32_t v = d - MIND; s0.push_back((uint8_t)v); if (t.kind >= KN) s1.push_back((uint8_t)(v >> 8)); if (t.kind == KF) s2.push_back((uint8_t)(v >> 16)); rep = d; }
-        anc += t.lit + t.len; blk += t.lit + t.len; if (blk >= EBLK) flush(0); };
+        anc += t.lit + t.len; blk += t.lit + t.len; if (blk >= q.eb << 10) flush(0); };
     std::vector<uint16_t> len[3]; std::vector<uint32_t> dst[3], ra(SEG + 16), inf(SEG + 16); std::vector<int32_t> cs(SEG + 16); const Fnd fd_{B, T1, T2, q.sa && n > 1 ? s1a.data() : nullptr, K1, K2, W1, W2, S1, S2, q.nice}; for (int k = 0; k < 3; k++) { len[k].resize(SEG); dst[k].resize(SEG); }
     struct St { uint32_t p, d; uint16_t l; uint8_t k; }; std::vector<St> path;
     for (uint32_t c0 = 0; c0 < lim; c0 += SEG) {
@@ -116,7 +130,7 @@ inline bool encode_opt(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out
         (fd_.A && !W2 && W1 <= 2 ? W1 == 2 ? find_sa<2> : find_sa<1> : find_seg)(fd_, c0, m, len[0].data(), len[1].data(), len[2].data(), dst[0].data(), dst[1].data(), dst[2].data());
         const uint64_t t2_ = __rdtsc(); TFI += t2_ - t1_;         int32_t lr[64]; lr[0] = 0; for (uint32_t x = 1; x < 64; x++) lr[x] = x <= 3 ? 10 * (int32_t)x : x < 8 ? 60 : tb; 
         std::fill(cs.begin(), cs.begin() + m + 1, INT32_MAX / 2); cs[0] = 0; ra[0] = rep; inf[0] = std::min(63u, c0 - anc) << 20;
-        { const Dp q_{B, &CV, lc, ob, hi2, lr, tb, (int32_t)q.tp, q.nice, NT.data()}; const uint16_t* const L3[3] = {len[0].data(), len[1].data(), len[2].data()}; const uint32_t* const D3[3] = {dst[0].data(), dst[1].data(), dst[2].data()}; dp_seg(q_, c0, m, cs.data(), ra.data(), inf.data(), L3, D3); }
+        { const Dp q_{B, &CV, lc, ob, hi2, lr, tb, q.tkp ? 0 : (int32_t)q.tp, q.nice, NT.data()}; const uint16_t* const L3[3] = {len[0].data(), len[1].data(), len[2].data()}; const uint32_t* const D3[3] = {dst[0].data(), dst[1].data(), dst[2].data()}; dp_seg(q_, c0, m, cs.data(), ra.data(), inf.data(), L3, D3); }
         const uint64_t t3_ = __rdtsc(); TDP += t3_ - t2_; path.clear(); for (uint32_t i = m; i > 0;) { const uint32_t L = inf[i] & 0xFFFF, k = (inf[i] >> 16) & 15; if (k != KL) path.push_back({c0 + i - L, ra[i], (uint16_t)L, (uint8_t)k}); i -= L; }
         for (size_t t = path.size(); t-- > 0;) { St x = path[t]; uint32_t p = x.p, l = x.l; int k = x.k; if (p < anc) continue;
             while (p - anc > LM) { uint32_t y = 128; while (y > p - anc) y >>= 1; emit(CV.kl[y], 0); }
