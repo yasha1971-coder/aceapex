@@ -2,13 +2,16 @@
 // frames of FORMAT_DENSE (frame version 1, table df1) that src/dense/dense_codec.h decodes. axdl::encode_frame there is the slower first
 // encoder; level 22's block method 2 keeps it, and with it its bytes. Own code.
 //   candidates  the two suffix-order neighbours of a position (libsais; PSV / NSV in one stack pass) and a 2-way hash table of 4-byte keys
-//   parse       dynamic programming over 64 KiB segments, 8 lengths at a time. Prices are 1/16 bits after Huffman: literals by value, offset
+//   parse       dynamic programming over 64 KiB segments, 8 (AVX2) or 4 lengths at a time. Prices are 1/16 bits after Huffman: literals by value, offset
 //               bytes by class, commands by their own frequency in the blocks before
 //   cover       a match and the literals before it are written with the cheapest sequence of table commands, from a table rebuilt per E block
 //   E blocks    512 KiB of output; a stream that Huffman would shorten by less than 140/1024 is stored raw - the decoder copies it
 // Integer arithmetic only: the same bytes on every host and compiler (claim head_dense_fixtures).
 #pragma once
 #include "dense_codec.h"
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace axde {
 using namespace axdl;
@@ -46,6 +49,9 @@ inline uint32_t vlen(const uint8_t* a, const uint8_t* b) { const uint32_t m = ~(
 #elif defined(__aarch64__)
 constexpr uint32_t VL = 16;
 inline uint32_t vlen(const uint8_t* a, const uint8_t* b) { const uint64_t m = ~vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(vceqq_u8(vld1q_u8(a), vld1q_u8(b))), 4)), 0); return m ? (uint32_t)__builtin_ctzll(m) >> 2 : 16; }
+#elif defined(__SSE2__)
+constexpr uint32_t VL = 16;
+inline uint32_t vlen(const uint8_t* a, const uint8_t* b) { const uint32_t m = (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_loadu_si128((const __m128i*)a), _mm_loadu_si128((const __m128i*)b))) ^ 0xFFFFu; return m ? (uint32_t)__builtin_ctz(m) : 16; }
 #else
 constexpr uint32_t VL = 8;
 inline uint32_t vlen(const uint8_t* a, const uint8_t* b) { const uint64_t x = ld64(a) ^ ld64(b); return x ? (uint32_t)__builtin_ctzll(x) >> 3 : 8; }
@@ -88,20 +94,35 @@ __attribute__((noinline)) inline void find_seg(const uint8_t* const base, const 
             for (const uint32_t e = std::min(m, i + bm - 1); i < e; i++) { uint32_t* const q = T + (size_t)WAYS * ((ld64(B + i) * K) >> (64 - HB1)); for (uint32_t x = WAYS; --x > 0;) q[x] = q[x - 1]; q[0] = c0 + i; for (int k = 0; k < 3; k++) o.len[k][i] = 0; }
             lp[0] = lp[1] = 0; } } }
 
+// The parse is compiled twice where the build is a baseline x86-64 one (the release package): without AVX2 GCC turns the 8-lane relaxation
+// into scalar code, five times slower. The same integers, the same choices, the same bytes. The condition is ax_fast.h's AXF_CLONES.
+#if defined(__x86_64__) && defined(__linux__) && defined(__GLIBC__) && ((defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 6) || (defined(__clang__) && __clang_major__ >= 14)) && !defined(AXF_NO_CLONES)
+#define AXDE_CLONES __attribute__((target_clones("avx2", "default")))
+#else
+#define AXDE_CLONES
+#endif
 // ---- parse. Node i: C cost, R the repeat distance there (after a match: its distance), I = length | kind << 16 | literal run << 20 ----
-typedef int32_t v8i __attribute__((vector_size(32))); typedef int16_t v8s __attribute__((vector_size(16)));
+// LANES: lengths relaxed at a time - the width the target compares in one instruction (8 = AVX2, 4 = NEON; a wider vector is split into scalars)
+#if !defined(AXDE_LANES) && defined(__aarch64__)
+#define AXDE_LANES 4
+#elif !defined(AXDE_LANES)
+#define AXDE_LANES 8
+#endif
+constexpr uint32_t LANES = AXDE_LANES;
+typedef int32_t vni __attribute__((vector_size(4 * AXDE_LANES))); typedef int16_t vns __attribute__((vector_size(2 * AXDE_LANES)));
 struct Prices { int32_t lc[256], ob[5], hi2[256], tk[256], tb, lr[64]; };
 struct Nodes { int32_t C[SEG + 16]; uint32_t R[SEG + 16], I[SEG + 16]; };
-__attribute__((noinline)) inline void parse_seg(const uint8_t* const B, const Cover& cv, const Prices& q, const uint8_t* const NT, uint32_t c0, uint32_t m, const Cand& cd, Nodes& nd) {
+AXDE_CLONES __attribute__((noinline)) static void parse_seg(const uint8_t* const B, const Cover& cv, const Prices& q, const uint8_t* const NT, uint32_t c0, uint32_t m, const Cand& cd, Nodes& nd) {
     int32_t* const C = nd.C; uint32_t* const R = nd.R; uint32_t* const I = nd.I;
     for (uint32_t i = 0; i < m; i++) { const int32_t c = C[i]; const uint32_t u = I[i] >> 20, r = R[i], p = c0 + i;
         { const uint32_t u2 = u + (u < 63); const int32_t v = c + q.lc[B[p]] + q.lr[u2] - q.lr[u]; if (v < C[i + 1]) { C[i + 1] = v; R[i + 1] = r; I[i + 1] = 1 | (uint32_t)KL << 16 | u2 << 20; } }
         const uint32_t row = std::min(u, LM) * TM; const int32_t cb = c - q.lr[u];   // the literal run's estimate gives way to the exact price of its commands
         auto one = [&](uint32_t L, int32_t v, uint32_t k, uint32_t d) { if (v < C[i + L]) { C[i + L] = v; R[i + L] = d; I[i + L] = L | k << 16; } };
         auto many = [&](uint32_t lo, uint32_t M, int32_t o, const int16_t* y, uint32_t k, uint32_t d) __attribute__((always_inline)) {   // lengths lo..M (<= 96), the last group by its mask
-            const v8i seq = {0, 1, 2, 3, 4, 5, 6, 7}; const v8i vd = seq * 0 + (int32_t)d;
-            for (uint32_t L = lo; L <= M; L += 8) { v8s y8; memcpy(&y8, y + L, 16); v8i cc, rr, ii; memcpy(&cc, C + i + L, 32); const v8i v = __builtin_convertvector(y8, v8i) + o, Ls = seq + (int32_t)L, g = (v < cc) & (Ls <= (int32_t)M);
-                memcpy(&rr, R + i + L, 32); memcpy(&ii, I + i + L, 32); cc = (cc & ~g) | (v & g); rr = (rr & ~g) | (vd & g); ii = (ii & ~g) | ((Ls | (int32_t)(k << 16)) & g); memcpy(C + i + L, &cc, 32); memcpy(R + i + L, &rr, 32); memcpy(I + i + L, &ii, 32); } };
+            vni seq; for (uint32_t x = 0; x < LANES; x++) seq[x] = (int32_t)x;
+            const vni vd = seq * 0 + (int32_t)d;
+            for (uint32_t L = lo; L <= M; L += LANES) { vns y0; memcpy(&y0, y + L, sizeof y0); vni cc, rr, ii; memcpy(&cc, C + i + L, sizeof cc); const vni v = __builtin_convertvector(y0, vni) + o, Ls = seq + (int32_t)L, g = (v < cc) & (Ls <= (int32_t)M);
+                memcpy(&rr, R + i + L, sizeof rr); memcpy(&ii, I + i + L, sizeof ii); cc = (cc & ~g) | (v & g); rr = (rr & ~g) | (vd & g); ii = (ii & ~g) | ((Ls | (int32_t)(k << 16)) & g); memcpy(C + i + L, &cc, sizeof cc); memcpy(R + i + L, &rr, sizeof rr); memcpy(I + i + L, &ii, sizeof ii); } };
         if (r && u && r <= p && B[p] == B[p - r] && B[p + 1] == B[p + 1 - r]) { const uint32_t M = mlen2(B + p, B + p - r, std::min<uint32_t>(MM, m - i)); if (M > NICE) one(M, cb + q.tb * NT[M], KR, r); else if (M >= 2) many(2, M, cb, cv.tc[KR].data() + row, KR, r); }
         uint32_t lo = 4; for (uint32_t k = 0; k < 3; k++) { const uint32_t M = cd.len[k][i]; if (M < lo) continue; const uint32_t d = cd.dist[k][i]; const int32_t o = cb + q.ob[KS + k] + (k == 2 ? q.hi2[(uint8_t)((d - MIND) >> 16)] : 0);
             if (M >= NICE) one(M, o + q.tb * NT[M], KS + k, d); else many(lo, M, o, cv.tc[KS + k].data() + row, KS + k, d); lo = M + 1; } } }

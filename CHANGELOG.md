@@ -4,7 +4,13 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased
+## v2.13.0 — 2026-12-24
+
+Level 27, a dense profile that decodes fast on one thread, and a faster level 22 encoder.
+- **Level 27 writes header version 9.** No release up to 2.12 reads it, nor do the C99 decoder, the Python package and the GPU library:
+  each refuses such an archive with an error code and hands out no bytes. Until 2.12.0 level 27 was an unlisted level that wrote the
+  default profile.
+- Unchanged: the bytes of levels 0-26, of `--ra`, `--ra-gpu` and `--profile fastq`.
 
 - **Level 27: the DENSE profile, header version 9 (`docs/FORMAT_DENSE.md`; DENSEL-LEVEL-1, from the draft PR #100).** Blocks of 16 MiB,
   each an LZ stream of byte-aligned commands in Huffman or raw streams, after an optional filter per 1 MiB. Between the default profile
@@ -13,10 +19,14 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   - Readers: the C++ library and CLI built with `AX_BWT`. The C99 decoder, the Python package and the GPU library refuse version 9 with
     an error code, as every release up to 2.12.0 does. Until 2.12.0 level 27 was an unlisted level that wrote the default profile.
   - The bytes of every other level are unchanged. The archive is the same on every host and with any number of threads.
-  - Price: the encoder holds about 210 MiB per thread for a 16 MiB block.
+  - Speed of the 2.13.0 package on silesia.tar, EPYC 4344P, 1 thread, median of 5: compression 18.3 MB/s, decompression 2557 MB/s
+    (blocks only, without the hash of the whole file and the write).
+  - Price: compression is slow, and the encoder holds about 210 MiB per thread for a 16 MiB block.
   - How it was tuned: parameters were chosen on DEV-2, but the size limit it had to stay under (57.48 MB on silesia.tar) was taken from
     the TurboBench table for that file.
   - Claims `head_dense_*` (9), level 27 in `head_san_multiblock`, `head_unknown_version`, api_fuzz, fuzz_api and fuzz_dense.
+- Level 22 compresses faster with the same archive bytes (BWTENC-2 a): silesia.tar 1.62 -> 1.92 MB/s, EPYC 4344P, 1 thread. The run
+  transform of a BWT image is computed once for its four coders; the match finder and the parse of method 2 do less work for the same choices.
 - Level 22, blocks coded by method 2 (CLD2, FORMAT_BWT 6.5): their streams and filters are decoded faster, the same bytes and the
   same refusals (DENSEL-PATH-1). The inverse filters work on 16 bytes at a time (SSSE3, AArch64 NEON), the Huffman loop keeps no bit
   counter per symbol. EPYC 4344P, 1 thread, GCC 11.4: a tar of ELF files 625 -> 704 MB/s, silesia.tar 105.1 -> 105.8 MB/s (one of

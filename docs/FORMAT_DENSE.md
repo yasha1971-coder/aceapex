@@ -1,6 +1,6 @@
 # ACEPX2 header version 9 — the DENSE profile, and the DENSE-L frame
 
-Status: on `dev`, not in a release yet (ACEAPEX-DENSEL-LEVEL-1). No release up to 2.12.0 reads version 9: they refuse it with an error code.
+Status: released in ACEAPEX 2.13.0 (ACEAPEX-DENSEL-LEVEL-1). No release up to 2.12.0 reads version 9: they refuse it with an error code.
 - **The frame (section 4)** is also what block method 2 of header version 7 (CLD2, [FORMAT_BWT.md](FORMAT_BWT.md) 6.5) is built from.
 - **The container (sections 1-3)** comes from the draft TRINITY-DENSEL-EMBED-1 (PR #100, never merged: header version 6 and profile 4 there,
   both since taken by the FASTQ profile). It differs from the draft by its numbers and by the digest of every frame (2.1).
