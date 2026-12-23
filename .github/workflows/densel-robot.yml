@@ -1,0 +1,47 @@
+# DENSEL-PATH-1 / crown check on the machines of the TurboBench robot (REL: BUS card ACEAPEX-DENSEL-PATH-1). The branch carries only this workflow
+# and the research sources; TurboBench is built from its public commit 4c7b72d (submodule aceapex = our dev f3e26e8) with the robot's flags.
+name: densel-robot
+on: push
+permissions: {contents: read}
+jobs:
+  fast:
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with: {path: d}
+    - &tb
+      name: TurboBench
+      run: |
+        if [ "$(uname)" = Linux ]; then sudo apt-get update -qq; sudo apt-get install -y -qq build-essential nasm libomp-dev clang golang; lscpu | grep -E "Model name|^CPU\(s\)|Vendor"
+        else brew install nasm libomp llvm golang >/dev/null 2>&1 || true; echo "$(brew --prefix llvm)/bin" >> $GITHUB_PATH; sysctl -n machdep.cpu.brand_string; fi
+        git init -q tb && cd tb && git remote add origin https://github.com/powturbo/TurboBench.git && git fetch -q --depth 1 origin 4c7b72d && git checkout -q FETCH_HEAD || { git fetch -q --depth 5 origin; git checkout -q 4c7b72d; }
+        git submodule update --init --recursive --depth 1 -j8 >/dev/null 2>&1; git log --oneline -1 | cat; git -C aceapex log --oneline -1 | cat
+    - &build
+      name: build
+      run: |
+        cd tb; if [ "$(uname)" = Linux ]; then make -j4 STATIC=1 PHAZ=0 RUST=0 > ../make.log 2>&1 || make STATIC=1 PHAZ=0 RUST=0 >> ../make.log 2>&1 || { tail -30 ../make.log; exit 1; }
+        else export PATH="$(brew --prefix llvm)/bin:$PATH"; make -j3 RUST=0 PHAZ=0 > ../make.log 2>&1 || make RUST=0 PHAZ=0 >> ../make.log 2>&1 || { tail -30 ../make.log; exit 1; }; fi; ls -la turbobench
+        curl -sSL --retry 3 https://github.com/DataCompression/corpus-collection/raw/main/Silesia-Corpus/silesia.tar.gz | gunzip -c > silesia.tar; python3 -c "import hashlib;h=hashlib.sha256(open('silesia.tar','rb').read()).hexdigest();print(h);assert h.startswith('a667bac80089b3d0')"
+    - name: DENSE-L before
+      run: |
+        case "$(uname -m)" in x86_64) M=-march=haswell;; arm64) M=;; *) M=-march=armv8-a;; esac
+        cc -O3 $M -Id/libsais/include -c d/libsais/src/libsais.c -o sais.o; c++ -std=c++17 -O3 $M -w -Id/src -Id/libsais/include -Id d/rbench.cpp sais.o -o rbench
+        ./rbench tb/silesia.tar 15 sa=1 w1=2 w2=0 tp=20; ./rbench tb/silesia.tar 15 sa=1 w1=1 w2=0 b1=16 tp=40
+    - name: FAST group as the robot, then aceapex 13
+      run: |
+        cd tb; if [ "$(uname)" = Linux ]; then ./turbobench silesia.tar -U -V0 -eFAST -i1,3; else ./turbobench silesia.tar -U -V0; fi > fast.log 2>&1; ./turbobench silesia.tar.tbb -p4 > /dev/null 2>&1; cat silesia.tar.md; ./turbobench silesia.tar -eaceapex,13/zstd,9/misa77,11 -i1,3 2>/dev/null | tail -5
+    - name: DENSE-L after
+      run: ./rbench tb/silesia.tar 15 sa=1 w1=2 w2=0 tp=20; ./rbench tb/silesia.tar 5 stock=1
+  bwt:
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+    - *tb
+    - *build
+    - name: BWT group as the robot plus aceapex 22 (our dev, no change of TurboBench)
+      run: |
+        cd tb; ./turbobench silesia.tar -V0 -eBWT -aBWT > b1.log 2>&1; ./turbobench silesia.tar -V0 -U -ebwtsatan,7b68m,8b68m,9b68m -b68m -aBWT > b2.log 2>&1; ./turbobench silesia.tar@BWT.tbb -p4 >/dev/null 2>&1; echo "== robot table"; cat silesia.tar.md
+        ./turbobench silesia.tar -V0 -U -eaceapex,22 -aBWT > b3.log 2>&1; ./turbobench silesia.tar@BWT.tbb -p4 >/dev/null 2>&1; echo "== with aceapex 22"; cat silesia.tar.md; tail -5 b3.log
