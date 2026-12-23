@@ -1,0 +1,34 @@
+# macOS gate of 2.13.0 (REL213-1): levels 22, 26 and 27 on a tar and on a non-tar input, Apple clang, arm64. The branch that carries
+# this file has no other workflow; the source under test is checked out by its full SHA (CAND). Archives must equal the x86-64 package
+# byte for byte (EXPECT: "<input>.<level> <header version> <sha256>", written by mac_expect.sh), decoded output must equal the input.
+name: gate-macos-213
+on: push
+permissions:
+  contents: read
+env:
+  CAND: "e88d27b63df021015974e036b794e9dd20342a8f"
+  SIL_SHA: "a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2"
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with: {path: gate}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with: {ref: "e88d27b63df021015974e036b794e9dd20342a8f", path: src}
+    - name: build
+      run: |
+        brew install zstd pkg-config >/dev/null 2>&1 || true
+        echo "CPATH=$(brew --prefix)/include" >> $GITHUB_ENV; echo "LIBRARY_PATH=$(brew --prefix)/lib" >> $GITHUB_ENV
+        clang++ --version | head -1; uname -m; sysctl -n hw.ncpu hw.memsize
+        test "$(git -C src rev-parse HEAD)" = "$CAND"
+        export CPATH="$(brew --prefix)/include" LIBRARY_PATH="$(brew --prefix)/lib"
+        make -C src CC=clang CXX=clang++ aceapex && src/aceapex --version
+    - name: inputs
+      run: |
+        curl -sSL --retry 3 https://github.com/DataCompression/corpus-collection/raw/main/Silesia-Corpus/silesia.tar.gz | gunzip -c > sil.tar
+        echo "$SIL_SHA  sil.tar" | shasum -a 256 -c -
+        tail -c +2 sil.tar > nottar.bin
+    - name: levels 22, 26 and 27, control first
+      run: bash gate/mac_check.sh src/aceapex gate/mac_expect.txt
