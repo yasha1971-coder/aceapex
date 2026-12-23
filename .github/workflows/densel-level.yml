@@ -1,11 +1,11 @@
 # DENSEL-LEVEL-1 item 5: level 27 inside TurboBench itself on the robot's machine types. TurboBench 4c7b72d with its robot flags; the aceapex
-# submodule is checked out at the branch commit and "27" is added to the plugin's level list - in this working copy only.
+# (third run: x86 only, to meet EPYC 9V45 again.) The aceapex submodule is checked out at the branch commit and "27" is added to the plugin's level list - in this working copy only.
 name: densel-level
 on: push
 permissions: {contents: read}
 jobs:
   fast:
-    strategy: {fail-fast: false, matrix: {include: [{os: ubuntu-24.04, n: 1}, {os: ubuntu-24.04, n: 2}, {os: ubuntu-24.04, n: 3}, {os: ubuntu-24.04, n: 4}, {os: ubuntu-24.04, n: 5}, {os: ubuntu-24.04, n: 6}, {os: ubuntu-24.04-arm, n: 1}]}}
+    strategy: {fail-fast: false, matrix: {include: [{os: ubuntu-24.04, n: 1}, {os: ubuntu-24.04, n: 2}, {os: ubuntu-24.04, n: 3}, {os: ubuntu-24.04, n: 4}, {os: ubuntu-24.04, n: 5}, {os: ubuntu-24.04, n: 6}, {os: ubuntu-24.04, n: 7}, {os: ubuntu-24.04, n: 8}]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 200
     steps:
