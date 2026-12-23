@@ -2225,6 +2225,7 @@ static int ax_cli_close_out(FILE* f, const char* out_path) {
 #include "ax_cm.h"          // CM profile (header version 4): level 21, ax_cm_* (2.7.0, docs/CM-1.md)
 #include "ax_bwt.h"         // BWT profile (header version 5): level 22, ax_bwt_* (2.8.0, docs/FORMAT_BWT.md; codec only with AX_BWT)
 #include "ax_fastq.h"       // FASTQ record-block profile (header version 6): ax_fastq_* (FQPROF-1, docs/FORMAT_FASTQ.md)
+#include "ax_dense.h"       // DENSE profile (header version 9): level 27, ax_dense_* (docs/FORMAT_DENSE.md; codec only with AX_BWT)
 #include "ax_fast8.h"       // fast profile, header version 8: level 26, absolute-source commands + block digests (FASTP7-EMBED-1, docs/FORMAT_FAST.md 7)
 static inline bool ax_fast8_level(int level) { return level == AX_FAST8_LEVEL; }
 // level 26 in the CLI: src -> archive file
@@ -2320,6 +2321,23 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
             else { fwrite(arc.data(), 1, (size_t)total, fout); rc = ax_cli_close_out(fout, out_path);
                 fprintf(stderr, "  Profile:    BWT, blocks of %u\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs, %d threads)\n",
                         axb::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
+#ifdef _WIN32
+        free((void*)src);
+#else
+        if (src_is_mmap) munmap((void*)src, src_size); else free((void*)src);
+#endif
+        return rc;
+    }
+    if (ax_dense_level(level)) {                         // DENSE profile (header version 9): blocks of 16 MiB on the pool
+        const double t0 = now_sec(); std::vector<uint8_t> arc(ax_dense_bound(src_size));
+        const int64_t total = ax_dense_compress(src, src_size, arc.data(), arc.size(), threads); const double t_enc = now_sec() - t0;
+        int rc = 1;
+        if (total < 0) fprintf(stderr, "DENSE encode failed (%lld)%s\n", (long long)total, total == -2 ? " - this build has no DENSE codec (AX_BWT)" : "");
+        else { FILE* fout = ax_cli_open_out(out_path);
+            if (!fout) fprintf(stderr, "Cannot write: %s\n", out_path);
+            else { fwrite(arc.data(), 1, (size_t)total, fout); rc = ax_cli_close_out(fout, out_path);
+                fprintf(stderr, "  Profile:    DENSE, blocks of %u\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs, %d threads)\n",
+                        axd::rd32(arc.data() + 20), src_size, (long long)total, (double)src_size / (double)total, total * 8.0 / src_size, src_size / t_enc / 1e6, t_enc, threads); } }
 #ifdef _WIN32
         free((void*)src);
 #else
@@ -2694,6 +2712,24 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
         free(dst); return ok ? 0 : 1;
     }
+    if (axd::is_v9((const uint8_t*)&hdr, sizeof hdr)) {   // DENSE profile (header version 9): the whole file in memory, blocks on the pool
+        fprintf(stderr,"[*] Decompress: %s -> %s (DENSE profile)\n",in_path,out_path);
+        fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
+        if (fsz < 68) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        const size_t ssz = (size_t)fsz; std::vector<uint8_t> arc(ssz);
+        if (fread(arc.data(), 1, ssz, fin) != ssz) { fprintf(stderr,"Cannot read: %s\n",in_path); fclose(fin); return 1; }
+        fclose(fin);
+        axd::Arc a; if (axd::open(arc.data(), ssz, a) != 0) { fprintf(stderr,"Corrupt archive (header, block table or memory over the limit), or this build has no DENSE codec\n"); return 1; }
+        if (!ax_cli_out_ok(a.orig)) return 1;
+        uint8_t* dst = ax_big_malloc((size_t)a.orig); if (!dst) return 1;
+        const int T = ax_decode_budget(threads, a.orig);
+        const double t0 = now_sec(); const int dr = ax_dense_decode_blocks(a, 0, a.nb, dst, T); const double dec_time = now_sec() - t0;
+        const bool ok = dr == 0 && OUR_CHECKSUM(dst, (size_t)a.orig) == a.xxh;
+        if (ok) { FILE* fout = fopen(out_path, "wb"); if (!fout || fwrite(dst, 1, (size_t)a.orig, fout) != (size_t)a.orig) { fprintf(stderr,"Cannot write: %s\n",out_path); if (fout) fclose(fout); free(dst); return 1; } if (fclose(fout)) { free(dst); return 1; } }
+        fprintf(stderr,"  Profile: DENSE, %u blocks of up to %u, %d threads\n  Decode: %.2f MB/s  (%.3fs)\n", a.nb, a.bs, T, a.orig / dec_time / 1e6, dec_time);
+        if (dr) fprintf(stderr,"  Status: ❌ DECODE ERROR (%s)\n", dr == -3 ? "out of memory" : "corrupt block"); else if (!ok) fprintf(stderr,"  Status: ❌ HASH MISMATCH\n");
+        free(dst); return ok ? 0 : 1;
+    }
     if (axc::is_v4((const uint8_t*)&hdr, sizeof hdr)) {   // CM profile (2.7.0): the whole file in memory, blocks on the pool
         fprintf(stderr,"[*] Decompress: %s -> %s (CM profile)\n",in_path,out_path);
         fseek(fin, 0, SEEK_END); const long fsz = ftell(fin); fseek(fin, 0, SEEK_SET);
@@ -2713,7 +2749,7 @@ static int do_decompress(const char* in_path, const char* out_path, int threads)
         free(dst); return ok ? 0 : 1;
     }
     if (axf_le32(hdr.version) != 2) {
-        fprintf(stderr,"Unsupported format version %u (this build reads 2 to 8)\n", axf_le32(hdr.version));
+        fprintf(stderr,"Unsupported format version %u (this build reads 2 to 9)\n", axf_le32(hdr.version));
         return 1;
     }
     fprintf(stderr,"[*] Decompress: %s -> %s\n",in_path,out_path);
@@ -2876,6 +2912,15 @@ static int do_test(const char* in_path, int threads, int level=2) {
         const double t0 = now_sec(); const int64_t r = total > 0 ? ax_bwt_decompress(arc.data(), (size_t)total, dst.data(), dst.size(), threads) : -2; const double t_dec = now_sec() - t0;
         const bool ok = r == (int64_t)src_size && std::equal(src, src + src_size, dst.data());   // (memcmp here: a gcc -Wstringop-overread false positive)
         fprintf(stderr,"\n  ACEAPEX BWT PROFILE TEST\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.3fs, %d threads)\n  Status: %s\n",
+                src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
+        free(src); return ok ? 0 : 1;
+    }
+    if (ax_dense_level(level)) {                        // DENSE profile: encode to memory, decode, compare
+        std::vector<uint8_t> arc(ax_dense_bound(src_size ? src_size : 1)); const int64_t total = src_size ? ax_dense_compress(src, src_size, arc.data(), arc.size(), threads) : -2;
+        const double t_enc = now_sec() - t_total_t; std::vector<uint8_t> dst(src_size ? src_size : 1);
+        const double t0 = now_sec(); const int64_t r = total > 0 ? ax_dense_decompress(arc.data(), (size_t)total, dst.data(), dst.size(), threads) : -2; const double t_dec = now_sec() - t0;
+        const bool ok = r == (int64_t)src_size && std::equal(src, src + src_size, dst.data());   // (memcmp here: a gcc -Wstringop-overread false positive)
+        fprintf(stderr,"\n  ACEAPEX DENSE PROFILE TEST\n  Original:   %14zu bytes\n  Compressed: %14lld bytes\n  Ratio:  %.5fx   BPB: %.4f\n  Encode: %.2f MB/s  (%.3fs)\n  Decode: %.2f MB/s  (%.3fs, %d threads)\n  Status: %s\n",
                 src_size, (long long)total, total > 0 ? (double)src_size / (double)total : 0.0, total > 0 ? total * 8.0 / src_size : 0.0, src_size / t_enc / 1e6, t_enc, src_size / t_dec / 1e6, t_dec, threads, ok ? "✅ BIT-PERFECT" : "❌ MISMATCH");
         free(src); return ok ? 0 : 1;
     }
@@ -3142,13 +3187,13 @@ int main(int argc, char** argv) {
             "  %s d --in <f.aet> --out <f> [--max-out BYTES]   (--in -: stdin; --out - or -c: streaming decode to stdout)\n  %s t --in <f> [--threads N]\n"
             "  %s r --in <f.aet> --out <f> --region OFFSET LENGTH   (bytes of the original)\n"
             "  %s faidx <f.aet> [-n W] [-r regions.txt] [chr:start-end ...]   (as samtools faidx; index <f.aet>.fai)\n"
-            "  c, t: --level N (1-9 fast, 11-14 default, 21 CM, 22 BWT, 26 fast with block digests; none = 12) or --profile fast|default|cm|bwt [--level k]\n"
+            "  c, t: --level N (1-9 fast, 11-14 default, 21 CM, 22 BWT, 26 fast with block digests, 27 DENSE; none = 12) or --profile fast|default|cm|bwt|dense [--level k]\n"
             "        --ra: region access (default profile only): 64 KiB blocks for fast reads of small regions, same format\n"
             "        --ra-gpu: --ra with the open profile (no zstd frame) for region reads on the GPU, same format\n",
             argv[0],argv[0],argv[0],argv[0],argv[0]);
         return 1;
     }
-    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dflt=false, lvset=false, fq=false; int ra=0;
+    const char* cmd=argv[1]; const char* in=nullptr; const char* out=nullptr; int thr=8; int level=0; bool fast=false, cm=false, bwt=false, dense=false, dflt=false, lvset=false, fq=false; int ra=0;
     uint64_t reg_off=0,reg_len=0;
     for(int i=2;i<argc;i++) {
         if (!strcmp(argv[i],"--in")&&i+1<argc) in=argv[++i];
@@ -3160,7 +3205,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i],"--fast")) { level=11; lvset=true; }
         else if (!strcmp(argv[i],"--ra")) ra=1;   // 2.10 (ARCH-GPU-1C): aceapex_compress_ra
         else if (!strcmp(argv[i],"--ra-gpu")) ra=2;   // 2.10: aceapex_compress_ra_gpu (open profile + 64 KiB blocks)   // the default profile's fast level (2.7.x level 1)
-        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"bwt")) bwt=true; else if (!strcmp(p,"fastq")) fq=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm, bwt, fastq)\n",p); return 1; } }
+        else if (!strcmp(argv[i],"--profile")&&i+1<argc) { const char* p=argv[++i]; if (!strcmp(p,"fast")) fast=true; else if (!strcmp(p,"cm")) cm=true; else if (!strcmp(p,"bwt")) bwt=true; else if (!strcmp(p,"dense")) dense=true; else if (!strcmp(p,"fastq")) fq=true; else if (!strcmp(p,"default")) dflt=true; else { fprintf(stderr,"unknown profile %s (default, fast, cm, bwt, dense, fastq)\n",p); return 1; } }
         else if (!strcmp(argv[i],"--region")&&i+2<argc) { reg_off=strtoull(argv[++i],nullptr,10); reg_len=strtoull(argv[++i],nullptr,10); }
     }
     // 2.8.0 level numbers (TurboBench #78; ax_level_internal in ax_fast_glue.h): --level N is the library's level - 1..9 the
@@ -3171,14 +3216,15 @@ int main(int argc, char** argv) {
     else if (dflt) { if (!lvset || level == 0) level = 12; else if (level >= 1 && level <= 4) level += 10; else if (level < 11 || level > 14) { fprintf(stderr,"--profile default has levels 1..4\n"); return 1; } }
     else if (cm) { if (level == 0 || level == 1) level = 21; else if (level == 2) level = 23; else if (level != 21 && level != 23) { fprintf(stderr,"--profile cm has levels 1 (= 21) and 2 (= 23)\n"); return 1; } }   // 2.9.0: cm 2 = library 23 (model 4)
     else if (bwt) { if (level == 0 || level == 1) level = 22; else if (level != 22) { fprintf(stderr,"--profile bwt has level 1 only\n"); return 1; } }   // BWT (2.8.0) = library level 22
+    else if (dense) { if (level == 0 || level == 1) level = 27; else if (level != 27) { fprintf(stderr,"--profile dense has level 1 only\n"); return 1; } }   // DENSE = library level 27
     level = ax_level_internal(level);   // the encoders keep the 2.7.x numbers (0 -> 2.7.x level 2 = library 12)
-    if (ra) { if (ax_fast_level(level) || ax_fast8_level(level) || ax_cm_level(level) || ax_bwt_level(level)) { fprintf(stderr,"--ra / --ra-gpu: default profile levels only (11-14)\n"); return 1; }
+    if (ra) { if (ax_fast_level(level) || ax_fast8_level(level) || ax_cm_level(level) || ax_bwt_level(level) || ax_dense_level(level)) { fprintf(stderr,"--ra / --ra-gpu: default profile levels only (11-14)\n"); return 1; }
               g_ra = ra; }   // this thread and the encoder threads it starts (AxSpawn)
     if (!in) { fprintf(stderr,"--in required\n"); return 1; }
 #ifndef _WIN32
     if ((!strcmp(cmd,"c") || !strcmp(cmd,"d")) && ax_cli_stdin(in)) return 1;
 #endif
-    if (fq && (fast || cm || bwt || ra || lvset)) { fprintf(stderr,"--profile fastq takes no level and no --ra\n"); return 1; }
+    if (fq && (fast || cm || bwt || dense || ra || lvset)) { fprintf(stderr,"--profile fastq takes no level and no --ra\n"); return 1; }
     g_cli_fastq = fq;
     if (!strcmp(cmd,"c")) { if (!out) { fprintf(stderr,"--out required\n"); return 1; } return do_compress(in,out,thr,level); }
     if (!strcmp(cmd,"d")) { if (!out) { fprintf(stderr,"--out required (or - for stdout)\n"); return 1; } return strcmp(out,"-") ? ax_cli_decompress_file(in,out,thr) : do_decompress_stream(in,thr); }

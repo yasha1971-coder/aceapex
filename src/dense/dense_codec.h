@@ -324,8 +324,11 @@ inline void unfilter(uint8_t* b, uint64_t n, const uint8_t* fl) {
         if (f == 1) e8_inv(b + o, k); else if (f >= 2) d_inv(b + o, k, f - 1u); } }
 // frame [f, f + fsz) -> exactly n bytes at out (n: the size the container expects). scratch_max: largest decoder buffer set of one E block.
 // work: the caller's buffer for the E-block streams, kept over the frames one thread decodes (none: a buffer of this call).
+// dig (with xxh): FORMAT_DENSE 2.1 - the XXH3-64 of the list of the E blocks' XXH3-64 (their output before the inverse filters, taken while it is
+// still in the cache) and the filter bytes; the caller compares it (header version 9)
 // 0 ok, -2 refused, -3 allocation failed
-inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, uint64_t scratch_max, std::vector<uint8_t>* work = nullptr) try {
+typedef uint64_t (*XxhFn)(const void*, size_t);
+inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, uint64_t scratch_max, std::vector<uint8_t>* work = nullptr, XxhFn xxh = nullptr, uint64_t* dig = nullptr) try {
     if (fsz < 9 || f[0] != FRAME_VERSION) return -2;
     uint64_t hn = 0; for (int i = 0; i < 7; ++i) hn |= (uint64_t)f[1 + i] << (8 * i);
     const uint8_t fls = f[8]; if (hn != n || n > FRAME_MAX || (fls & 0xBF) != (0xA0 | TABLE_ID)) return -2;
@@ -336,7 +339,7 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
     if (p >= e || *p < 20 || *p > FRAME_LOG) return -2;
     const uint64_t FR = 1ull << *p++;
     const PE* TP = ptab(); const uint64_t lim = n >= SUF ? n - SUF : 0; uint64_t op = 0; uint32_t rep = 0;
-    std::vector<uint8_t> own; std::vector<uint8_t>& scr = work ? *work : own; std::vector<uint16_t> tab(1u << HL);
+    std::vector<uint8_t> own; std::vector<uint8_t>& scr = work ? *work : own; std::vector<uint16_t> tab(1u << HL); std::vector<uint8_t> hl;
     do {   // at least one block (n = 0: exactly one empty block)
         if (e - p < 18) return -2;
         const uint32_t bo = get24(p), tc = get24(p + 3), lc = get24(p + 6), c0 = get24(p + 9), c1 = get24(p + 12), c2 = get24(p + 15); p += 18;
@@ -381,9 +384,12 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
             o += en.len; }
         if (q0 != q0s + c0 || q1 != q1s + c1 || q2 != q2s + c2) return -2;
         const uint64_t tr = (uint64_t)(le - li); if (o + tr != end) return -2;
-        memcpy(out + o, li, (size_t)tr); op = end; rep = r;
+        memcpy(out + o, li, (size_t)tr); rep = r;
+        if (xxh) { const uint64_t h = xxh(out + op, (size_t)bo); for (int i = 0; i < 8; ++i) hl.push_back((uint8_t)(h >> (8 * i))); }
+        op = end;
     } while (op < n);
     if (p != e) return -2;
+    if (xxh) { if (fl) hl.insert(hl.end(), fl, fl + std::max<uint64_t>(1, (n + CHUNK - 1) / CHUNK)); *dig = xxh(hl.data(), hl.size()); }
     if (fl) unfilter(out, n, fl);
     return 0;
 } catch (const std::bad_alloc&) { return -3; }

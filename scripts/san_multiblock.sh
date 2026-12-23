@@ -14,7 +14,7 @@ if $CXX $SAN -std=c++17 -DXXH_INLINE_ALL -DACEAPEX_ENV_TUNING -Isrc -c src/aceap
    && $CXX $SAN -std=c++17 -Isrc verify/repro/san_multiblock/san_multiblock_test.cpp $T/api.o -o $T/smt -lzstd -lpthread 2>>$T/b.err \
    && $CC $SAN -std=c99 -Ic verify/repro/san_multiblock/san_multiblock_c99.c c/aceapex_decode.c -o $T/smc -lzstd 2>>$T/b.err; then
   mkdir -p $T/d; o=$($T/smt $T/d 2>&1); rc=$?; l=$(echo "$o" | grep -m1 '^head_san_multiblock_cpp')
-  o2=$($T/smc $T/d l1 l9 l10 l26 l12 l13 l14 ra12 ragpu12 l21 l23 l22 l22tar fastq 2>&1); rc2=$?; l2=$(echo "$o2" | grep -m1 '^head_san_multiblock_c99')
+  o2=$($T/smc $T/d l1 l9 l10 l26 l12 l13 l14 ra12 ragpu12 l27 l27bs l21 l23 l22 l22tar fastq 2>&1); rc2=$?; l2=$(echo "$o2" | grep -m1 '^head_san_multiblock_c99')
   if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && echo "$l" | grep -q '	pass	' && echo "$l2" | grep -q '	pass	'; then
     printf 'head_san_multiblock\tpass\tC++: %s; C99: %s; build and run %s s\n' "$(echo "$l" | cut -f3)" "$(echo "$l2" | cut -f3)" $(( $(date +%s) - S0 ))
   else printf 'head_san_multiblock\tfail\tC++ exit %s, C99 exit %s: %s\n' $rc $rc2 "$( (echo "$o" | grep -m3 'FAIL\|ERROR\|SUMMARY\|runtime error'; echo "$o2" | grep -m2 'FAIL\|ERROR\|SUMMARY\|runtime error') | tr '\n\t' '  ' | head -c 400)"; fi

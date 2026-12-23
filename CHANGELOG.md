@@ -6,6 +6,17 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased
 
+- **Level 27: the DENSE profile, header version 9 (`docs/FORMAT_DENSE.md`; DENSEL-LEVEL-1, from the draft PR #100).** Blocks of 16 MiB,
+  each an LZ stream of byte-aligned commands in Huffman or raw streams, after an optional filter per 1 MiB. Between the default profile
+  and level 22: silesia.tar 56 957 763 bytes, 26.8735 %. CLI `--profile dense`.
+  - Every read - whole, region, ranges, stream, the plain functions included - checks an XXH3-64 digest of every block it decodes.
+  - Readers: the C++ library and CLI built with `AX_BWT`. The C99 decoder, the Python package and the GPU library refuse version 9 with
+    an error code, as every release up to 2.12.0 does. Until 2.12.0 level 27 was an unlisted level that wrote the default profile.
+  - The bytes of every other level are unchanged. The archive is the same on every host and with any number of threads.
+  - Price: the encoder holds about 210 MiB per thread for a 16 MiB block.
+  - How it was tuned: parameters were chosen on DEV-2, but the size limit it had to stay under (57.48 MB on silesia.tar) was taken from
+    the TurboBench table for that file.
+  - Claims `head_dense_*` (9), level 27 in `head_san_multiblock`, `head_unknown_version`, api_fuzz, fuzz_api and fuzz_dense.
 - Level 22, blocks coded by method 2 (CLD2, FORMAT_BWT 6.5): their streams and filters are decoded faster, the same bytes and the
   same refusals (DENSEL-PATH-1). The inverse filters work on 16 bytes at a time (SSSE3, AArch64 NEON), the Huffman loop keeps no bit
   counter per symbol. EPYC 4344P, 1 thread, GCC 11.4: a tar of ELF files 625 -> 704 MB/s, silesia.tar 105.1 -> 105.8 MB/s (one of

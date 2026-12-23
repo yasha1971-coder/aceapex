@@ -5,6 +5,7 @@
 // Cases (inputs generated here, no corpus; threads 1 and 4 each):
 //   fast v3 levels 1, 9, 10 and v8 level 26 - 2^20 + 65537 bytes of text (1 MiB blocks: 2)
 //   default v2 levels 12, 13, 14, --ra 12, --ra-gpu 12 - 2^21 + 1 bytes, text then DNA (blocks and literal chunks)
+//   DENSE v9 level 27 - 2^21 + 1 bytes, text then DNA: one block of three 2^20 chunks, and three blocks (ACEAPEX_BS=1048576)
 //   CM v4 levels 21, 23 - 16 KiB + 4097 with ACEAPEX_BS=16384 (this build: ACEAPEX_ENV_TUNING) - 2 blocks
 //   BWT v5 level 22 - 2^20 + 1 with ACEAPEX_BS=262144 - 5 blocks
 //   BWT v7 level 22 - a ustar of three records as verify/fixtures/bwt/v7/gen7.py lays them out (20 000 B text, 8 MiB of xorshift bytes -
@@ -90,9 +91,10 @@ int main(int argc, char** argv) {
         {"l1", &t21, "", 1, nullptr, 1u << 20}, {"l9", &t21, "", 9, nullptr, 1u << 20}, {"l10", &t21, "", 10, nullptr, 1u << 20}, {"l26", &t21, "", 26, nullptr, 1u << 20},
         {"l12", &m21, "", 12, nullptr, 1u << 20}, {"l13", &m21, "", 13, nullptr, 1u << 20}, {"l14", &m21, "", 14, nullptr, 1u << 20},
         {"ra12", &m21, "ra", 12, nullptr, 65536}, {"ragpu12", &m21, "ragpu", 12, nullptr, 65536},
+        {"l27", &m21, "", 27, nullptr, 1u << 20}, {"l27bs", &m21, "", 27, "1048576", 1u << 20},
         {"l21", &t48, "", 21, "16384", 16384}, {"l23", &t48, "", 23, "16384", 16384}, {"l22", &t20, "", 22, "262144", 262144}, {"l22tar", &tr, "", 22, "cld", 1u << 20, true},
         {"fastq", &fq, "fastq", 0, nullptr, 32768}};
     int bad = 0, k = 0; for (auto& c : cs) for (int T : {1, 4}) { bad += one(dir, c.name, *c.in, c.mode, c.lev, T, c.bs, c.B, c.once) != 0; k++; }
-    printf("head_san_multiblock_cpp\t%s\t%d/%d cases (14 cases x threads 1, 4) on inputs past one block or chunk, exact-size buffers, ASan+UBSan: whole, verify, regions, ranges, stream%s\n",
+    printf("head_san_multiblock_cpp\t%s\t%d/%d cases (16 cases x threads 1, 4) on inputs past one block or chunk, exact-size buffers, ASan+UBSan: whole, verify, regions, ranges, stream%s\n",
            bad ? "fail" : "pass", k - bad, k, bad ? " - see the lines above" : "");
     return bad ? 1 : 0; }

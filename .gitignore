@@ -1,40 +1,80 @@
 # бинари (собираются из исходников); the CLI binary only at the root
+!verify/fixtures/dense/v9/*.aet
 /aceapex
+!verify/fixtures/dense/v9/*.aet
 aceapex_depth*
+!verify/fixtures/dense/v9/*.aet
 aceapex_dl
+!verify/fixtures/dense/v9/*.aet
 aceapex_enc
+!verify/fixtures/dense/v9/*.aet
 aceapex_main*
+!verify/fixtures/dense/v9/*.aet
 e2e_dense
+!verify/fixtures/dense/v9/*.aet
 e2e_pipe*
+!verify/fixtures/dense/v9/*.aet
 e2e_seek
+!verify/fixtures/dense/v9/*.aet
 v7ra
+!verify/fixtures/dense/v9/*.aet
 v7ra_test
+!verify/fixtures/dense/v9/*.aet
 gpu_hash_finder*
+!verify/fixtures/dense/v9/*.aet
 gpu_sa_*
+!verify/fixtures/dense/v9/*.aet
 method_a_encode
+!verify/fixtures/dense/v9/*.aet
 off_delta_analyze
+!verify/fixtures/dense/v9/*.aet
 tile_*_smoke*
+!verify/fixtures/dense/v9/*.aet
 Q4
+!verify/fixtures/dense/v9/*.aet
 /libaceapex_gpu.so*
+!verify/fixtures/dense/v9/*.aet
 # временные/тестовые
+!verify/fixtures/dense/v9/*.aet
 *.aet
+!verify/fixtures/dense/v9/*.aet
 streams.bin
+!verify/fixtures/dense/v9/*.aet
 *_test
+!verify/fixtures/dense/v9/*.aet
 *.o
+!verify/fixtures/dense/v9/*.aet
 aceapex_p5
+!verify/fixtures/dense/v9/*.aet
 lzbench/
+!verify/fixtures/dense/v9/*.aet
 
+!verify/fixtures/dense/v9/*.aet
 # cross-version fixtures are tracked on purpose
+!verify/fixtures/dense/v9/*.aet
 !verify/fixtures/*.aet
+!verify/fixtures/dense/v9/*.aet
 !verify/fixtures/conf/*.aet
+!verify/fixtures/dense/v9/*.aet
 !verify/fixtures/cm/*.aet
+!verify/fixtures/dense/v9/*.aet
 
+!verify/fixtures/dense/v9/*.aet
 # python package build artefacts
+!verify/fixtures/dense/v9/*.aet
 python/build/
+!verify/fixtures/dense/v9/*.aet
 python/*.egg-info/
+!verify/fixtures/dense/v9/*.aet
 python/aceapex/_aceapex_decode*.so
+!verify/fixtures/dense/v9/*.aet
 __pycache__/
+!verify/fixtures/dense/v9/*.aet
 .pytest_cache/
+!verify/fixtures/dense/v9/*.aet
 
+!verify/fixtures/dense/v9/*.aet
 # local Claude Code settings
+!verify/fixtures/dense/v9/*.aet
 .claude/settings.local.json
+!verify/fixtures/dense/v9/*.aet
