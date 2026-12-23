@@ -189,6 +189,8 @@ head_bwt7_cld2_memlimit	always
 head_bwt7_cld2_memlimit_control	always
 head_cld2_chunk_edge	always
 head_cld2_chunk_edge_control	always
+head_dense_dec	always
+head_dense_dec_control	always
 head_san_multiblock	always
 head_san_multiblock_control	always
 head_bwt7_cld2_alloc_fail	always
