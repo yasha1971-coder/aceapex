@@ -5,7 +5,7 @@ on: push
 permissions: {contents: read}
 jobs:
   fast:
-    strategy: {fail-fast: false, matrix: {include: [{os: ubuntu-24.04, n: 1}, {os: ubuntu-24.04, n: 2}, {os: ubuntu-24.04, n: 3}, {os: ubuntu-24.04, n: 4}, {os: ubuntu-24.04-arm, n: 1}]}}
+    strategy: {fail-fast: false, matrix: {include: [{os: ubuntu-24.04, n: 1}, {os: ubuntu-24.04, n: 2}, {os: ubuntu-24.04, n: 3}, {os: ubuntu-24.04, n: 4}, {os: ubuntu-24.04, n: 5}, {os: ubuntu-24.04, n: 6}, {os: ubuntu-24.04-arm, n: 1}]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 200
     steps:
@@ -13,13 +13,13 @@ jobs:
       run: |
         sudo apt-get update -qq; sudo apt-get install -y -qq build-essential nasm libomp-dev clang golang >/dev/null; lscpu | grep "Model name"
         git init -q tb && cd tb && git remote add origin https://github.com/powturbo/TurboBench.git && git fetch -q --depth 1 origin 4c7b72d9436f0db27df81cef05038b98b3cdfa56 && git checkout -q FETCH_HEAD && git submodule update --init --recursive --depth 1 -j8 >/dev/null 2>&1
-        git -C aceapex fetch -q --depth 1 origin b52c8227b31648d05003156fb94f2918ca32e548 && git -C aceapex checkout -q FETCH_HEAD && git -C aceapex log --oneline -1 | cat
+        git -C aceapex fetch -q --depth 1 origin 927c101e46b66dd20c943e033381a9299105f425 && git -C aceapex checkout -q FETCH_HEAD && git -C aceapex log --oneline -1 | cat
         grep -c '21,22,23/t#' plugin.cc && sed -i 's|21,22,23/t#|21,22,23,27/t#|' plugin.cc && git diff --stat | cat
         make -j4 STATIC=1 PHAZ=0 RUST=0 FIRETRAIL=0 BLOSC=0 OPENZL=0 PIVCO=0 > ../make.log 2>&1 || make STATIC=1 PHAZ=0 RUST=0 FIRETRAIL=0 BLOSC=0 OPENZL=0 PIVCO=0 >> ../make.log 2>&1 || { tail -30 ../make.log; exit 1; }
         curl -sSL --retry 3 https://github.com/DataCompression/corpus-collection/raw/main/Silesia-Corpus/silesia.tar.gz | gunzip -c > silesia.tar; sha256sum silesia.tar | cut -c1-16
     - name: two series - level 27, the FAST group as the robot, level 27
       run: |
         cd tb; for s in 1 2; do rm -f silesia.tar.tbb silesia.tar@FAST.tbb silesia.tar.md
-          for i in a; do ./turbobench silesia.tar -eaceapex,27 -i1,3 2>/dev/null | grep "aceapex" | head -1 | sed "s/^/AA$s$i /"; done
+          for i in a; do ./turbobench silesia.tar -eaceapex,27 -i1,3 2>/dev/null | grep "aceapex" | tail -1 | sed "s/^/AA$s$i /"; done
           rm -f silesia.tar.tbb; ./turbobench silesia.tar -U -V0 -eFAST -i1,3 > f$s.log 2>&1; ./turbobench silesia.tar -U -V0 -eaceapex,27 -i1,3 > g$s.log 2>&1; ./turbobench silesia.tar.tbb -p4 >/dev/null 2>&1; echo "== series $s"; cat silesia.tar.md; ls *.tbb
-          cp silesia.tar.tbb /tmp/k.tbb; rm -f silesia.tar.tbb; ./turbobench silesia.tar -eaceapex,27 -i1,3 2>/dev/null | grep "aceapex" | head -1 | sed "s/^/AA${s}b /"; done
+          cp silesia.tar.tbb /tmp/k.tbb; rm -f silesia.tar.tbb; ./turbobench silesia.tar -eaceapex,27 -i1,3 2>/dev/null | grep "aceapex" | tail -1 | sed "s/^/AA${s}b /"; done
