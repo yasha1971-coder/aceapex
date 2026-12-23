@@ -99,7 +99,7 @@ __attribute__((noinline)) inline void find_seg(const uint8_t* const base, const 
 #if defined(__x86_64__) && defined(__linux__) && defined(__GLIBC__) && ((defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 6) || (defined(__clang__) && __clang_major__ >= 14)) && !defined(AXF_NO_CLONES)
 #define AXDE_CLONES __attribute__((target_clones("avx2", "default")))
 #else
-#define AXDE_CLONES
+#define AXDE_CLONES __attribute__((noinline))   // (clang refuses noinline beside target_clones; a cloned function is not inlined anyway)
 #endif
 // ---- parse. Node i: C cost, R the repeat distance there (after a match: its distance), I = length | kind << 16 | literal run << 20 ----
 // LANES: lengths relaxed at a time - the width the target compares in one instruction (8 = AVX2, 4 = NEON; a wider vector is split into scalars)
@@ -112,7 +112,7 @@ constexpr uint32_t LANES = AXDE_LANES;
 typedef int32_t vni __attribute__((vector_size(4 * AXDE_LANES))); typedef int16_t vns __attribute__((vector_size(2 * AXDE_LANES)));
 struct Prices { int32_t lc[256], ob[5], hi2[256], tk[256], tb, lr[64]; };
 struct Nodes { int32_t C[SEG + 16]; uint32_t R[SEG + 16], I[SEG + 16]; };
-AXDE_CLONES __attribute__((noinline)) static void parse_seg(const uint8_t* const B, const Cover& cv, const Prices& q, const uint8_t* const NT, uint32_t c0, uint32_t m, const Cand& cd, Nodes& nd) {
+AXDE_CLONES static void parse_seg(const uint8_t* const B, const Cover& cv, const Prices& q, const uint8_t* const NT, uint32_t c0, uint32_t m, const Cand& cd, Nodes& nd) {
     int32_t* const C = nd.C; uint32_t* const R = nd.R; uint32_t* const I = nd.I;
     for (uint32_t i = 0; i < m; i++) { const int32_t c = C[i]; const uint32_t u = I[i] >> 20, r = R[i], p = c0 + i;
         { const uint32_t u2 = u + (u < 63); const int32_t v = c + q.lc[B[p]] + q.lr[u2] - q.lr[u]; if (v < C[i + 1]) { C[i + 1] = v; R[i + 1] = r; I[i + 1] = 1 | (uint32_t)KL << 16 | u2 << 20; } }
