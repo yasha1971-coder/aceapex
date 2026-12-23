@@ -87,10 +87,10 @@ def approved_speed(event, manual):
     return declared
 
 
-# BWT-TAR-1 (Yakiv 22.12): the one exception to the released-decoder rule - a level whose new archives use a header version newer than
-# every release (FORMAT_ACEPX2 6: older readers refuse it by design). Level 22 -> version 7 only; every other level, and level 22 when
-# it writes version 5, is checked by the released decoder as before. The head decoder's own round trip is in every timed round.
-NEW_HEADER_VERSION = {22: 7}
+# The exception to the released-decoder rule for a level whose new archives use a header version newer than every release (FORMAT_ACEPX2
+# 6: older readers refuse it by design): {level: version}. BWT-TAR-1 had {22: 7} until 2.12.0, the first release that reads version 7
+# (TRINITY-PERFGUARD22-1, 23.12): since then level 22 is checked by the released decoder like every other level. Empty = no exception.
+NEW_HEADER_VERSION = {}
 
 
 def archive_verdict(changed, allowed, sizes, verify_release, new_header_version=None):
