@@ -96,7 +96,12 @@ struct Finder {
             const uint32_t lim = std::min<uint32_t>(MAXLEN, c1 - p); uint32_t bl[3] = {0, 0, 0}, bd[3] = {0, 0, 0};
             int32_t j = head[h(p)]; uint32_t steps = 0;
             while (j >= 0 && steps++ < CHAIN) { const uint32_t d = p - (uint32_t)j;
-                if (d >= MIND) { const uint32_t l = mlen(b, p, (uint32_t)j, lim); if (l >= 1) for (int k = 0; k < 3; ++k) if (d <= dmax(KS + k) && l > bl[k]) { bl[k] = l; bd[k] = d; } if (l == lim && d <= dmax(KS)) break; }
+                if (d >= MIND) {
+                    // BWTENC-2: a candidate can change bl only with l >= need (the smallest bl + 1 of the classes its distance fits), and
+                    // ends the chain only with l == lim >= need: one byte at need - 1 decides both when need <= lim - the same results
+                    const uint32_t need = 1 + std::min(d <= dmax(KS) ? bl[0] : 0xFFFFFFFFu, std::min(d <= dmax(KN) ? bl[1] : 0xFFFFFFFFu, bl[2]));
+                    if (need <= lim && b[p + need - 1] != b[(uint32_t)j + need - 1]) { j = prv[(uint32_t)j]; continue; }
+                    const uint32_t l = mlen(b, p, (uint32_t)j, lim); if (l >= 1) for (int k = 0; k < 3; ++k) if (d <= dmax(KS + k) && l > bl[k]) { bl[k] = l; bd[k] = d; } if (l == lim && d <= dmax(KS)) break; }
                 j = prv[(uint32_t)j]; }
             for (int q = 0; q < 2; ++q) {   // the exact longest earlier matches; a distance below 33 lifted to its first multiple >= 33
                 const int32_t c = q ? sc2[p] : sc1[p]; if (c < 0) continue; uint32_t d = p - (uint32_t)c;
@@ -153,6 +158,10 @@ inline bool encode_frame(const uint8_t* src, uint32_t n, std::vector<uint8_t>& o
     struct G { int kind; uint32_t lit; std::vector<std::pair<uint32_t, uint8_t>> v; }; std::vector<G> gs;
     { std::vector<std::pair<std::pair<int, uint32_t>, std::pair<uint32_t, uint8_t>>> all; for (int e = 0; e < 256; ++e) all.push_back({{TAB[e].kind, TAB[e].lit}, {TAB[e].len, (uint8_t)e}});
       std::sort(all.begin(), all.end()); for (auto& x : all) { if (gs.empty() || gs.back().kind != x.first.first || gs.back().lit != x.first.second) gs.push_back({x.first.first, x.first.second, {}}); gs.back().v.push_back(x.second); } }
+    struct FG { int kind; uint32_t lit, n; int64_t add; uint32_t len[64]; uint8_t e[64]; }; std::vector<FG> fgs;   // BWTENC-2: gs, flat
+    for (const G& g : gs) { FG f{}; f.kind = g.kind; f.lit = g.lit; f.n = (uint32_t)g.v.size(); f.add = 64 * (1 + (int64_t)g.lit) + 1 + 64 * offb(g.kind);
+        if (f.n > 64) return false; for (uint32_t i = 0; i < f.n; ++i) { f.len[i] = g.v[i].first; f.e[i] = g.v[i].second; } fgs.push_back(f); }
+    std::vector<uint32_t> kr_r, kr_m;
     Finder fd(b.data(), n); if (!fd.sa()) return false;
     std::vector<uint16_t> fln[3]; std::vector<uint32_t> fdst[3]; std::vector<int64_t> cost; std::vector<uint32_t> from, rep_at, dist_at; std::vector<uint8_t> ent; uint32_t rep = 0;
     const int64_t U = 64, TP = 1; need = 0;
@@ -161,20 +170,26 @@ inline bool encode_frame(const uint8_t* src, uint32_t n, std::vector<uint8_t>& o
         const uint32_t c1 = std::min(n, c0 + CHUNK), m = c1 - c0; const uint32_t lim = n > SUF ? std::min<uint32_t>(m, n - SUF > c0 ? n - SUF - c0 : 0) : 0;   // tokens end <= n - 32
         fd.run(c0, c1, fln, fdst);
         cost.assign(m + 1, INT64_MAX); from.assign(m + 1, 0); rep_at.assign(m + 1, 0); dist_at.assign(m + 1, 0); ent.assign(m + 1, 0); cost[0] = 0; rep_at[0] = rep;
+        // BWTENC-2: the relaxation as before - groups in (kind, lit) order, lengths ascending, strict < (the first of equal costs
+        // stays) - over flat tables and raw pointers; a rep match's length depends on p and r alone (the cap lim - p on p), so it is
+        // kept per p for the last r asked. The same costs, the same choices, the same frame bytes.
+        int64_t* const C = cost.data(); uint32_t* const FR = from.data(); uint32_t* const RA = rep_at.data(); uint32_t* const DA = dist_at.data(); uint8_t* const EN = ent.data();
+        kr_r.assign(m + 1, 0); kr_m.assign(m + 1, 0);
         for (uint32_t k = 0; k < lim; ++k) {
-            if (cost[k] == INT64_MAX) continue; const int64_t ck = cost[k]; const uint32_t r = rep_at[k];
-            for (const G& g : gs) {
-                const uint32_t p = k + g.lit; if (p > lim) continue; const int64_t base = ck + U * (1 + g.lit) + TP;
-                if (g.kind == KL) { if (base < cost[p]) { cost[p] = base; from[p] = k; ent[p] = g.v[0].second; rep_at[p] = r; dist_at[p] = 0; } continue; }
+            if (C[k] == INT64_MAX) continue; const int64_t ck = C[k]; const uint32_t r = RA[k];
+            for (const FG& g : fgs) {
+                const uint32_t p = k + g.lit; if (p > lim) continue;
+                if (g.kind == KL) { const int64_t base = ck + g.add; if (base < C[p]) { C[p] = base; FR[p] = k; EN[p] = g.e[0]; RA[p] = r; DA[p] = 0; } continue; }
                 uint32_t M, d;
-                if (g.kind == KR) { if (!r || r > c0 + p) continue; d = r; M = mlen(b.data(), c0 + p, c0 + p - r, std::min<uint32_t>(MAXLEN, lim - p)); }
+                if (g.kind == KR) { if (!r || r > c0 + p) continue; d = r;
+                    if (kr_r[p] == r) M = kr_m[p]; else { M = mlen(b.data(), c0 + p, c0 + p - r, std::min<uint32_t>(MAXLEN, lim - p)); kr_r[p] = r; kr_m[p] = M; } }
                 else { const int q = g.kind - KS;
 #ifndef AX_DENSE_NO_EDGE_GUARD
                     if (p >= m) continue;   // DENSE-OOB-1: p == lim == m leaves no length (lim - p = 0); fln/fdst hold m entries
 #endif
                     M = std::min<uint32_t>(fln[q][p], lim - p); d = fdst[q][p]; }
-                const int64_t cb = base + U * offb(g.kind);
-                for (auto& lv : g.v) { if (lv.first > M) break; const uint32_t j = p + lv.first; if (cb < cost[j]) { cost[j] = cb; from[j] = k; ent[j] = lv.second; rep_at[j] = d; dist_at[j] = d; } } } }
+                const int64_t cb = ck + g.add; int64_t* const Cp = C + p;
+                for (uint32_t i = 0; i < g.n && g.len[i] <= M; ++i) { const uint32_t L = g.len[i]; if (cb < Cp[L]) { const uint32_t j = p + L; Cp[L] = cb; FR[j] = k; EN[j] = g.e[i]; RA[j] = d; DA[j] = d; } } } }
         uint32_t best = 0; int64_t bc = INT64_MAX; for (uint32_t k = 0; k <= lim; ++k) if (cost[k] != INT64_MAX && cost[k] + U * (int64_t)(m - k) < bc) { bc = cost[k] + U * (int64_t)(m - k); best = k; }
         std::vector<std::pair<uint8_t, uint32_t>> path; for (uint32_t k = best; k > 0; k = from[k]) path.push_back({ent[k], dist_at[k]}); std::reverse(path.begin(), path.end());
         // E blocks: cut after the token that brings the block to >= 256 KiB of output (not after the chunk's last token); the chunk's

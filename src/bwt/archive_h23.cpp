@@ -357,6 +357,7 @@ bool encode(const Bytes& input,Entropy entropy,Bytes& frame,
 // TRINITY-BWTENC-1: both entropy coders over one preprocess + one BWT per filter; each coder's selection exactly as encode()
 bool encode_pair(const Bytes& input,const Entropy* ent,int ne,Bytes* frames,ArchiveChoice* choices,std::string& error) {
     error.clear();
+    struct CacheScope { ~CacheScope() { qf_transform_cache_clear(); } } cache_scope;   // BWTENC-2: the QF transforms of this block only
     try {
         for (int e=0;e<ne;++e) check_encode(input,ent[e],frames[e]);
         const auto original_crc=crc32c(input);
