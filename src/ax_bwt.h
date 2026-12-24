@@ -183,10 +183,10 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
 // off (never), force (always, when CLD2 codes), noprobe (no probe).
 // BWT161-PROBE-2: a two-stage probe. The first sample (3 slices) decides alone outside (PROBE_LOW, PROBE_HIGH]: at most PROBE_LOW %
 // -> CLD2 in full, above PROBE_HIGH % -> no CLD2. Inside, a second sample of 8 slices spread evenly over the block decides: CLD2 in full
-// when it is at most PROBE2_PCT % of the BWT sample (by the meaning of the probe: not larger on the larger sample; fixed before the
-// measurement). 95 alone (BWTENC-2) lost CLD2 on programs (elf / armhf / windows samples 96.9 / 97.9 / 100-102 %); 100 or 102 alone
+// when it is at most PROBE2_PCT % of the BWT sample - 101, the encoder's final rule for CLD2 (record <= 101 % of BWT) applied to the
+// sample (BWT161-PROBE-3; 100 in PROBE-2 missed two blocks at 100.15 / 100.55 %; checked once on 8 tars no rule had seen). 95 alone (BWTENC-2) lost CLD2 on programs (elf / armhf / windows samples 96.9 / 97.9 / 100-102 %); 100 or 102 alone
 // coded CLD2 in full on blocks it then lost, C on EPYC 9V74 1.64 (BWT161-PROBE-1).
-constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_LOW = 95, PROBE_HIGH = 102, PROBE2_PCT = 100;
+constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_LOW = 95, PROBE_HIGH = 102, PROBE2_PCT = 101;
 inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit = mem_limit(), bool cld = false);
 inline bool cld_wins(const uint8_t* src, size_t n, size_t bwt_rec, std::vector<uint8_t>& rec, bool force) {
 #ifdef AX_BWT
