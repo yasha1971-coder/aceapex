@@ -97,7 +97,7 @@ framing, the filter's metadata, the original CRC, the memory rules; in particula
 block whose length is not 5 + blen(b), and a stored block whose CRC32C does not match its bytes. One mutant per rule: `verify/repro/bwt/` (claim
 `head_bwt_reject`, with a negative control).
 
-## 6. Version 7: blocks along the records of a tar (BWT-TAR-1)
+## 6. Version 7: blocks along the records of a tar (BWT-TAR-1, ACEAPEX 2.12.0)
 
 Library level 22 writes version 7 instead of version 5 when its input is a tar archive whose blocks, cut as below, are not the
 blocks of 8 MiB of version 5; every other input (and a tar whose cuts are those of 8 MiB blocks, e.g. a tar of up to 8 MiB) is

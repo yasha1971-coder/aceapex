@@ -55,14 +55,14 @@ static int64_t rcb(void* c, uint64_t off, void* d, size_t n) { St* s = (St*)c; i
 static int wcb(void* c, const void*, size_t) { ((St*)c)->wrote++; return 0; }
 #endif
 int main(int argc, char** argv) {
-    static const uint32_t UNK[] = {0, 1, 9, 10, 99, 0x102, 0x02000000u, 0x80000002u, 0xFFFFFFFFu}; const size_t NU = sizeof UNK / sizeof *UNK;
+    static const uint32_t UNK[] = {0, 1, 10, 11, 99, 0x102, 0x02000000u, 0x80000002u, 0xFFFFFFFFu}; const size_t NU = sizeof UNK / sizeof *UNK;
     std::vector<std::pair<std::string, V>> A; std::string seen; size_t biggest = 1;
     if (argc < 3) return 2;
     A.push_back({"empty", rd(argv[1])});
     for (int i = 2; i < argc; i++) { std::string s = argv[i]; const size_t e = s.find('='); const V z = rd(s.substr(0, e)), x = rd(s.substr(e + 1)); V o(x.size() + 1);
         const uint32_t v = z[8]; const int64_t r = aceapex_decompress_ex(z.data(), z.size(), o.data(), x.size(), 1, ACEAPEX_VERIFY_XXH3);
 #ifdef UV_C99
-        if ((v == 4 || v == 5 || v == 7) && r == ACEAPEX_ERR_DATA) { A.push_back({"v" + std::to_string(v), z}); seen += " " + std::to_string(v) + "(refused as such)"; biggest = std::max(biggest, x.size()); continue; }   // versions the C99 decoder does not read
+        if ((v == 4 || v == 5 || v == 7 || v == 9) && r == ACEAPEX_ERR_DATA) { A.push_back({"v" + std::to_string(v), z}); seen += " " + std::to_string(v) + "(refused as such)"; biggest = std::max(biggest, x.size()); continue; }   // versions the C99 decoder does not read
 #endif
         if (r != (int64_t)x.size() || memcmp(o.data(), x.data(), x.size())) { printf("head_unknown_version%s\tfail\tthe intact archive %s does not decode (%lld)\n", "", s.c_str(), (long long)r); return 1; }
         A.push_back({"v" + std::to_string(v), z}); seen += " " + std::to_string(v); biggest = std::max(biggest, x.size()); }

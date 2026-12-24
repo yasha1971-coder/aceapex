@@ -27,6 +27,8 @@
 #   head_bwt7_c99_reject / head_bwt7_python_reject   the C99 decoder and the Python package refuse version 7
 # Method 2 of version 7 (CLD2, FORMAT_BWT 6.5): head_bwt7_cld2_roundtrip / _reject (+ _control) / _memlimit (+ _control) / _alloc_fail
 #   (bwt_test cld2 / cld2rej / cld2mem); the version-7 fixtures include a method-2 archive (manifest column env: ACEAPEX_BWT7_CLD=force)
+#   head_dense_dec / head_dense_dec_control   the DENSE-L frame decoder's fast paths (method 2 uses its filters and Huffman) against the
+#                              same header built from plain loops, ASan + UBSan: whole and damaged frames, every filter; control: a changed byte is seen
 # Usage: bash scripts/bwt_test.sh [aceapex binary]   (after make: the CLI's objects are used by the libbsc check)
 set -uo pipefail
 B=${1:-./aceapex}; T=$(mktemp -d); trap 'rm -rf $T' EXIT
@@ -54,6 +56,18 @@ if [ -z "$berr" ] && [ -x $T/bwt_test ] && $CXX $F "-DACEAPEX_BWT7_TOTAL_MEM=(40
   o=$($T/bwt_test cld2mem 2>&1); for c in memlimit alloc_fail; do l=$(echo "$o" | grep -m1 "^head_bwt7_cld2_$c"); [ -n "$l" ] && echo "$l" || printf 'head_bwt7_cld2_%s\tfail\tno result line: %s\n' $c "$(echo "$o" | tail -1 | head -c 150)"; done
   for m in cld2rej:reject_control cld2mem:memlimit_control; do o=$($T/bwt_ctl ${m%%:*} 2>&1); l=$(echo "$o" | grep -m1 '^head_bwt7_cld2_'); [ -n "$l" ] && echo "$l" || printf 'head_bwt7_cld2_%s\tfail\tno result line\n' ${m#*:}; done
 else for c in roundtrip tarcut reject reject_control memlimit memlimit_control alloc_fail cld2_roundtrip cld2_reject cld2_reject_control cld2_memlimit cld2_memlimit_control cld2_alloc_fail; do printf 'head_bwt7_%s\tfail\tbuild failed\n' $c; done; fi
+# DENSE-OOB-1 (22.12): the CLD2 / DENSE-L parse read one entry past the match finder's vectors at the end of every chunk that is not a
+# frame's last (Bus error on macOS); ASan build of verify/repro/dense_oob/chunk_edge_test.cpp must be silent, the unguarded control stopped
+SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+if $CC $SAN -c -Ithird_party/libsais/include -o $T/ls_san.o third_party/libsais/src/libsais.c 2>>$T/b.err \
+   && $CXX $SAN -std=c++17 -DXXH_INLINE_ALL -Isrc -Ithird_party/libsais/include verify/repro/dense_oob/chunk_edge_test.cpp $T/ls_san.o -o $T/ce 2>>$T/b.err \
+   && $CXX $SAN -std=c++17 -DXXH_INLINE_ALL -DAX_DENSE_NO_EDGE_GUARD -Isrc -Ithird_party/libsais/include verify/repro/dense_oob/chunk_edge_test.cpp $T/ls_san.o -o $T/ce_ctl 2>>$T/b.err; then
+  o=$(ASAN_OPTIONS=detect_leaks=0 $T/ce 2>&1); rc=$?; l=$(echo "$o" | grep -m1 '^head_cld2_chunk_edge')
+  [ $rc -eq 0 ] && [ -n "$l" ] && echo "$l" || printf 'head_cld2_chunk_edge\tfail\texit %s: %s\n' $rc "$(echo "$o" | grep -m1 'ERROR\|head_' | head -c 200)"
+  o=$(ASAN_OPTIONS=detect_leaks=0 $T/ce_ctl 2>&1); rc=$?
+  [ $rc -ne 0 ] && echo "$o" | grep -q 'heap-buffer-overflow' && printf 'head_cld2_chunk_edge_control\tpass\tthe unguarded read (AX_DENSE_NO_EDGE_GUARD) stopped by ASan: heap-buffer-overflow, exit %s\n' $rc \
+    || printf 'head_cld2_chunk_edge_control\tfail\tthe unguarded build was not stopped by ASan (exit %s)\n' $rc
+else for c in chunk_edge chunk_edge_control; do printf 'head_cld2_%s\tfail\tASan build failed: %s\n' $c "$(tail -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi
 # reference frames: two builds of the codec (x86-64: SSE4.2 / SSSE3 path; elsewhere the compiler's default) and AX_BWT_SCALAR
 mkdir -p $T/in; python3 verify/fixtures/bwt/gen.py $T/in
 if [ "$(uname -m)" = x86_64 ]; then MODES="simd:-march=x86-64-v2 scalar:-DAX_BWT_SCALAR"; else MODES="simd: scalar:-DAX_BWT_SCALAR"; fi
@@ -184,3 +198,10 @@ else
       || printf 'head_bwt_no_libbsc_control\tfail\tthe stand-in bsc_ object was not caught (%s hits)\n' $hc
   else printf 'head_bwt_no_libbsc\tfail\tlink failed: %s\n' "$(head -c 150 $T/l.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; printf 'head_bwt_no_libbsc_control\tfail\tlink failed\n'; fi
 fi
+# DENSEL-PATH-1 (23.12): verify/repro/dense_dec - compiled twice, once as the reference (AX_DENSE_REF: plain loops, another namespace)
+DM=""; [ "$(uname -m)" = x86_64 ] && DM="-march=x86-64-v2"   # SSSE3: without it the filters are the plain loops and the test compares nothing
+if [ -f $T/ls_san.o ] && $CXX -std=c++17 $SAN -Isrc -Ithird_party/libsais/include -DAX_DENSE_REF -Daxdl=axdl_ref -c -o $T/dd_ref.o verify/repro/dense_dec/dense_dec_test.cpp 2>>$T/b.err \
+   && $CXX -std=c++17 $SAN -Isrc -Ithird_party/libsais/include $DM -o $T/dd verify/repro/dense_dec/dense_dec_test.cpp $T/dd_ref.o $T/ls_san.o 2>>$T/b.err; then
+  for m in "" control; do n=head_dense_dec${m:+_$m}; o=$(ASAN_OPTIONS=detect_leaks=0 $T/dd $m 2>&1); rc=$?; l=$(echo "$o" | grep -m1 "^$n	")
+    [ $rc -eq 0 ] && [ -n "$l" ] && echo "$l" || printf '%s\tfail\texit %s: %s\n' $n $rc "$(echo "$o" | grep -m1 'ERROR\|runtime error\|head_' | head -c 200)"; done
+else for c in head_dense_dec head_dense_dec_control; do printf '%s\tfail\tASan build failed: %s\n' $c "$(tail -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi

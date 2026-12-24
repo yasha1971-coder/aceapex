@@ -330,10 +330,10 @@ printf 'head_hdr_version_reject\t%s\t%s\n' "$([ $hvf = 0 ] && echo pass || echo 
 # head_unknown_version (+ control): an unknown header version through every entry point, on an archive of each version (VERCHECK-1)
 UVD=verify/repro/unknown_version; uvb=""; UVI="-DAX_BWT -Ithird_party/libsais/include"; UVO="src/bwt/archive_h23.o src/bwt/entropy_qf.o src/bwt/entropy_v3.o src/bwt/library_bwt.o src/bwt/preprocess.o third_party/libsais/src/libsais.o"
 if [ -x ./aceapex ] && ls $UVO >/dev/null 2>&1; then
-  cat README.md CHANGELOG.md > $T/uv.raw; for x in "2 --level 12" "3 --level 4" "4 --level 21" "5 --level 22" "6 --profile fastq" "8 --level 26"; do set -- $x; v=$1; shift
+  cat README.md CHANGELOG.md > $T/uv.raw; for x in "2 --level 12" "3 --level 4" "4 --level 21" "5 --level 22" "6 --profile fastq" "8 --level 26" "9 --level 27"; do set -- $x; v=$1; shift
     ./aceapex c --in $T/uv.raw --out $T/uv$v.aet "$@" >/dev/null 2>&1 && [ "$(od -An -tu4 -j8 -N4 $T/uv$v.aet | tr -d ' ')" = $v ] || uvb="$uvb make:v$v"; done
   cp verify/fixtures/bwt/v7/bwt_tar3_default.aet $T/uv7.aet; ./aceapex d --in $T/uv7.aet --out $T/uv7.raw >/dev/null 2>&1 || uvb="$uvb make:v7"
-  UVA="$T/uv7.aet=$T/uv7.raw"; for v in 2 3 4 5 6 8; do UVA="$UVA $T/uv$v.aet=$T/uv.raw"; done
+  UVA="$T/uv7.aet=$T/uv7.raw"; for v in 2 3 4 5 6 8 9; do UVA="$UVA $T/uv$v.aet=$T/uv.raw"; done
   ${CC:-gcc} -std=c99 -O2 -Ic -c c/aceapex_decode.c -o $T/uvdec.o 2>$T/uv.err \
     && ${CXX:-g++} -std=c++17 -O1 $UVI -Isrc -o $T/uv_cpp $UVD/unknown_version_test.cpp src/aceapex_api.cpp $UVO -lzstd -lpthread 2>>$T/uv.err \
     && ${CXX:-g++} -std=c++17 -O1 $UVI -DAX_HDR_VERSION_NO_CHECK -Isrc -o $T/uv_ctl $UVD/unknown_version_test.cpp src/aceapex_api.cpp $UVO -lzstd -lpthread 2>>$T/uv.err \
@@ -341,7 +341,7 @@ if [ -x ./aceapex ] && ls $UVO >/dev/null 2>&1; then
     && ${CC:-gcc} -std=c99 -O2 -Ic -o $T/uv_axdec c/axdec.c c/aceapex_decode.c -lzstd 2>>$T/uv.err && ${CC:-gcc} -std=c99 -O2 -fPIC -shared -Ic -o $T/uv_dec.so c/aceapex_decode.c -lzstd 2>>$T/uv.err || uvb="$uvb build:$(head -c 120 $T/uv.err | tr '\n\t' '  ')"
   if [ -z "$uvb" ]; then
     u1=$($T/uv_cpp verify/fixtures/empty.aet $UVA 2>/dev/null) || uvb="$uvb cpp"; u2=$($T/uv_c99 verify/fixtures/empty.aet $UVA 2>/dev/null) || uvb="$uvb c99"
-    u3=$(python3 $UVD/cli_test.py ./aceapex $T/uv_axdec $T/uv_dec.so $T verify/fixtures/empty.aet $T/uv[2-8].aet 2>/dev/null) || uvb="$uvb cli"
+    u3=$(python3 $UVD/cli_test.py ./aceapex $T/uv_axdec $T/uv_dec.so $T verify/fixtures/empty.aet $T/uv[2-9].aet 2>/dev/null) || uvb="$uvb cli"
     u4=$($T/uv_ctl verify/fixtures/empty.aet $UVA 2>/dev/null) && uvb="$uvb control_not_caught"; fi
   [ -z "$uvb" ] && printf 'head_unknown_version\tpass\tC++ and GPU plan: %s | C99: %s | CLI, axdec, Python: %s refused | control (2.6.5 rule): %s\n' "$u1" "$u2" "$u3" "$(echo "$u4" | cut -c1-40)" \
     || printf 'head_unknown_version\tfail\tfailed:%s | %s | %s | %s\n' "$uvb" "$(echo "${u1:-}" | cut -c1-200)" "$(echo "${u2:-}" | cut -c1-200)" "$(echo "${u3:-}" | cut -c1-200)"

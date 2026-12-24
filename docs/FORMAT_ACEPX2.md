@@ -26,7 +26,7 @@ rather than return partial or guessed bytes (fail-closed).
 
 The archive MUST be at least 68 + 64*num_blocks + zlit_sz + zoff_sz + zlen_sz + zcmd_sz
 bytes; trailing bytes after the command stream are not part of the format: a reader MUST ignore them, except that it
-MAY use the block digest trailer of 5.1. Every release from 2.0 to 2.11 ignores them (BLOCKSUM-1, 28 releases).
+MAY use the block digest trailer of 5.1. Every release from 2.0 to 2.13 ignores them (BLOCKSUM-1 and 2, 30 releases).
 
 ### 1.1 AetHeader (68 bytes, no padding)
 
@@ -307,7 +307,7 @@ bytes; only `xxhash` sees it. A reader that offers a whole decode SHOULD offer i
 reference decoders are fuzzed under ASan/UBSan (every push; 1 h before a release) with no crash and no verified wrong
 output.
 
-### 5.1 Block digest trailer (optional; BLOCKSUM-1, after 2.11)
+### 5.1 Block digest trailer (optional; BLOCKSUM-1, after 2.13)
 
 `xxhash` is one serial chain over the whole original: it cannot check a region read, and on a GPU it takes longer than some decodes.
 The trailer carries one digest per block. It starts at E, the first byte after the command stream
@@ -333,7 +333,7 @@ magic, count, reserved and seal hold. *Damaged:* the magic is there and anything
   trailer is valid. Absent or damaged: `xxhash`.
 - Region read, trailer valid: every decoded block is checked against its digest before a byte of it is handed out; a mismatch is
   an error. Absent: as before 5.1, structure only. Damaged: an error, because the caller would otherwise lose the check without notice.
-- A reader that knows no trailer (every release up to 2.11) reads the archive as if it were not there.
+- A reader that knows no trailer (every release up to 2.13) reads the archive as if it were not there.
 - A decode without a check stays without one.
 
 **This repository.** The C++ and C99 readers keep `xxhash` for whole decodes and use the digests for region and range reads. The GPU
@@ -352,13 +352,14 @@ same magic and the same first 36 header bytes: [FORMAT_FAST.md](FORMAT_FAST.md).
 profile, the same way: [FORMAT_CM.md](FORMAT_CM.md). Version 5 (ACEAPEX 2.8.0) is the BWT profile:
 [FORMAT_BWT.md](FORMAT_BWT.md) (read and written by builds with `AX_BWT`; refused elsewhere). Version 6 (ACEAPEX 2.11.0)
 is the FASTQ record-block profile: [FORMAT_FASTQ.md](FORMAT_FASTQ.md) (written by `--profile fastq`; read by the C++ library
-and the C99 decoder; the GPU library refuses it). No release up to 2.10 writes it, and their readers reject it by the rule below. Version 7 (BWT-TAR-1, after 2.11) is the BWT profile with blocks
+and the C99 decoder; the GPU library refuses it). No release up to 2.10 writes it, and their readers reject it by the rule below. Version 7 (ACEAPEX 2.12.0) is the BWT profile with blocks
 along the records of a tar: [FORMAT_BWT.md](FORMAT_BWT.md) §6 (written by level 22 for such inputs; read by the C++ library
-with `AX_BWT`; refused elsewhere). Version 8 (FASTP7-EMBED-1, after 2.11) is the fast profile with absolute sources and
+with `AX_BWT`; refused elsewhere). Version 8 (ACEAPEX 2.12.0) is the fast profile with absolute sources and
 block digests: [FORMAT_FAST.md](FORMAT_FAST.md) §7 (written by level 26; read by the C++ library and the C99 decoder; the GPU
-library refuses it). A future
+library refuses it). Version 9 (ACEAPEX 2.13.0) is the DENSE profile: [FORMAT_DENSE.md](FORMAT_DENSE.md) (written by level 27; read by the
+C++ library with `AX_BWT`; refused elsewhere). A future
 incompatible change increments `version`; readers MUST reject versions
-they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; the next release reads 2 to 8). Flag bits in stream words are reserved: unknown set bits are an
+they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; 2.12 reads 2 to 8; 2.13 reads 2 to 9). Flag bits in stream words are reserved: unknown set bits are an
 error, not a hint. Compatibility rule: a release of the C++ library (built with `AX_BWT`) reads every version earlier releases
 wrote; the other decoders read the versions of their column in 6.1 and refuse the rest. A writer writes only the version it declares.
 
@@ -374,13 +375,14 @@ Numbers of the field `version`:
 | 6 | FASTQ |
 | 7 | BWT along tar records |
 | 8 | FAST with absolute sources and block digests |
-| 9 | the next free number |
+| 9 | DENSE (level 27) |
+| 10 | the next free number |
 | 99 | never to be assigned: the tests use it as a version no reader knows |
 
-Numbers of the field `profile` (offset 36; not in version 2, where a stream size stands there): 1 FAST, 2 CM, 3 BWT, 4 FASTQ, 5 FAST with absolute sources; 6 is the
-next free. DENSE ([FORMAT_DENSE.md](FORMAT_DENSE.md)) is a draft and has neither.
+Numbers of the field `profile` (offset 36; not in version 2, where a stream size stands there): 1 FAST, 2 CM, 3 BWT, 4 FASTQ, 5 FAST with absolute sources, 6 DENSE; 7 is the
+next free.
 
-### 6.1 Which decoder reads which version (2.11.0)
+### 6.1 Which decoder reads which version (2.13.0)
 
 Each version of the format has a list of the decoders of this project that read it. Inside the list every decoder gives
 the same bytes as the C++ library; outside it a decoder refuses the archive with an error code before decoding anything,
@@ -399,8 +401,9 @@ the FPGA column is the host program of the FPGA decoder (repository xqbpb, branc
 | 4 (CM) | 21, 23 | reads | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 5 (BWT) | 22 | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
 | 6 (FASTQ, from 2.11) | `--profile fastq` (`aceapex_compress_fastq`); releases up to 2.10 refuse it | reads | reads | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
-| 7 (BWT along tar records, BWT-TAR-1) | 22, for a tar whose record cuts differ from 8 MiB blocks; releases up to 2.11 refuse it | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
-| 8 (fast, absolute sources + block digests; not in a release yet) | 26 | reads | reads; region and ranges reads are checked by the block digests | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
+| 7 (BWT along tar records, from 2.12) | 22, for a tar whose record cuts differ from 8 MiB blocks; releases up to 2.11 refuse it | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+| 8 (fast, absolute sources + block digests; from 2.12) | 26; releases up to 2.11 refuse it | reads | reads; region and ranges reads are checked by the block digests | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
+| 9 (DENSE; from 2.13) | 27; releases up to 2.12 refuse it | reads (builds with `AX_BWT`; others refuse); every read is checked by the block digests | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
 
 The default format, version 2 (level 0 = 12, levels 11-14), is one file that decodes byte for byte the same on the CPU and
 the GPU. The other profiles - version 3 (fast, levels 1-10; CPU and FPGA), 4 (CM) and 5 (BWT; C++ library and CLI) - are

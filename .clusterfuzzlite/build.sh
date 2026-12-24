@@ -26,3 +26,16 @@ $CXX $CXXFLAGS -std=c++17 $BWT -Isrc fuzz/fuzz_region.cpp aceapex_api.o aceapex_
 mkdir -p seeds_region && cp seeds_c99/* seeds_region/ && cp verify/repro/cpp_alloc/*.aet seeds_region/
 (cd seeds_region && zip -q "$OUT/fuzz_region_seed_corpus.zip" ./*)
 printf '[libfuzzer]\nmax_len = 300000\nrss_limit_mb = 2560\nmalloc_limit_mb = 128\n' > "$OUT/fuzz_region.options"
+# DENSEL-LEVEL-1: fuzz_dense - the DENSE frame decoder alone (fuzz/fuzz_dense.cpp), seeds = the frames of the version-9 fixtures (block
+# kind 1 of verify/fixtures/dense/v9/*.aet, behind the 8-byte digest)
+$CXX $CXXFLAGS -std=c++17 -Isrc -Ithird_party/libsais/include fuzz/fuzz_dense.cpp libsais.o $LIB_FUZZING_ENGINE -o "$OUT/fuzz_dense"
+mkdir -p seeds_dense && python3 - verify/fixtures/dense/v9 seeds_dense <<'PY'
+import sys, os, struct, glob
+for f in glob.glob(os.path.join(sys.argv[1], "*.aet")):
+    a = open(f, "rb").read(); nb, = struct.unpack_from("<I", a, 24); h = 68 + 8 * (nb + 1)
+    for b in range(nb):
+        o0, o1 = struct.unpack_from("<QQ", a, 68 + 8 * b)
+        if a[h + o0] == 1: open(os.path.join(sys.argv[2], "%s.%d" % (os.path.basename(f), b)), "wb").write(a[h + o0 + 9:h + o1])
+PY
+(cd seeds_dense && zip -q "$OUT/fuzz_dense_seed_corpus.zip" ./*)
+printf '[libfuzzer]\nmax_len = 300000\nrss_limit_mb = 2560\nmalloc_limit_mb = 64\n' > "$OUT/fuzz_dense.options"

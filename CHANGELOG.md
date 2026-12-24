@@ -6,6 +6,62 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 
 ## Unreleased
 
+- **`--ra` and `--ra-gpu` archives carry the XXH3-64 of every block (BLOCKSUM-1, `docs/FORMAT_ACEPX2.md` 5.1).** An optional trailer behind the
+  command stream, 24 bytes + 8 per block (+0.03 to +0.06 %); header version 2 stays. Releases from 2.0 to 2.13 ignore it; in front of it the
+  archives are the bytes of 2.13.0. The levels without `--ra` do not change.
+  - C++ and C99: region and range reads check every block they decode (until now: structure only). 4 KiB, one thread, EPYC 4344P: +0.9 to
+    +1.5 us. Whole decodes keep the header's XXH3.
+  - GPU library: whole decodes check the digests instead of the one serial XXH3; ranges, windows and plans of blocks are checked too.
+  - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3.
+  - Claims `head_bsum_*`.
+
+## v2.13.0 — 2026-12-24
+
+Level 27, a dense profile that decodes fast on one thread, and a faster level 22 encoder.
+- **Level 27 writes header version 9.** No release up to 2.12 reads it, nor do the C99 decoder, the Python package and the GPU library:
+  each refuses such an archive with an error code and hands out no bytes. Until 2.12.0 level 27 was an unlisted level that wrote the
+  default profile.
+- Unchanged: the bytes of levels 0-26, of `--ra`, `--ra-gpu` and `--profile fastq`.
+
+- **Level 27: the DENSE profile, header version 9 (`docs/FORMAT_DENSE.md`; DENSEL-LEVEL-1, from the draft PR #100).** Blocks of 16 MiB,
+  each an LZ stream of byte-aligned commands in Huffman or raw streams, after an optional filter per 1 MiB. Between the default profile
+  and level 22: silesia.tar 56 957 763 bytes, 26.8735 %. CLI `--profile dense`.
+  - Every read - whole, region, ranges, stream, the plain functions included - checks an XXH3-64 digest of every block it decodes.
+  - Readers: the C++ library and CLI built with `AX_BWT`. The C99 decoder, the Python package and the GPU library refuse version 9 with
+    an error code, as every release up to 2.12.0 does. Until 2.12.0 level 27 was an unlisted level that wrote the default profile.
+  - The bytes of every other level are unchanged. The archive is the same on every host and with any number of threads.
+  - Speed of the 2.13.0 package on silesia.tar, EPYC 4344P, 1 thread, median of 5: compression 18.3 MB/s, decompression 2579 MB/s
+    (blocks only, without the hash of the whole file and the write).
+  - Price: compression is slow, and the encoder holds about 210 MiB per thread for a 16 MiB block.
+  - How it was tuned: parameters were chosen on DEV-2, but the size limit it had to stay under (57.48 MB on silesia.tar) was taken from
+    the TurboBench table for that file.
+  - `docs/FORMAT_DENSE.md` is enough to write a reader: `verify/repro/dense/spec_reader.py` is one, written from it alone.
+  - Claims `head_dense_*` (11), level 27 in `head_san_multiblock`, `head_unknown_version`, api_fuzz, fuzz_api and fuzz_dense.
+- Level 22 compresses faster with the same archive bytes (BWTENC-2 a): silesia.tar +13.6 %, about 1.5 ->
+  1.7 MB/s (packages 2.12.0 and 2.13.0, EPYC 4344P, 1 thread, median of 5). The run transform of a BWT image is computed once for its four coders; the match finder and the parse of method 2 do less work for the same choices.
+- Level 22, blocks coded by method 2 (CLD2, FORMAT_BWT 6.5): their streams and filters are decoded faster, the same bytes and the
+  same refusals (DENSEL-PATH-1). The inverse filters work on 16 bytes at a time (SSSE3, AArch64 NEON), the Huffman loop keeps no bit
+  counter per symbol. EPYC 4344P, 1 thread, GCC 11.4: a tar of ELF files 625 -> 704 MB/s, silesia.tar 105.1 -> 105.8 MB/s (one of
+  its 12 blocks is method 2). Claims `head_dense_dec` (+ control): the fast paths against the plain loops of the same header.
+- Level 10 compresses 3.4 % slower, 25.6 -> 24.8 MB/s (silesia.tar, packages 2.12.0 and 2.13.0, EPYC 4344P, 1 thread, median of 9; the same
+  bytes; seen in two series, cause not established). Compression of levels 1-9, 11-14, 21, 23 and 26: -1.5 to +2.0 %, a second copy of 2.12.0
+  moved by up to 1.6 %; decompression of levels 1-14, 21-23 and 26: -1.0 to +1.5 %, the copy by up to 2.3 %.
+- Fixed, level 22 archives of a tar, blocks coded by method 2 (affects 2.12.0): a Huffman stream with a sub-stream shorter than its 8 bytes
+  of padding was decoded instead of refused. No encoder writes one, and the block's XXH3-64 is checked in either case. Found by the
+  review of the version 9 document; 15 inputs in `head_dense_reject`.
+
+## v2.12.0 — 2026-12-22
+
+Level 26, tar-aware blocks at level 22, and a fix in the C99 decoder.
+- **Level 22 on a tar archive now writes header version 7.** No release up to 2.11 reads it, nor do the C99 decoder, the Python
+  package and the GPU library. Level 22 on any other input writes the bytes of 2.11.0.
+- **Level 26 writes header version 8.** No release up to 2.11 reads it, nor does the GPU library. Until 2.11 level 26 was an
+  unlisted level that wrote the default profile.
+- Each of these readers refuses such an archive with an error code and hands out no bytes.
+- Price: level 22 compresses a tar about four times slower than 2.11.0 - silesia.tar 5.7 -> 1.5 MB/s (2.11.0 and 2.12.0 packages,
+  AMD EPYC 4344P, 1 thread, median of 5); decompression 88.6 -> 93.7 MB/s.
+- Unchanged: the bytes of levels 0-21 and 23-25, of `--ra`, `--ra-gpu` and `--profile fastq`.
+
 - **Fixed, C99 decoder, `aceapex_decompress_ranges` (affects 2.1.0 to 2.11.0): on a damaged archive one range could return
   success with other bytes.** After a block failed to decode, a later range of the same call that lies wholly in the block
   before it was served from the buffer the failed decode had overwritten. The failing range itself was reported and the call
@@ -41,23 +97,27 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   - Block method 2 (CLD2, FORMAT_BWT 6.5): in version 7 a block may be a match-coder record instead of the BWT frame - DENSE-L's
     parse with predicted literals (port of HW-CROWN-LAB-1's prototype); the encoder takes it when it is at most 1 % larger than the
     BWT frame, after a probe on three 512 KiB slices (CLD2 coded in full only if its sample is <= 110 % of the BWT sample). Its decoder writes into the output and needs 5 x (block, at most 16 MiB) + 1 MiB.
-  - Numbers: see the PR (silesia.tar, the machine of the measurement named there).
+  - silesia.tar: 47 508 293 bytes = 22.4151 % (2.11.0: 49 764 935 = 23.4798 %), compressed at 1.5 MB/s (2.11.0: 5.7 MB/s; EPYC
+    4344P, 1 thread).
+  - The DENSE-L parse of this encoder read one entry past the match finder's buffers in every 1 MiB chunk but the last (found as a
+    Bus error on Apple M1; the value was not used, the archives were right). Fixed before this release; no release had this
+    code. Claims `head_cld2_chunk_edge` (+ control), inputs `verify/repro/dense_oob/` (DENSE-OOB-1).
+- Level 22 on AArch64: the QF entropy coder uses NEON instead of a scalar emulation, the CRC32C of the BWT frames uses the ARMv8
+  instructions where the CPU has them. The same bytes. Measured on header version 5 (silesia.tar, 1 thread, GCP c4a, median of 3):
+  decompression 41.5 -> 55.2 MB/s; not measured on version 7 (BWT-ARM-1).
 
 - Decompression of the fast levels (header version 3) in builds made with GCC 11 or 12 for x86-64, the release package among
   them: the 32-byte copy of the block decoder is one 256-bit move (V3COPY-1). These compilers expanded `memcpy(d, s, 32)` into two
   16-byte moves even with AVX2 enabled. One thread, EPYC 4344P, the package's flags, levels 1, 2, 3, 4, 7, 10 of the block
-  decoder in `ax_fast.h`: silesia +2.2 to +4.9 %. In the C++ library levels 4, 8 and 9 use another decoder on AVX2 CPUs, which had
+  decoder in `ax_fast.h`: silesia +2.2 to +4.9 %; whole CLI, 2.12.0
+  against the 2.11.0 package: levels 1, 2, 3 +1.1, -0.1, +2.0 %. In the C++ library levels 4, 8 and 9 use another decoder on AVX2 CPUs, which had
   the 256-bit moves already; the C99 decoder and the Python package use this one at every fast level. Builds with GCC 13, 14 or
   Clang: the same machine code as before. No archive byte changes. Claim `head_fast_copy256`.
 
-- **`--ra` and `--ra-gpu` archives carry the XXH3-64 of every block (BLOCKSUM-1, `docs/FORMAT_ACEPX2.md` 5.1).** An optional trailer behind the
-  command stream, 24 bytes + 8 per block (+0.03 to +0.06 %); header version 2 stays. Readers from 2.0 to 2.11 ignore it; in front of it the
-  archives are the bytes of 2.11.0. The levels without `--ra` do not change.
-  - C++ and C99: region and range reads check every block they decode (until now: structure only). 4 KiB, one thread, EPYC 4344P: +0.9 to
-    +1.5 us. Whole decodes keep the header's XXH3.
-  - GPU library: whole decodes check the digests instead of the one serial XXH3; ranges, windows and plans of blocks are checked too.
-  - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3.
-  - Claims `head_bsum_*`.
+- `xxhash.h` (xxHash 0.8.3, copies in `src/`, `c/`, `python/csrc/`): on AArch64 with GCC the NEON load goes through an unaligned
+  type, as proposed upstream (Cyan4973/xxHash#1199). XXH3 read through a type with 16-byte alignment from addresses without it:
+  undefined behaviour in C, reported by UBSan on every input above 240 bytes; the hash values were right. The sanitizer claims of the
+  judge now run on AArch64 (ARMSAN-1).
 
 ## v2.11.0 — 2026-12-20
 
