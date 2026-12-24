@@ -189,6 +189,10 @@ head_bwt7_cld2_memlimit	always
 head_bwt7_cld2_memlimit_control	always
 head_cld2_chunk_edge	always
 head_cld2_chunk_edge_control	always
+head_dense_dec	always
+head_dense_dec_control	always
+head_san_multiblock	always
+head_san_multiblock_control	always
 head_bwt7_cld2_alloc_fail	always
 head_zstd_checksum	always
 head_zstd_checksum_control	always
@@ -223,3 +227,14 @@ head_fast8_fuzz	always
 head_c99_ranges_stale	always
 head_c99_ranges_stale_control	always
 head_unknown_version	always
+head_dense_roundtrip	always
+head_dense_reject	always
+head_dense_reject_control	always
+head_dense_memlimit	always
+head_dense_memlimit_control	always
+head_dense_alloc_fail	always
+head_dense_fixtures	always
+head_dense_spec	always
+head_dense_spec_control	always
+head_dense_c99_reject	always
+head_dense_python_reject	always

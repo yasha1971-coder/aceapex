@@ -24,7 +24,9 @@ bash scripts/fastp4_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # fast level 9 + de
 bash scripts/parse1_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # fast level 10 (PARSE-1)
 bash scripts/fast8_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # level 26, header version 8 (FASTP7-EMBED-1, docs/FORMAT_FAST.md 7)
 bash scripts/cm_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # CM profile, header version 4 (2.7.0, docs/CM-1.md G4)
+bash scripts/dense_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # DENSE profile, level 27, header version 9 (DENSEL-LEVEL-1, docs/FORMAT_DENSE.md)
 bash scripts/bwt_test.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # BWT profile, header version 5 (2.8.0, docs/FORMAT_BWT.md, BWT-1)
+bash scripts/san_multiblock.sh >> /tmp/_vh_fx.tsv 2>/dev/null   # every encoder past one block or chunk under ASan+UBSan, C++ and C99 (SANCLAIM-1)
 python3 - "$V" "$M" "$HA" "$HB" <<'PY'
 import json,sys
 d=json.load(open('results.json')); c=d.setdefault('claims',[])
