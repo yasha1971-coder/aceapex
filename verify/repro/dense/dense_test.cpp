@@ -183,7 +183,7 @@ static std::vector<Mut> mutants(const std::vector<uint8_t>& z) {
         a = z; a[f + 8] &= (uint8_t)~0x20; add("frame without the frame-log byte", false, a);
         a = z; put32(a, f + 9, (uint32_t)nf + 1); add("filter count != chunks", false, a);
         a = z; a[f + 13] = 6; add("filter byte 6", false, a);
-        a = z; a[fb] = 19; add("frame log 19", false, a);
+        a = z; a[fb] = 23; add("frame log 23", false, a);
         a = z; a[fb] = 25; add("frame log 25", false, a);
         a = z; a[e0] = 0xFF; a[e0 + 1] = 0xFF; a[e0 + 2] = 0xFF; add("E block out past n", false, a);
         a = z; { const uint32_t bo = axdl::get24(&z[e0]); a[e0 + 3] = (uint8_t)(bo + 1); a[e0 + 4] = (uint8_t)((bo + 1) >> 8); a[e0 + 5] = (uint8_t)((bo + 1) >> 16); } add("tokens > out", false, a);
@@ -201,6 +201,16 @@ static int frame_sweep(const std::vector<uint8_t>& in, long& trunc, long& change
     for (size_t k = 0; k < fr.size(); k++) { std::vector<uint8_t> t(fr.begin(), fr.begin() + k); ++trunc; if (axdl::decode_frame(t.data(), t.size(), o.data(), in.size(), need) == 0) ++bad; }
     for (size_t i = 0; i < fr.size(); i++) for (const uint8_t v : {(uint8_t)(fr[i] ^ 0xFF), (uint8_t)(fr[i] ^ 1), (uint8_t)0, (uint8_t)0xFF}) {
         if (v == fr[i]) continue; std::vector<uint8_t> t = fr; t[i] = v; ++changes; if (axdl::decode_frame(t.data(), t.size(), o.data(), in.size(), 1u << 22) == 0) ++still; }
+    return bad; }
+// a Huffman stream of 4 symbols 'A' (one symbol of length 1), sub-streams of s[0..3] bytes: a sub-stream shorter than its 8 pad bytes is refused
+static bool huff_sub(const uint32_t (&s)[4]) {
+    std::vector<uint8_t> p(137 + s[0] + s[1] + s[2] + s[3], 0), o(64); p['A' >> 1] = (uint8_t)(1 << (('A' & 1) * 4));
+    for (int k = 0; k < 3; ++k) p[128 + 3 * k] = (uint8_t)s[k];
+    std::vector<uint16_t> tab(1u << axdl::HL); return axdl::huff_dec(p.data(), (uint32_t)p.size(), o.data(), 4, p.data() + p.size(), tab.data()) && memcmp(o.data(), "AAAA", 4) == 0; }
+static int huff_short() {   // wrong answers of 1 + 12 + 3
+    int bad = !huff_sub({9, 9, 9, 9});
+    for (int k = 0; k < 3; ++k) for (const uint32_t v : {0u, 1u, 7u, 8u}) { uint32_t s[4] = {9, 9, 9, 9}; s[k] = v; bad += huff_sub(s); }
+    for (const uint32_t v : {0u, 7u, 8u}) bad += huff_sub({9, 9, 9, v});
     return bad; }
 static int mode_reject() {
     setenv("ACEAPEX_BS", "32768", 1);
@@ -229,8 +239,9 @@ static int mode_reject() {
 #else
     long tr = 0, ch = 0, st = 0; int sw = 0;
     for (const std::vector<uint8_t>& s : {gen(1, 3000), gen(5, 4000), gen(6, 2500), gen(0, 40)}) sw += frame_sweep(s, tr, ch, st);
-    const bool ok = accepted == 0 && sw == 0;
-    printf("head_dense_reject\t%s\t%d mutants, one per refusal rule (header and CRC, memory, table, block kind, stored block, frame header, filters, frame log, E block sizes, stream mode, Huffman lengths): %d refused (ERR_DATA from ex VERIFY, mt 4 and region), %d not; frame decoder: %ld truncations (%d accepted), %ld byte changes without a crash (%ld still decode)\n",
+    const int hs = huff_short(); if (hs) printf("  short Huffman sub-streams: %d wrong answers\n", hs);
+    const bool ok = accepted == 0 && sw == 0 && hs == 0;
+    printf("head_dense_reject\t%s\t%d mutants, one per refusal rule (header and CRC, memory, table, block kind, stored block, frame header, filters, frame log, E block sizes, stream mode, Huffman lengths) and 15 streams with a short Huffman sub-stream: %d refused (ERR_DATA from ex VERIFY, mt 4 and region), %d not; frame decoder: %ld truncations (%d accepted), %ld byte changes without a crash (%ld still decode)\n",
            ok ? "pass" : "fail", n, refused, accepted, tr, sw, ch, st);
 #endif
     return ok ? 0 : 1;

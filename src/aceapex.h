@@ -7,9 +7,9 @@ extern "C" {
 #endif
 
 #define ACEAPEX_VERSION_MAJOR 2
-#define ACEAPEX_VERSION_MINOR 12
+#define ACEAPEX_VERSION_MINOR 13
 #define ACEAPEX_VERSION_PATCH 0
-#define ACEAPEX_VERSION_STRING "2.12.0"
+#define ACEAPEX_VERSION_STRING "2.13.0"
 
 /* One-shot compression */
 int64_t aceapex_compress(
@@ -31,7 +31,7 @@ int64_t aceapex_compress(
                              26 (FASTP7-EMBED-1; 2.12.0): level 9's parse as header version 8 - absolute-source
                              commands and an XXH3-64 per block (docs/FORMAT_FAST.md 7); never larger than level 9 plus 8 bytes
                              per block; region and ranges reads of it are checked by the block digests;
-                             27 = the DENSE profile (docs/FORMAT_DENSE.md: header version 9, 16 MiB blocks, suffix-array
+                             27 = the DENSE profile (2.13.0, docs/FORMAT_DENSE.md: header version 9, 16 MiB blocks, suffix-array
                              candidates and a priced parse, Huffman streams; every read checks the digest of every block it
                              decodes; builds with AX_BWT, refused without) */
     int         threads   /* 0=auto */

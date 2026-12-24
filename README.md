@@ -29,7 +29,7 @@ receipt.*
 Region-access modes `--ra` (CPU) and `--ra-gpu` (GPU), new in 2.10.0: results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
 
 ```bash
-V=2.12.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
+V=2.13.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
@@ -198,6 +198,21 @@ LLVM-exception) is vendored in `third_party/libsais`; see NOTICE.
 Since 2.12.0 level 22 cuts a tar at the ends of its records, up to 64 MiB per block, and writes header version 7 for it (other
 inputs: version 5, the same bytes as before). Releases up to 2.11, the C99 decoder, the Python package and the GPU library
 refuse version 7. A 64 MiB block needs up to about 640 MiB per decoding thread (`ACEAPEX_BWT7_MEM_LIMIT`).
+
+## DENSE profile (2.13.0)
+
+Header version 9, blocks of 16 MiB: an LZ stream of byte-aligned commands from a fixed table, in Huffman or raw streams, after an
+optional filter (E8/E9, byte delta). Denser than the default profile and decoded faster than it on one thread; compression is slow.
+Library level 27 (`--profile dense` in the CLI). Specification: [docs/FORMAT_DENSE.md](docs/FORMAT_DENSE.md).
+
+```bash
+./aceapex c --in file --out file.aet --profile dense    # = --level 27
+./aceapex d --in file.aet --out file
+```
+
+Every read, a region or the plain functions included, checks an XXH3-64 digest of every block it decodes. Built with `AX_BWT` like the BWT
+profile (it needs libsais). Releases up to 2.12, a library built without `AX_BWT`, the C99 decoder, the Python package and the GPU library
+refuse version 9.
 
 ---
 
