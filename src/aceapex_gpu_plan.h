@@ -24,6 +24,8 @@
 #include <vector>
 #include <algorithm>
 #include "ax_open_warp.h"   /* axo_parse (mode 2 framing), AXO_* */
+#include "ax_bsum.h"        /* the block digest trailer: its structure (BLOCKSUM-1, FORMAT_ACEPX2 5.1) */
+#include "ax_xxh3.h"        /* axh_host: its seal */
 #include "ax_env.h"         /* ax_getenv: FSE_CHUNK of legacy archives only with ACEAPEX_ENV_TUNING */
 #ifdef AGP_WITH_ZSTD           /* validate_zstd: libzstd on the host */
 #include <zstd.h>
@@ -61,6 +63,7 @@ struct Plan {
     std::vector<Dna>  dna;  std::vector<uint64_t> dna_key;
     std::vector<Raw>  raw;  std::vector<uint64_t> raw_key;
     uint64_t xxh = 0;                                          /* XXH3_64bits of the original, from the header */
+    int bsum = AXBS_ABSENT; std::vector<uint64_t> dig;         /* the block digest trailer: its state, and the digests of all blocks when valid */
     bool contiguous = true;                                    /* block slices back to back in every stream (range decode needs it) */
     bool partial = false; uint32_t b0 = 0;                     /* a block-range plan (build with [b0,b1)): the output window is blocks
                                                                   b0.., jobs read the archive slice [in_lo, in_hi) (in_off relative to in_lo) */
@@ -148,6 +151,13 @@ static inline int build(const uint8_t* a, size_t in_bytes, Plan& P, NvTempFn nvt
     for (int i = 0; i < 4; i++) { zoff[i] = p; if (zsz[i] > in_bytes - p) return E_HEADER; p += zsz[i]; }
     const bool part = b1 > b0;
     if (part && b1 > P.nb) return E_HEADER;
+    /* BLOCKSUM-1 (FORMAT_ACEPX2 5.1): with a valid trailer the output is checked block by block. A damaged one: the whole decode uses the header's
+       XXH3 as before; a plan of blocks is refused, as every read of a part (the range and windows calls refuse it themselves) */
+    { const uint8_t* t; P.bsum = axbs_probe(a, in_bytes, (size_t)p, P.nb, &t);
+      if (P.bsum == AXBS_VALID) { const size_t k = 16 + 8 * (size_t)P.nb; std::vector<uint8_t> v(a, a + 68); v.insert(v.end(), t, t + k);
+          if (axh_host(v.data(), v.size()) != axbs_rd(t + k, 8)) P.bsum = AXBS_DAMAGED;
+          else { P.dig.resize(P.nb); for (uint32_t b = 0; b < P.nb; b++) P.dig[b] = axbs_digest(t + 16, b); } }
+      if (part && P.bsum == AXBS_DAMAGED) return E_TABLE; }
     uint64_t lo[4] = {~0ull, ~0ull, ~0ull, ~0ull}, hi[4] = {0, 0, 0, 0}, c0[4] = {0, 0, 0, 0}, c1[4] = {0, 0, 0, 0};   /* bytes / chunks of the range per stream */
     if (part) for (uint32_t b = b0; b < b1; b++) { const uint8_t* e = a + 68 + 64ull * b;
         for (int st = 0; st < 4; st++) { const uint64_t o = rd64(e + 8 * st), n = rd64(e + 32 + 8 * st); if (!n) continue; lo[st] = std::min(lo[st], o); hi[st] = std::max(hi[st], o + n); } }

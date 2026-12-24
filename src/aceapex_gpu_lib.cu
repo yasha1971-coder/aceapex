@@ -30,7 +30,7 @@ static_assert(sizeof(agp::Dna) == sizeof(DnaDesc), "Dna layout");
 struct aceapex_gpu_plan {
     agp::Plan P;
     uint8_t* dmem = nullptr;                      // device: block table + descriptor templates
-    size_t o_bo = 0, o_rans = 0, o_open = 0, o_dna = 0, o_nv = 0, o_raw = 0, o_cmap = 0, o_rkey = 0, o_okey = 0, o_wkey = 0;   // keys: windows batch
+    size_t o_bo = 0, o_rans = 0, o_open = 0, o_dna = 0, o_nv = 0, o_raw = 0, o_cmap = 0, o_rkey = 0, o_okey = 0, o_wkey = 0, o_dig = 0;   // keys: windows batch; o_dig: the block digests (BLOCKSUM-1)
     unsigned grid = 1;                            // match kernel: resident blocks of 128 threads
     bool tile = false; unsigned grid_t = 1;       // AX_GPU_TILE (env at plan_create, plan tile_ok): k_decode_t, its resident blocks
 };
@@ -102,6 +102,20 @@ __global__ void __launch_bounds__(32) kg_xxh_chain(const uint8_t* __restrict__ i
     for(int i=0;i<8;i++) a[i]=__shfl_sync(0xffu,acc,i);
     if(threadIdx.x==0 && axh_merge(a,len,axh_secret)!=want) e[6]=1; }
 __global__ void kg_set(uint32_t* p, uint32_t v){ *p=v; }
+// BLOCKSUM-1 (FORMAT_ACEPX2 5.1): the XXH3-64 of a decoded block against its digest from the trailer, 8 threads per block (one accumulator lane
+// each); a difference sets e[6] (ACEAPEX_GPU_STATUS_HASH), as the header's hash does
+__device__ __forceinline__ void bsum_check(const uint8_t* p, uint64_t l, const uint64_t* S, uint64_t want, unsigned lane, uint32_t* e){
+    if(l<=240){ if(lane==0 && axh_short(p,l,axh_secret)!=want) atomicOr(e+6,1u); return; }
+    const uint64_t acc=axh_lane(p,l,S,axh_secret,lane); uint64_t a[8];
+    #pragma unroll
+    for(int i=0;i<8;i++) a[i]=__shfl_sync(0xffu,acc,i);
+    if(lane==0 && axh_merge(a,l,axh_secret)!=want) atomicOr(e+6,1u); }
+// blocks i of a contiguous output of len bytes; S: the 1 KiB block terms of the output when bs is a multiple of 1024, else null
+__global__ void __launch_bounds__(8) kg_bsum(const uint8_t* __restrict__ in, uint64_t len, const uint64_t* __restrict__ S, const uint64_t* __restrict__ dig, uint32_t bs, uint32_t* e){
+    const uint64_t i=blockIdx.x, o=i*bs, l= len-o<bs ? len-o : bs; bsum_check(in+o,l,S?S+8*(o/AXH_BLOCK):nullptr,dig[i],threadIdx.x,e); }
+// the windows batch: slot q holds block list[q]
+__global__ void __launch_bounds__(8) kw_bsum(const uint8_t* __restrict__ sbuf, const uint32_t* __restrict__ list, const uint32_t* n, uint64_t orig, uint32_t bs, const uint64_t* __restrict__ dig, uint32_t* e){
+    const uint32_t c=*n; for(uint64_t q=blockIdx.x;q<c;q+=gridDim.x){ const uint64_t b=list[q], o=b*bs; bsum_check(sbuf+q*bs, orig-o<bs ? orig-o : bs, nullptr, dig[b], threadIdx.x, e); } }
 // ---- windows batch: the selection on the device (aceapex_gpu_decompress_windows_async)
 struct WinArgs { uint64_t cb[4], ch[4]; };
 __global__ void kw_mark(const uint64_t* off, uint32_t n, uint32_t W, uint32_t bs, uint64_t orig, uint8_t* need, uint32_t* err){
@@ -153,12 +167,14 @@ aceapex_gpu_plan* agpu_plan_build(const void* h_archive, size_t in_bytes, uint64
     auto put=[&](size_t n){ size_t r=o; o+=agp::al(n+8); return r; };
     pl->o_bo=put(P.bo.size()); pl->o_rans=put(P.rans.size()*sizeof(agp::Rans)); pl->o_open=put(P.open.size()*sizeof(agp::Open));
     pl->o_dna=put(P.dna.size()*sizeof(agp::Dna)); pl->o_nv=put(P.nv.size()*sizeof(agp::Nv)); pl->o_raw=put(P.raw.size()*sizeof(agp::Raw)); pl->o_cmap=put(P.cmap.size()*4);
+    pl->o_dig=put(P.dig.size()*8);
     pl->o_rkey=put(P.rans_key.size()*8); pl->o_okey=put(P.open_key.size()*8); pl->o_wkey=put(P.raw_key.size()*8);
     bool ok = cudaMalloc(&pl->dmem,o)==cudaSuccess;
     auto up=[&](size_t off, const void* src, size_t n){ if(ok && n) ok = cudaMemcpy(pl->dmem+off,src,n,cudaMemcpyHostToDevice)==cudaSuccess; };
     up(pl->o_bo,P.bo.data(),P.bo.size()); up(pl->o_rans,P.rans.data(),P.rans.size()*sizeof(agp::Rans));
     up(pl->o_open,P.open.data(),P.open.size()*sizeof(agp::Open)); up(pl->o_dna,P.dna.data(),P.dna.size()*sizeof(agp::Dna));
     up(pl->o_nv,P.nv.data(),P.nv.size()*sizeof(agp::Nv)); up(pl->o_raw,P.raw.data(),P.raw.size()*sizeof(agp::Raw)); up(pl->o_cmap,P.cmap.data(),P.cmap.size()*4);
+    up(pl->o_dig,P.dig.data(),P.dig.size()*8);
     up(pl->o_rkey,P.rans_key.data(),P.rans_key.size()*8); up(pl->o_okey,P.open_key.data(),P.open_key.size()*8); up(pl->o_wkey,P.raw_key.data(),P.raw_key.size()*8);
     int dev=0,nsm=1,maxblk=1;
     if(ok) ok = cudaGetDevice(&dev)==cudaSuccess && cudaDeviceGetAttribute(&nsm,cudaDevAttrMultiProcessorCount,dev)==cudaSuccess
@@ -181,6 +197,7 @@ extern "C" int aceapex_gpu_decompress_windows_async(const aceapex_gpu_plan* pl, 
     if(aceapex_gpu_device_poisoned()) return ACEAPEX_GPU_E_POISONED;
     if(!pl || !d_in || !d_offsets || !d_out || !d_temp || !d_status || !n || !W || ((uintptr_t)d_temp & 255)) return ACEAPEX_GPU_E_ARGS;
     const agp::Plan& P=pl->P; if(P.partial || !P.nv.empty() || !P.dna.empty() || pl->tile || W>P.orig || !P.contiguous) return ACEAPEX_GPU_E_ARGS;   // open profile, whole plan
+    if(P.bsum==AXBS_DAMAGED) return ACEAPEX_GPU_E_ARCHIVE;                     // a damaged trailer: the windows would lose their check without notice (FORMAT 5.1)
     const agp::WinLayout L=agp::win_layout(P,n,W); uint8_t* T=(uint8_t*)d_temp; const uint8_t* M=pl->dmem; const uint8_t* in=(const uint8_t*)d_in;
     uint32_t* err=(uint32_t*)(T+P.o_err); uint32_t* cnt=(uint32_t*)(T+L.cnt); const uint32_t NR=(uint32_t)P.rans.size(), NO=(uint32_t)P.open.size(), NW=(uint32_t)P.raw.size();
     RansDesc* dR=(RansDesc*)(T+P.o_rans); OpenDesc* dO=(OpenDesc*)(T+P.o_open);
@@ -204,6 +221,7 @@ extern "C" int aceapex_gpu_decompress_windows_async(const aceapex_gpu_plan* pl, 
     uint32_t* ctr=(uint32_t*)(T+P.o_ctr); kg_set<<<1,1,0,s>>>(ctr,0);
     k_decode_list<G><<<std::max(1u,pl->grid),TPB,0,s>>>(T+P.o_s[0],T+P.o_s[1],T+P.o_s[2],T+P.o_s[3],(const BlockOffsets*)(M+pl->o_bo),P.orig,P.bs,T+L.sbuf,
         (const uint32_t*)(T+L.list),cnt+3,ctr,err+4);
+    if(P.bsum==AXBS_VALID) kw_bsum<<<std::max(1u,std::min(P.nb,65535u)),8,0,s>>>(T+L.sbuf,(const uint32_t*)(T+L.list),cnt+3,P.orig,P.bs,(const uint64_t*)(M+pl->o_dig),err);
     kw_gather<<<std::max(1u,std::min(n,65535u)),256,0,s>>>(d_offsets,n,W,(uint32_t)P.bs,P.orig,(const uint32_t*)(T+L.slot),T+L.sbuf,(uint8_t*)d_out);
     kg_status<<<1,32,0,s>>>(err,d_status);
     return cudaGetLastError()==cudaSuccess ? ACEAPEX_GPU_OK : ACEAPEX_GPU_E_CUDA;
@@ -277,19 +295,31 @@ static int run(const aceapex_gpu_plan* pl, const agp::Sel* S, const uint8_t* in,
     return ACEAPEX_GPU_OK;
 }
 
+// the digests of the blocks b0.. against the len bytes at out (block b0's start): the block terms once, then 8 threads per block
+static void bsum_launch(const aceapex_gpu_plan* pl, const uint8_t* out, uint64_t len, uint32_t b0, uint8_t* T, cudaStream_t s){
+    const agp::Plan& P=pl->P; uint64_t* S=nullptr;
+    if(P.bs%AXH_BLOCK==0 && len>AXH_BLOCK){ S=(uint64_t*)(T+P.o_hash); const uint64_t nt=(len-1)/AXH_BLOCK; kg_xxh_blocks<<<blocks_for(nt*8),256,0,s>>>(out,nt,S); }
+    phase("block digest terms",s);
+    kg_bsum<<<(unsigned)((len+P.bs-1)/P.bs),8,0,s>>>(out,len,S,(const uint64_t*)(pl->dmem+pl->o_dig)+b0,P.bs,(uint32_t*)(T+P.o_err));
+    phase("block digests",s);
+}
 extern "C" int aceapex_gpu_decompress_async(const aceapex_gpu_plan* pl, const void* d_in, void* d_out, void* d_temp, int* d_status, unsigned flags, cudaStream_t s){
     if(aceapex_gpu_device_poisoned()) return ACEAPEX_GPU_E_POISONED;
     if(!pl || !d_in || !d_out || !d_temp || !d_status || ((uintptr_t)d_temp & 255) || (flags & ~ACEAPEX_GPU_DECODE_FLAGS)) return ACEAPEX_GPU_E_ARGS;
     if((flags & ACEAPEX_GPU_VERIFY_XXH3) && (flags & ACEAPEX_GPU_NO_VERIFY)) return ACEAPEX_GPU_E_ARGS;
     if((flags & ACEAPEX_GPU_VERIFY_XXH3) && pl->P.partial) return ACEAPEX_GPU_E_ARGS;   // the hash covers the whole original, not a block window
     // 2.4 (GPUSAFE-2): the hash is the default - nvCOMP checks no zstd checksum, raw bytes carry none (GPUNOHOST-1: 80/80 wrong outputs caught)
-    const bool verify = !(flags & ACEAPEX_GPU_NO_VERIFY) && !pl->P.partial;
+    // BLOCKSUM-1: with a valid trailer and no flag the digest of every block is checked instead (also on a plan of blocks);
+    // ACEAPEX_GPU_VERIFY_XXH3 asks for the header's hash by name and gets it
+    const bool dig = pl->P.bsum==AXBS_VALID && !(flags & ACEAPEX_GPU_DECODE_FLAGS);
+    const bool verify = !(flags & ACEAPEX_GPU_NO_VERIFY) && !pl->P.partial && !dig;
     if(pl->P.orig==0){   // the empty archive (2.9.2): nothing to decode, no byte written; the check compares the header's XXH3 of zero bytes
         const uint32_t st = (verify && pl->P.xxh!=0x2d06800538d394c2ull) ? ACEAPEX_GPU_STATUS_HASH : 0u;
         kg_set<<<1,1,0,s>>>((uint32_t*)d_status,st);
         return cudaGetLastError()==cudaSuccess ? ACEAPEX_GPU_OK : ACEAPEX_GPU_E_CUDA; }
     int r=run(pl,nullptr,(const uint8_t*)d_in,(uint8_t*)d_out,(uint8_t*)d_temp,d_status,s);
     if(r) return r;
+    if(dig) bsum_launch(pl,(const uint8_t*)d_out,pl->P.orig,pl->P.b0,(uint8_t*)d_temp,s);
     if(verify){
         const agp::Plan& P=pl->P; uint8_t* T=(uint8_t*)d_temp; const uint64_t nb = P.orig>240 ? (P.orig-1)/AXH_BLOCK : 0;
         if(nb) kg_xxh_blocks<<<blocks_for(nb*8),256,0,s>>>((const uint8_t*)d_out,nb,(uint64_t*)(T+P.o_hash));
@@ -325,12 +355,14 @@ extern "C" int aceapex_gpu_decompress_range_async(const aceapex_gpu_plan* pl, co
                                                   void* d_out, void* d_temp, int* d_status, cudaStream_t s){
     if(aceapex_gpu_device_poisoned()) return ACEAPEX_GPU_E_POISONED;
     if(!pl || !d_in || !d_out || !d_temp || !d_status || ((uintptr_t)d_temp & 255)) return ACEAPEX_GPU_E_ARGS;
+    if(pl->P.bsum==AXBS_DAMAGED) return ACEAPEX_GPU_E_ARCHIVE;                 // FORMAT 5.1, as the CPU readers
     agp::Sel S; int e=agp::select(pl->P,offset,length,S);
     if(e==-2) return ACEAPEX_GPU_E_RANGE;
     if(e) return ACEAPEX_GPU_E_ARGS;
     int r=run(pl,&S,(const uint8_t*)d_in,(uint8_t*)d_out,(uint8_t*)d_temp,d_status,s);
     if(r) return r;
     const uint8_t* win=(const uint8_t*)d_temp+pl->P.temp_bytes+S.win_off;
+    if(pl->P.bsum==AXBS_VALID){ const uint64_t w0=(uint64_t)S.b0*pl->P.bs, w1=std::min<uint64_t>((uint64_t)S.b1*pl->P.bs,pl->P.orig); bsum_launch(pl,win-S.win_off,w1-w0,S.b0,(uint8_t*)d_temp,s); }
     kg_copy<<<blocks_for(length),256,0,s>>>(win,(uint8_t*)d_out,length);
     kg_status<<<1,32,0,s>>>((const uint32_t*)((uint8_t*)d_temp+pl->P.o_err),d_status);
     return cudaGetLastError()==cudaSuccess ? ACEAPEX_GPU_OK : ACEAPEX_GPU_E_CUDA;

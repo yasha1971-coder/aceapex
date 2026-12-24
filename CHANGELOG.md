@@ -4,6 +4,17 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- **`--ra` and `--ra-gpu` archives carry the XXH3-64 of every block (BLOCKSUM-1, `docs/FORMAT_ACEPX2.md` 5.1).** An optional trailer behind the
+  command stream, 24 bytes + 8 per block (+0.03 to +0.06 %); header version 2 stays. Releases from 2.0 to 2.13 ignore it; in front of it the
+  archives are the bytes of 2.13.0. The levels without `--ra` do not change.
+  - C++ and C99: region and range reads check every block they decode (until now: structure only). 4 KiB, one thread, EPYC 4344P: +0.9 to
+    +1.5 us. Whole decodes keep the header's XXH3.
+  - GPU library: whole decodes check the digests instead of the one serial XXH3; ranges, windows and plans of blocks are checked too.
+  - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3.
+  - Claims `head_bsum_*`.
+
 ## v2.13.0 — 2026-12-24
 
 Level 27, a dense profile that decodes fast on one thread, and a faster level 22 encoder.

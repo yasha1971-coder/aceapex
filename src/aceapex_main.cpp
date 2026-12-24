@@ -76,6 +76,7 @@ static size_t ax_zstd_compress(void* dst, size_t cap, const void* src, size_t n,
 #endif
 #include "ax_xxh_dispatch.h"   // xxhash.h with the AVX2 kernel chosen at run time on x86-64 (2.9.3, XXHD-293); same values
 #define OUR_CHECKSUM(buf,sz) ax_xxh3_64(buf,sz)
+#include "ax_bsum.h"           // the optional block digest trailer of version 2 (BLOCKSUM-1, FORMAT_ACEPX2 5.1)
 #include "ax_zframe.h"   // 2.6.5: only zstd v1 frames reach libzstd (no legacy v0.x decoder on archive bytes)
 // 2.8.0 (TurboBench #78): the public level numbers swap 1..10 and 11..20 - 1-8 the fast profile, 11-14 the default
 // profile - and 0 or below is 12 (= 2.7.x level 2, the bytes of a call that sets no level); 21 (CM) and above unchanged.
@@ -2416,6 +2417,9 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
     fwrite(boffs.data(),sizeof(BlockOffsets),num_blocks,fout);
     fwrite(zlit,1,zlit_sz,fout); fwrite(zoff,1,zoff_sz,fout);
     fwrite(zlen,1,zlen_sz,fout); fwrite(zcmd,1,zcmd_sz,fout);
+    if (g_ra) {   // --ra, --ra-gpu: the block digest trailer (BLOCKSUM-1), as aceapex_compress_ra writes it
+        std::vector<uint8_t> t((size_t)axbs_size(num_blocks)); axbs_write(t.data(), (const uint8_t*)&hdr, src, src_size, hdr.block_size, hdr.num_blocks);
+        fwrite(t.data(),1,t.size(),fout); total_z+=t.size(); }
     if (ax_cli_close_out(fout,out_path)) return 1;
     fprintf(stderr,"  Original:   %14zu bytes\n",src_size);
     fprintf(stderr,"  Compressed: %14zu bytes\n",total_z);

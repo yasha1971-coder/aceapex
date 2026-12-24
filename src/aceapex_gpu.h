@@ -112,6 +112,13 @@ size_t  aceapex_gpu_output_bytes(const aceapex_gpu_plan* plan);
 int aceapex_gpu_decompress_async(const aceapex_gpu_plan* plan, const void* d_in,
                                  void* d_out, void* d_temp, int* d_status, unsigned flags, cudaStream_t stream);
 
+/* BLOCKSUM-1 (after 2.13; docs/FORMAT_ACEPX2.md 5.1), archives with a block digest trailer (--ra, --ra-gpu): with flags = 0 the XXH3-64 of every
+   output block is checked against the trailer instead of the header's XXH3 of the whole output, which is one serial chain; a difference is
+   ACEAPEX_GPU_STATUS_HASH as before. ACEAPEX_GPU_VERIFY_XXH3 still checks the header's hash, ACEAPEX_GPU_NO_VERIFY nothing. The range call, the
+   windows batch and a plan of blocks check the digests of the blocks they decode (without a trailer they check the structure only, as
+   before). A damaged trailer: the whole decode uses the header's hash; the range and windows calls and plan_create_blocks return
+   ACEAPEX_GPU_E_ARCHIVE. */
+
 /* bytes [offset, offset+length) of the original into d_out (length bytes): only the blocks covering the
    range and, in each stream, only the chunks those blocks use are decoded */
 int aceapex_gpu_decompress_range_async(const aceapex_gpu_plan* plan, const void* d_in,

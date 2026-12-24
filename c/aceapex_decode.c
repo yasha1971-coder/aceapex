@@ -31,6 +31,7 @@
 #include "aceapex_decode.h"
 #define XXH_INLINE_ALL   /* 2.6.7: XXH3 for aceapex_decompress_ex, private to this file */
 #include "ax_xxh_dispatch.h"   /* 2.9.3 (XXHD-293): xxhash.h, AVX2 kernel chosen at run time on x86-64; same values */
+#include "ax_bsum.h"     /* the optional block digest trailer of version 2 (BLOCKSUM-1); identical copy of src/ax_bsum.h */
 #include "ax_env.h"      /* ax_getenv: FSE_CHUNK of legacy archives only with ACEAPEX_ENV_TUNING */
 #include "ax_rans.h"   /* rANS token chunks (entry bit 62); identical copy of src/ax_rans.h */
 #include "ax_lit_open.h" /* zstd-free literal chunks, modes 2/3; identical copy of src/ax_lit_open.h */
@@ -45,6 +46,7 @@ typedef struct {
     uint64_t orig; uint32_t bs, nb; const uint8_t* bo;   /* table bytes, 4-aligned: read via memcpy */
     const uint8_t *zl, *zo, *zn, *zc; uint64_t zls, zos, zns, zcs;
     int fast; axf_arc_t fa;                               /* header version 3: the FAST profile, no streams */
+    const uint8_t* dig; int bsum;                         /* version 2: the block digests of a valid trailer (or 0), and its state */
     int f8; axf8_arc_t f8a;                               /* header version 8 (fast = 1 as well: no streams); block digests */
     int fq; uint32_t maxb; uint64_t *R, *P; const uint8_t *ftab, *pay;   /* header version 6 (FQPROF-1): prefix sums of raw and
                                                                          stored block sizes (nb + 1 each, malloc'd: arc_free) */
@@ -93,7 +95,7 @@ static int open_arc(const void* src, size_t n, Arc* a){
     const uint8_t* p=(const uint8_t*)src;
     a->fq=0; a->R=a->P=0;
     if(!src || n<68 || memcmp(p,"ACEPX2\0\0",8)) return ACEAPEX_ERR_DATA;
-    a->fast=0; a->f8=0;
+    a->fast=0; a->f8=0; a->dig=0; a->bsum=AXBS_ABSENT;
     if(rd32(p+8)==6) return open_fq(p,n,a);
     if(rd32(p+8)==AXF8_VERSION){ /* fast profile, header version 8: header + both tables + blocks; validated by axf8_open */
         if(axf8_open(p,n,&a->f8a)) return ACEAPEX_ERR_DATA;
@@ -129,6 +131,7 @@ static int open_arc(const void* src, size_t n, Arc* a){
           if(o.lit_off!=ex[0] || o.off_off!=ex[1] || o.len_off!=ex[2] || o.cmd_off!=ex[3]) return ACEAPEX_ERR_DATA;
           ex[0]=o.lit_off+o.lit_sz; ex[1]=o.off_off+o.off_sz; ex[2]=o.len_off+o.len_sz; ex[3]=o.cmd_off+o.cmd_sz; } }
 #endif
+    a->bsum=axbs_find(p,n,(size_t)need,a->nb,&a->dig);    /* BLOCKSUM-1 (FORMAT 5.1): region and ranges reads use it, whole decodes keep the XXH3 */
     return ACEAPEX_OK;
 }
 
@@ -471,11 +474,12 @@ static int fq_dec_block(Dec* d, size_t b, uint8_t* dst){
         nm=ne+1; pl=pe+1; sqo+=L; }
     return (ln==lne && nm==nme && pl==ple && sqo==dsz[1] && o==oe) ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
 }
-/* chk8: header version 8 only - the decoded block against its XXH3-64 (bsum). Region and ranges reads always check
+/* chk8: header version 8, and version 2 with a block digest trailer - the decoded block against its XXH3-64 (bsum). Region and ranges reads always check
    (dec_block); the whole decode checks when the caller asked for the verified decode. AX_FAST8_NO_SUM: negative control of
    head_fast8_c99 only (the digests are not compared). */
 static int dec_block_x(Dec* d, size_t b, uint8_t* dst, int chk8){
     if(b>=d->a.nb) return ACEAPEX_ERR_DATA;
+    if(chk8 && d->a.bsum==AXBS_DAMAGED) return ACEAPEX_ERR_DATA;   /* a damaged trailer: a region read would lose its check without notice (5.1) */
     if(d->a.f8){ const uint32_t len=axf8_dec_block_of(&d->a.f8a,(uint32_t)b,dst);
         if(!len) return ACEAPEX_ERR_DATA;
 #ifndef AX_FAST8_NO_SUM
@@ -493,8 +497,11 @@ static int dec_block_x(Dec* d, size_t b, uint8_t* dst, int chk8){
     const uint8_t* O=cur_get(&d->o,bo->off_off,bo->off_sz,&err); if(err) return err;
     const uint8_t* N=cur_get(&d->n,bo->len_off,bo->len_sz,&err); if(err) return err;
     const uint8_t* C=cur_get(&d->c,bo->cmd_off,bo->cmd_sz,&err); if(err) return err;
-    return decode_block(dst,sz,L,(size_t)bo->lit_sz,O,(size_t)bo->off_sz,N,(size_t)bo->len_sz,C,(size_t)bo->cmd_sz)
-           ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
+    if(!decode_block(dst,sz,L,(size_t)bo->lit_sz,O,(size_t)bo->off_sz,N,(size_t)bo->len_sz,C,(size_t)bo->cmd_sz)) return ACEAPEX_ERR_DATA;
+#ifndef AXBS_NO_DIGEST   /* negative control of head_bsum_reject only */
+    if(chk8 && d->a.dig && ax_xxh3_64(dst,sz)!=axbs_digest(d->a.dig,b)) return ACEAPEX_ERR_DATA;   /* version 2 with a valid trailer (BLOCKSUM-1) */
+#endif
+    return ACEAPEX_OK;
 }
 static int dec_block(Dec* d, size_t b, uint8_t* dst){ return dec_block_x(d,b,dst,1); }
 
@@ -590,14 +597,14 @@ int64_t aceapex_decompress_region(const void* src, size_t n, void* dst, size_t c
     if(len==0) return 0;
 #endif
     if(cap<len) return ACEAPEX_ERR_BUFFER;
-    Dec d; int r=dec_open(&d,src,n,0); if(r){ dec_close(&d); return r; }   /* one region: no chunk index */
+    Dec d; int r=dec_open(&d,src,n,0); if(!r && d.a.bsum==AXBS_DAMAGED) r=ACEAPEX_ERR_DATA; if(r){ dec_close(&d); return r; }   /* one region: no chunk index */
     aceapex_range_t rg={off,len,dst,0}; int64_t k=serve(&d,&rg,1); dec_close(&d);
     if(k<0) return k;
     return rg.written;
 }
 int64_t aceapex_decompress_ranges(const void* src, size_t n, aceapex_range_t* rg, size_t count, int threads){
     (void)threads;
-    Dec d; int r=dec_open(&d,src,n,count>1); if(r){ dec_close(&d); return r; }
+    Dec d; int r=dec_open(&d,src,n,count>1); if(!r && d.a.bsum==AXBS_DAMAGED) r=ACEAPEX_ERR_DATA; if(r){ dec_close(&d); return r; }
     int64_t k=serve(&d,rg,count); dec_close(&d); return k;
 }
 

@@ -111,6 +111,12 @@ int main(int argc, char** argv) {
         put(std::string(argv[1]) + "/verify_fast8_" + std::to_string(k8), v);
         k8++;
     }
+    // BLOCKSUM-1: raw-path seeds of --ra and --ra-gpu (version 2 with the block digest trailer)
+    for (int kind = 0; kind < 4; kind++) for (int g = 0; g < 2; g++) {
+        const std::vector<uint8_t> in = gen(kind, 70000); std::vector<uint8_t> z(aceapex_compress_bound(in.size()));
+        const int64_t zs = g ? aceapex_compress_ra_gpu(in.data(), in.size(), z.data(), z.size(), 12, 1) : aceapex_compress_ra(in.data(), in.size(), z.data(), z.size(), 12, 1);
+        if (zs <= 0) return 1;
+        std::vector<uint8_t> r(1, 0); r.insert(r.end(), z.begin(), z.begin() + zs); put(std::string(argv[1]) + "/raw_bsum_" + std::to_string(2 * kind + g), r); }
     int k9 = 0;
 #ifdef AX_BWT
     // DENSEL-LEVEL-1: level 27 (header version 9): the same, with bit 5 of byte 0
@@ -123,6 +129,6 @@ int main(int argc, char** argv) {
         k9++;
     }
 #endif
-    printf("%d raw + %d verify seeds + 4 FASTQ-profile seeds + %d version-7 seeds + %d + %d level-26 seeds + %d + %d level-27 seeds\n", k, k, n7, k8, k8, k9, k9);
+    printf("%d raw + %d verify seeds + 4 FASTQ-profile seeds + %d version-7 seeds + %d + %d level-26 seeds + %d + %d level-27 seeds + 8 raw --ra / --ra-gpu seeds\n", k, k, n7, k8, k8, k9, k9);
     return 0;
 }

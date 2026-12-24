@@ -238,3 +238,12 @@ head_dense_spec	always
 head_dense_spec_control	always
 head_dense_c99_reject	always
 head_dense_python_reject	always
+head_bsum_roundtrip	always
+head_bsum_reject	always
+head_bsum_reject_control	always
+head_bsum_seal_control	always
+head_bsum_roundtrip_c99	always
+head_bsum_reject_c99	always
+head_bsum_reject_c99_control	always
+head_bsum_seal_c99_control	always
+head_bsum_gpu_plan	always
