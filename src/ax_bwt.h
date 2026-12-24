@@ -178,7 +178,7 @@ inline int dec_block(const Arc& a, uint32_t b, const uint8_t* blk, size_t len, u
 // FORMAT_BWT 6.5, the encoder's choice of method 2 (version 7 only; not a reader rule): CLD2 replaces the block's record when
 // 100 x (1 + its record) <= 101 x the record of method 0 / 1 (HW-CROWN-LAB-1's local rule). A block above PROBE_MIN is first probed:
 // three slices of PROBE_SLICE bytes (start, middle, end) are coded both ways and CLD2 is coded in full only when its sample is at most
-// PROBE_PCT % of the BWT sample (110: chosen on the DEV-2 and HOLD-2 tars, where the samples of the blocks CLD2 wins are <= 87 %) - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
+// PROBE_PCT % of the BWT sample (110: chosen on the DEV-2 and HOLD-2 tars, where the samples of the blocks CLD2 wins are <= 87 %; CLD2ENC-1 keeps it - the 95 % of BWTENC-2 (b) failed on tars of programs) - this keeps the coding speed of level 22 where CLD2 loses anyway. Tuning builds: ACEAPEX_BWT7_CLD =
 // off (never), force (always, when CLD2 codes), noprobe (no probe).
 constexpr uint64_t PROBE_MIN = 2u << 20, PROBE_SLICE = 512u << 10, PROBE_PCT = 110;   // 110: DEV-2 + HOLD-2 tars - the winners' samples <= 87 %
 inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, uint64_t& need, uint64_t limit = mem_limit(), bool cld = false);
@@ -210,13 +210,16 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
         // 1..3, read by every BWT reader) - taken only when the smallest of them is at least ALT_PERMYRIAD / 100 % smaller than the pair's
         // best frame, since they decode about 2x slower than QFCdf on x86 (about the same on ARM). Tuning builds: ACEAPEX_BWT7_ALT=off.
         constexpr uint64_t ALT_PERMYRIAD = 125;
-        const crown2h23::Entropy ents[5] = {crown2h23::Entropy::V3, crown2h23::Entropy::QFCdf, crown2h23::Entropy::QF, crown2h23::Entropy::QF4, crown2h23::Entropy::QF6};
-        const char* am = ax_getenv("ACEAPEX_BWT7_ALT"); const int ne = cld && !(am && !strcmp(am, "off")) ? 5 : 2;
-        crown2h23::Bytes frs[5]; crown2h23::ArchiveChoice chs[5];
+        // BWTENC-2 (b): version 7 codes QFCdf and, as the one alternative, QF (V3, QF4 and QF6 dropped; QF4 was never the frame kept on
+        // silesia, DEV-2 and HOLD-2): silesia +54 790 B, DEV-2 -2 090 B, HOLD-2 +207 B, about 2x faster coding (FORMAT_BWT 6.6); version 5 as before
+        const char* am = ax_getenv("ACEAPEX_BWT7_ALT"); const bool alts = cld && !(am && !strcmp(am, "off"));
+        const crown2h23::Entropy ents5[2] = {crown2h23::Entropy::V3, crown2h23::Entropy::QFCdf}, ents7[2] = {crown2h23::Entropy::QFCdf, crown2h23::Entropy::QF};
+        const crown2h23::Entropy* ents = cld ? ents7 : ents5; const int np = cld ? 1 : 2, ne = cld ? (alts ? 2 : 1) : 2;
+        crown2h23::Bytes frs[2]; crown2h23::ArchiveChoice chs[2];
         if (!crown2h23::encode_pair(in, ents, ne, frs, chs, err)) return codec_err(err);
         crown2h23::Bytes alt; uint64_t alt_need = 0;
-        for (int e = 2; e < ne; e++) { const uint64_t nd = frame_need(frs[e].data(), frs[e].size()); if (nd == 0 || nd > limit) continue; if (alt.empty() || frs[e].size() < alt.size()) { alt.swap(frs[e]); alt_need = nd; } }
-        for (int e = 0; e < 2; e++) {
+        for (int e = np; e < ne; e++) { const uint64_t nd = frame_need(frs[e].data(), frs[e].size()); if (nd == 0 || nd > limit) continue; if (alt.empty() || frs[e].size() < alt.size()) { alt.swap(frs[e]); alt_need = nd; } }
+        for (int e = 0; e < np; e++) {
             crown2h23::Bytes& fr = frs[e];
             // a failed encode is an error of the call, never a skipped candidate: the archive bytes must not depend on memory
             const uint64_t nd = frame_need(fr.data(), fr.size());

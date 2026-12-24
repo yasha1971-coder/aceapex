@@ -2,7 +2,11 @@
 # every host decodes it to its input and its encoder writes the same archive bytes again (layout [a.txt] [big.bin] [z.txt + end]).
 # Since step 3 (method 2): bwt_tar3 = method 2 and the step-4 entropy choice off (methods 1, 1, 1; V3/QFCdf), bwt_tar3_default = the
 # encoder's choice (methods 1, 2, 1; entropy as FORMAT_BWT 6.6), bwt_tar3_cld2 = method 2 forced (2, 2, 2). The env column may hold several.
+# BWTENC-2 (b) entropy rule: the version-7 encoder codes QFCdf and QF (V3, QF4, QF6 no longer), CLD2 probe as before: bwt_tar3_swift and
+# bwt_tar3_default_swift are its archives; bwt_tar3 and bwt_tar3_default (the rule of 2.12.0) stay as decode-only fixtures (env decode-only).
 # name	input sha256	archive sha256	env of the re-encode (method 2 forced: ACEAPEX_BWT7_CLD=force, the CLI reads it)
-bwt_tar3.aet	397ef345bb53b74031c9ac90501d5d22d70c35501cf3aea3a5d9a7eeafb6e111	52dd28648e5d0ba32dfc9f2519595f13bae5fcca28a69c17c3ad3efa4e82bef1	ACEAPEX_BWT7_CLD=off ACEAPEX_BWT7_ALT=off
+bwt_tar3.aet	397ef345bb53b74031c9ac90501d5d22d70c35501cf3aea3a5d9a7eeafb6e111	52dd28648e5d0ba32dfc9f2519595f13bae5fcca28a69c17c3ad3efa4e82bef1	decode-only
 bwt_tar3_cld2.aet	397ef345bb53b74031c9ac90501d5d22d70c35501cf3aea3a5d9a7eeafb6e111	90e5e1fcc34e907146f520c1f520c3e5527837d32cf12594b5fd464482852d99	ACEAPEX_BWT7_CLD=force
-bwt_tar3_default.aet	397ef345bb53b74031c9ac90501d5d22d70c35501cf3aea3a5d9a7eeafb6e111	2e30d55a469c4fd38169f501c9d8df8645c18793408a978d6e9b11967fbbeedc	-
+bwt_tar3_default.aet	397ef345bb53b74031c9ac90501d5d22d70c35501cf3aea3a5d9a7eeafb6e111	2e30d55a469c4fd38169f501c9d8df8645c18793408a978d6e9b11967fbbeedc	decode-only
+bwt_tar3_swift.aet	397ef345bb53b74031c9ac90501d5d22d70c35501cf3aea3a5d9a7eeafb6e111	c4599bbc0622d488ea07556b6f4f542574cc32ce3e69c949962d1b676eaa0c80	ACEAPEX_BWT7_CLD=off ACEAPEX_BWT7_ALT=off
+bwt_tar3_default_swift.aet	397ef345bb53b74031c9ac90501d5d22d70c35501cf3aea3a5d9a7eeafb6e111	3e0d3502ab966fa5843b505504cf2fd52190ba947cb469b196771164866514a1	-
