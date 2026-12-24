@@ -43,7 +43,7 @@ int main(int c, char** v) {
     Mode m[4]; m[0].n = "block digests (flags 0)"; m[0].p = P; m[0].f = 0; m[1].n = "header XXH3 (VERIFY)"; m[1].p = P; m[1].f = ACEAPEX_GPU_VERIFY_XXH3;
     m[2].n = "no check"; m[2].p = P; m[2].f = ACEAPEX_GPU_NO_VERIFY; m[3].n = "no trailer, flags 0"; m[3].p = Q; m[3].f = 0;
     for (auto& k : m) { CK(cudaMemset(dO, 0xA5, N)); const int s = whole(k.p, k.f); need(s == 0 && same(dO, x.data(), N), k.n); }
-    for (int w = 0; w < 20; w++) whole(P, 0);
+    { const double t0 = now_ms(); int w = 0; while (w < 20 || now_ms() - t0 < 1000) { whole(P, 0); w++; } printf("warm-up %d decodes, %.0f ms\n", w, now_ms() - t0); }   // 20 decodes alone are 40 ms on an H100
     for (int r = 0; r < R; r++) for (int i = 0; i < 4; i++) { Mode& k = m[(i + r) % 4]; const double t0 = now_ms(); const int s = whole(k.p, k.f); k.t[r & 1].push_back(now_ms() - t0); need(s == 0, k.n); }
     double med[4];
     for (int i = 0; i < 4; i++) { double h[2]; std::vector<double> all; for (int q = 0; q < 2; q++) { std::vector<double> t = m[i].t[q]; std::sort(t.begin(), t.end()); h[q] = t[t.size() / 2]; all.insert(all.end(), t.begin(), t.end()); }
