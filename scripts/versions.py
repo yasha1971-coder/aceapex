@@ -6,7 +6,8 @@ Everything comes from git and the GitHub API, nothing from memory:
   - DOI:                CITATION.cff of the ref given (identifiers "Software release vX" and the concept DOI);
   - what is new:        the first bullet of the version's section in CHANGELOG.md;
   - format and readers: the files present at each tag (src/ax_fast.h -> v3 fast, src/ax_cm.h -> v4 CM, src/ax_bwt.h ->
-                        v5 BWT, c/aceapex_decode.c -> C99, python/ -> Python, src/aceapex_gpu.h -> GPU library);
+                        v5 BWT, src/ax_fastq.h -> v6 FASTQ, src/ax_cld2.h -> v7 BWT along tar records,
+                        src/ax_fast8.h -> v8 fast level 26, src/ax_dense.h -> v9 DENSE, c/aceapex_decode.c -> C99, python/ -> Python, src/aceapex_gpu.h -> GPU library);
   - builds:             the job names of .github/workflows/ci.yml at the ref; the Release file names;
   - branches:           every branch of the repository against dev (ahead / behind, last commit).
 A release without a DOI or without Release files is written as such, never filled in.
@@ -65,6 +66,7 @@ def main():
         out.append(f"| {t} | {d} | `{c[:10]}` | " + (f"[{doi}](https://doi.org/{doi})" if doi else "нет в CITATION.cff") + f" | {rl} | {news(t)} |")
         tree = set(sh("git", "ls-tree", "-r", "--name-only", t).split())
         feats[t] = {"v3 fast": "src/ax_fast.h" in tree or "c/ax_fast.h" in tree, "v4 CM": "src/ax_cm.h" in tree, "v5 BWT": "src/ax_bwt.h" in tree,
+                    "v6 FASTQ": "src/ax_fastq.h" in tree, "v7 BWT по tar": "src/ax_cld2.h" in tree, "v8 fast 26": "src/ax_fast8.h" in tree, "v9 DENSE": "src/ax_dense.h" in tree,
                     "C99": "c/aceapex_decode.c" in tree, "Python": any(p.startswith("python/") for p in tree),
                     "GPU-библиотека": "src/aceapex_gpu.h" in tree, "FPGA-хост": any("fpga" in p.lower() for p in tree)}
     out += ["", "### Теги статей и публикаций (ADR-013: `vN.0`, `paperN-v1` — заморожены, это не выпуски программы)", "",
@@ -81,7 +83,7 @@ def main():
             "- dev читает архивы выпусков по фикстурам `verify/fixtures` (судья: `head_fixture_decode_*`, `head_cm_*`, `head_bwt_*`, "
             "conformance-набор `verify/fixtures/conf`): самые старые — фикстуры chr1 libzstd 1.4.8 / 1.5.5 (сентябрь 2026).",
             "- 2.9.3 читает новые архивы 2.10: суммы zstd-кадров, `--ra`, `--ra-gpu` — проверено (C++ verify и C99 axdec, "
-            "отчёты ZCHKD-210, ARCH-GPU-1). Профиля FASTQ в dev нет.", "",
+            "отчёты ZCHKD-210, ARCH-GPU-1). Профиль FASTQ (версия 6) пишут и читают выпуски с 2.11.0.", "",
             "## 4. Архитектуры и сборки", "",
             "- Готовые бинарники — файлы GitHub Release (раздел 1). Всё остальное — из исходников.",
             "- Что проверяет CI (`.github/workflows/ci.yml` на ref):", ""]
