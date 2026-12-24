@@ -4,6 +4,11 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- Level 10 compresses at the speed of 2.12.0 again: 24.5 -> 25.6 MB/s against 2.13.0 (silesia.tar, EPYC 4344P, 1 thread, median of 5), the same
+  bytes. In the 2.13.0 package GCC 11 left `std::vector::push_back` a call in the parse of this level, 3.4 % more instructions (L10FIX-1).
+
 ## v2.13.0 — 2026-12-24
 
 Level 27, a dense profile that decodes fast on one thread, and a faster level 22 encoder.
