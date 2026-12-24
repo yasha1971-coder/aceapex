@@ -1,25 +1,40 @@
-# ACEAPEX-REL213-POST-1: the BWT group of TurboBench 3b20232 (24.12) with the submodule aceapex at v2.13.0 (217bdb9) and aceapex 22, the robot flags
+# Both TurboBench groups with the patch for its author: v2.13.0 (217bdb9), aceapex 22 in BWT, aceapex 27 in FAST; the robot flags. Nothing is sent anywhere.
 name: densel-robot
 on: push
 permissions: {contents: read}
 jobs:
-  bwt:
-    strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04]}}
+  tb:
+    strategy: {fail-fast: false, matrix: {include: [{os: ubuntu-24.04, n: 1}, {os: ubuntu-24.04, n: 2}, {os: ubuntu-24.04, n: 3}, {os: ubuntu-24.04, n: 4}, {os: ubuntu-24.04-arm, n: 1}, {os: macos-15, n: 1}]}}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
-    - name: TurboBench
+    - name: TurboBench 5968376 (24.12) with the patch
       run: |
-        if [ "$(uname)" = Linux ]; then sudo apt-get update -qq; sudo apt-get install -y -qq build-essential nasm libomp-dev clang golang; lscpu | grep -E "Model name|^CPU\(s\)|Vendor"
-        else brew install nasm libomp llvm golang >/dev/null 2>&1 || true; echo "$(brew --prefix llvm)/bin" >> $GITHUB_PATH; sysctl -n machdep.cpu.brand_string; fi
-        git init -q tb && cd tb && git remote add origin https://github.com/powturbo/TurboBench.git && git fetch -q --depth 1 origin 3b202325773782d1502d0f6d92c6249c7111f34c && git checkout -q FETCH_HEAD
-        git submodule update --init --recursive --depth 1 -j8 >/dev/null 2>&1; git -C aceapex fetch -q --depth 1 origin 217bdb986b4d6eb7cfb991f2cbd09eaf6393f42f && git -C aceapex checkout -q FETCH_HEAD; git log --oneline -1 | cat; git -C aceapex log --oneline -1 | cat
+        if [ "$(uname)" = Linux ]; then sudo apt-get update -qq; sudo apt-get install -y -qq build-essential nasm libomp-dev clang golang >/dev/null; lscpu | grep "Model name"
+        else brew install nasm libomp llvm golang >/dev/null 2>&1 || true; sysctl -n machdep.cpu.brand_string; fi
+        git init -q tb && cd tb && git remote add origin https://github.com/powturbo/TurboBench.git && git fetch -q --depth 1 origin 5968376cf9578afb9f22eabc283ab1934dd08213; git checkout -q FETCH_HEAD; git log --oneline -1 | cat
+        git submodule update --init --recursive --depth 1 -j8 >/dev/null 2>&1; git -C aceapex fetch -q --depth 1 origin 217bdb986b4d6eb7cfb991f2cbd09eaf6393f42f && git -C aceapex checkout -q FETCH_HEAD; git -C aceapex log --oneline -1 | cat
+        python3 - <<'P'
+        def sub(f,a,b):
+            d=open(f,'rb').read(); assert d.count(a)==1,(f,a,d.count(a)); open(f,'wb').write(d.replace(a,b))
+        sub('turbobench.ini',b'BWT       bcm/bsc',b'BWT       aceapex,22/bcm/bsc')
+        sub('turbobench.c',b'{ "BWT",       "bcm/bsc',b'{ "BWT",       "aceapex,22/bcm/bsc')
+        sub('turbobench.ini',b'/aocl-lz4,0/aceapex,1/',b'/aocl-lz4,0/aceapex,1,27/')
+        sub('turbobench.c',b'/aocl-lz4,0/aceapex,1/',b'/aocl-lz4,0/aceapex,1,27/')
+        sub('plugin.cc',b'17,18,21,22,23/t#',b'17,18,21,22,23,27/t#')
+        P
+        git diff --stat -- turbobench.ini turbobench.c plugin.cc aceapex | cat
         curl -sSL --retry 3 https://github.com/DataCompression/corpus-collection/raw/main/Silesia-Corpus/silesia.tar.gz | gunzip -c > silesia.tar; python3 -c "import hashlib;h=hashlib.sha256(open('silesia.tar','rb').read()).hexdigest();print(h);assert h.startswith('a667bac80089b3d0')"
     - name: build
       run: |
-        cd tb; if [ "$(uname)" = Linux ]; then make -j4 STATIC=1 PHAZ=0 RUST=0 FIRETRAIL=0 BLOSC=0 OPENZL=0 PIVCO=0 > ../make.log 2>&1 || make STATIC=1 PHAZ=0 RUST=0 FIRETRAIL=0 BLOSC=0 OPENZL=0 PIVCO=0 >> ../make.log 2>&1 || { tail -30 ../make.log; exit 1; }
-        else export PATH="$(brew --prefix llvm)/bin:$PATH"; make -j3 RUST=0 PHAZ=0 FIRETRAIL=0 BLOSC=0 OPENZL=0 PIVCO=0 > ../make.log 2>&1 || make RUST=0 PHAZ=0 FIRETRAIL=0 BLOSC=0 OPENZL=0 PIVCO=0 >> ../make.log 2>&1 || { tail -30 ../make.log; exit 1; }; fi; ls -la turbobench
-    - name: BWT group as the robot plus aceapex 22 (our dev, no change of TurboBench)
+        cd tb; if [ "$(uname)" = Linux ]; then F="STATIC=1 PHAZ=0 RUST=0 FIRETRAIL=0 BLOSC=0 OPENZL=0 PIVCO=0"; else export PATH="$(brew --prefix llvm)/bin:$PATH"; F="RUST=0 PHAZ=0 FIRETRAIL=0 BLOSC=0 OPENZL=0 PIVCO=0"; fi
+        make -j3 $F > ../make.log 2>&1 || make $F >> ../make.log 2>&1 || { tail -30 ../make.log; exit 1; }; ls -la turbobench
+    - name: FAST, two series
       run: |
-        cd tb; ./turbobench silesia.tar -V0 -eBWT -aBWT > b1.log 2>&1; ./turbobench silesia.tar -V0 -U -ebwtsatan,7b68m,8b68m,9b68m -b68m -aBWT > b2.log 2>&1; ./turbobench silesia.tar@BWT.tbb -p4 >/dev/null 2>&1; echo "== robot table"; cat silesia.tar.md
-        ./turbobench silesia.tar -V0 -U -eaceapex,22 -aBWT > b3.log 2>&1; ./turbobench silesia.tar@BWT.tbb -p4 >/dev/null 2>&1; echo "== with aceapex 22"; cat silesia.tar.md; tail -5 b3.log
+        cd tb; for s in 1 2; do rm -f *.tbb silesia.tar.md; date; ./turbobench silesia.tar -U -V0 -eFAST -i1,3 > f$s.log 2>&1; date; ./turbobench silesia.tar.tbb -p4 >/dev/null 2>&1; echo "== FAST series $s"; cat silesia.tar.md; done
+        date; ./turbobench silesia.tar -V0 -eaceapex,27 -i1,3 2>&1 | grep aceapex; date
+    - name: BWT as published (x86-64 and macOS)
+      if: matrix.os != 'ubuntu-24.04-arm'
+      run: |
+        cd tb; rm -f *.tbb silesia.tar.md; date; ./turbobench silesia.tar -V0 -eBWT -aBWT > b1.log 2>&1; date; ./turbobench silesia.tar -V0 -U -ebwtsatan,7b68m,8b68m,9b68m -b68m -aBWT > b2.log 2>&1; ./turbobench silesia.tar@BWT.tbb -p4 >/dev/null 2>&1; echo "== BWT"; cat silesia.tar*.md
+        date; ./turbobench silesia.tar -V0 -eaceapex,22 2>&1 | grep aceapex; date
