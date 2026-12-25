@@ -1,10 +1,35 @@
 # ACEAPEX
 
+**Map of the project — every claim with its source, where it loses, the seven papers:** https://yasha1971-coder.github.io/aceapex/map/
+
 **A block-parallel LZ77 codec: match search never leaves its block, so any region of the original decodes from its own
 blocks — on the CPU or on the GPU — without touching the rest of the file.**
 
+| Measured (released code) | ACEAPEX v2 / 12 | BGZF / 3 | Zstd-seekable / 3 | nvCOMP Zstd | Receipt |
+|---|---:|---:|---:|---:|---|
+| chr1.fa stored, % of input | 23.397 | 31.716 | 31.777 | 31.551 | [HW-TRUNK-GPU-1](https://github.com/yasha1971-coder/hw-apex-bench/blob/48397711738966e4cd7bea977ee8d6095a5eaac2/evidence/hw-trunk-gpu-1/RESULTS.md) |
+| clean.fastq stored, % of input | 25.012 | 27.443 | 25.982 | 26.887 | [HW-TRUNK-GPU-1](https://github.com/yasha1971-coder/hw-apex-bench/blob/48397711738966e4cd7bea977ee8d6095a5eaac2/evidence/hw-trunk-gpu-1/RESULTS.md) |
+| one archive (one SHA-256) decoded byte for byte on the CPU and on an H100 | yes (both corpora) | — | — | — | [HW-TRUNK-GPU-1](https://github.com/yasha1971-coder/hw-apex-bench/blob/48397711738966e4cd7bea977ee8d6095a5eaac2/evidence/hw-trunk-gpu-1/RESULTS.md) |
+
+*ACEAPEX 2.9.2 `e2cb046` (2.9.3 writes the same bytes; 2.10.0 adds the zstd frame checksums, chr1 level 12 +0.096 %), default v2 level 12, one encoder thread; AMD EPYC 4344P (ace-core) and
+NVIDIA H100 80GB; chr1.fa 253,935,557 B (sha256 04ee6db2…), clean.fastq 1,339,040,170 B (sha256 4904f539…); stored bytes
+include the required indexes; full decode and 4/64 KiB section timings of every codec are in the receipt.*
+
+| Measured (2.11.0 package) | ACEAPEX `--profile fastq` | ACEAPEX v2 / 12 | Zstd-seekable / 3, 64 KiB | Zstd-seekable / 3, 32 KiB | Receipt |
+|---|---:|---:|---:|---:|---|
+| ERR194147 1 GB stored, % of input | 21.40 | 24.83 | 25.81 | 26.46 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| ERR194147 4 KiB read p50, µs | 24.19 | — | 33.95 | 18.48 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| SRR19746232 1 GiB stored, % of input | 47.31 | 50.99 | 51.13 | 51.39 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+| SRR19746232 4 KiB read p50, µs | 32.12 | — | 43.28 | 24.46 | [fastq_211](docs/research/fastq_211/RESULTS.md) |
+
+*FASTQ profile = header version 6 (2.11.0); the GPU library does not read it. AMD EPYC 4344P (ace-core), 1 thread, archive
+opened once, 1000 random 4 KiB reads, each compared with the original; static zstd 1.6.0; inputs, sha256 and commands in the
+receipt.*
+
+Region-access modes `--ra` (CPU) and `--ra-gpu` (GPU), new in 2.10.0: results in [hw-apex-bench](https://github.com/yasha1971-coder/hw-apex-bench/blob/5b32aef93371f9704936ccff1d7668634ec5bed6/evidence/hw-trunk-gpu-2/RA_RESULTS.md).
+
 ```bash
-V=2.9.1   # Linux x86-64 release package: a static binary
+V=2.13.0   # Linux x86-64 release package: a static binary (set by scripts/readme_version.sh from src/aceapex.h)
 curl -LO https://github.com/yasha1971-coder/aceapex/releases/download/v$V/aceapex-$V-linux-x86_64.tar.gz
 tar xzf aceapex-$V-linux-x86_64.tar.gz && cd aceapex-$V-linux-x86_64 && sha256sum -c SHA256SUMS
 ./aceapex c --in chr1.fa --out chr1.aet                                     # compress
@@ -52,30 +77,6 @@ The format is specified in [`docs/FORMAT_ACEPX2.md`](docs/FORMAT_ACEPX2.md) and 
 Python: `pip install ./python` (needs libzstd-dev), then `aceapex.open("x.aet").read(offset, length)` or `.ranges([...])`.
 GPU: [`aceapex_gpu.cu`](aceapex_gpu.cu) reads the same archive on the device through nvCOMP's zstd, two unpack kernels and the match kernel.
 
-## Known limitations
-
-- The raw API (`aceapex_decompress`, `_mt`, region, ranges) does not check the content of what it decodes; for
-  untrusted archives use a checked path - see [Integrity](#integrity).
-- Region and range reads are not fuzzed yet; the streaming decoder on default levels 13-14 (3-4 before 2.8.0) of
-  non-DNA input holds about half of the literal stream in memory.
-- Vulnerabilities fixed in 2.6.4 - 2.6.7 and who was affected: [SECURITY.md](SECURITY.md#fixed-in-earlier-releases).
-
-Nine axes against bgzip and zstd-seekable, every answer verified byte for byte, in
-[hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/). ACEAPEX does not lead every column there, and the
-ones it loses are printed as they came out.
-
-**Every published claim is answered with a number and a way to check it — see [CLAIMS.md](docs/research/CLAIMS.md).**
-
-```bash
-git clone https://github.com/yasha1971-coder/aceapex.git && cd aceapex
-sudo apt-get install -y libzstd-dev g++
-g++ -O3 -march=native -funroll-loops -std=c++17 -DACEAPEX_CLI \
-    -o aceapex src/aceapex_api.cpp -lpthread -lzstd                    # or: make
-./aceapex c --in myfile --out myfile.aet --threads 8
-```
-
----
-
 ## What this is
 
 ACEAPEX is a research-grade LZ77 codec built around one design decision: **match search never leaves the current block**. That makes every block self-contained and independently decodable, which unlocks parallel decode on CPU and GPU and **position-invariant random access** — decoding an arbitrary region without decompressing the whole file. Inside a block, the encoder additionally redirects explicit references to their earlier originating position where the substitution validates byte for byte, shortening dependency chains; the rest is resolved by the decoder.
@@ -100,6 +101,30 @@ Two separate mechanisms, not one. Confining the search is what removes cross-blo
 
 ---
 
+## Known limitations
+
+- The raw API (`aceapex_decompress`, `_mt`, region, ranges) does not check the content of what it decodes; for
+  untrusted archives use a checked path - see [Integrity](#integrity).
+- Region and range reads are not fuzzed yet; the streaming decoder on default levels 13-14 (3-4 before 2.8.0) of
+  non-DNA input holds about half of the literal stream in memory.
+- Vulnerabilities fixed in 2.6.4 - 2.6.7 and who was affected: [SECURITY.md](SECURITY.md#fixed-in-earlier-releases).
+
+Nine axes against bgzip and zstd-seekable, every answer verified byte for byte, in
+[hw-apex-bench](https://yasha1971-coder.github.io/hw-apex-bench/). ACEAPEX does not lead every column there, and the
+ones it loses are printed as they came out.
+
+**Every published claim is answered with a number and a way to check it — see [CLAIMS.md](docs/research/CLAIMS.md).**
+
+```bash
+git clone https://github.com/yasha1971-coder/aceapex.git && cd aceapex
+sudo apt-get install -y libzstd-dev g++
+g++ -O3 -march=native -funroll-loops -std=c++17 -DACEAPEX_CLI \
+    -o aceapex src/aceapex_api.cpp -lpthread -lzstd                    # or: make
+./aceapex c --in myfile --out myfile.aet --threads 8
+```
+
+---
+
 ## Fast profile (2.6.3)
 
 The same container, every block independent, no entropy stage: a fixed-width token stream the decoder runs without
@@ -108,6 +133,8 @@ ranges and the streaming decode work as in the default profile. Levels 1–8 of 
 until 2.7.x; `--level 1..8` or `--profile fast --level 1..8` in the CLI): minimum match 16 / 12 / 8 / 5 (level 1: a sparse-probe parse, ~480 MB/s per core; 2-4: greedy-lazy), then the
 same four with an optimal parse. A larger minimum match is fewer tokens, a faster decode and a lower ratio.
 Specification: [docs/FORMAT_FAST.md](docs/FORMAT_FAST.md).
+Level 26 (2.12.0) is level 9's parse with absolute sources and the XXH3-64 of every block, header version 8: region reads of it
+are checked. Releases up to 2.11 and the GPU library refuse it.
 
 ```bash
 ./aceapex c --in silesia.tar --out silesia.axf --profile fast --level 1      # = --level 1 (2.8.0)
@@ -167,6 +194,25 @@ memory a block decoder needs is declared in the header and checked before anythi
 built with `AX_BWT` (the Makefile, CMake option `ACEAPEX_BWT`, the release package); a library built without it, the C99
 decoder, the Python package and the GPU library refuse version 5 with `ACEAPEX_ERR_DATA`. libsais (Apache-2.0 WITH
 LLVM-exception) is vendored in `third_party/libsais`; see NOTICE.
+
+Since 2.12.0 level 22 cuts a tar at the ends of its records, up to 64 MiB per block, and writes header version 7 for it (other
+inputs: version 5, the same bytes as before). Releases up to 2.11, the C99 decoder, the Python package and the GPU library
+refuse version 7. A 64 MiB block needs up to about 640 MiB per decoding thread (`ACEAPEX_BWT7_MEM_LIMIT`).
+
+## DENSE profile (2.13.0)
+
+Header version 9, blocks of 16 MiB: an LZ stream of byte-aligned commands from a fixed table, in Huffman or raw streams, after an
+optional filter (E8/E9, byte delta). Denser than the default profile and decoded faster than it on one thread; compression is slow.
+Library level 27 (`--profile dense` in the CLI). Specification: [docs/FORMAT_DENSE.md](docs/FORMAT_DENSE.md).
+
+```bash
+./aceapex c --in file --out file.aet --profile dense    # = --level 27
+./aceapex d --in file.aet --out file
+```
+
+Every read, a region or the plain functions included, checks an XXH3-64 digest of every block it decodes. Built with `AX_BWT` like the BWT
+profile (it needs libsais). Releases up to 2.12, a library built without `AX_BWT`, the C99 decoder, the Python package and the GPU library
+refuse version 9.
 
 ---
 
@@ -441,9 +487,10 @@ Measurement tool and its 435 records: [hw-apex-bench, 10.5281/zenodo.22713364](h
 
 ## Citation
 
-Software release v2.9.0 (2026-12-12): [10.5281/zenodo.25133923](https://doi.org/10.5281/zenodo.25133923);
-the DOIs of earlier releases (v2.2.0 … v2.8.0) are listed in [CITATION.cff](CITATION.cff).
+Software release v2.11.0 (2026-12-20): [10.5281/zenodo.25442954](https://doi.org/10.5281/zenodo.25442954);
+the DOIs of earlier releases (v2.2.0 … v2.10.0; v2.9.3 has no Zenodo record) are listed in [CITATION.cff](CITATION.cff).
 All versions: concept DOI [10.5281/zenodo.20440964](https://doi.org/10.5281/zenodo.20440964).
+Every release with its commit, DOI, Release files (sha256), format profiles, branches and how to roll back: [docs/VERSIONS.md](docs/VERSIONS.md).
 Machine-readable metadata: [CITATION.cff](CITATION.cff) (GitHub "Cite this repository"). When a result
 comes from a paper, cite the paper (table above).
 

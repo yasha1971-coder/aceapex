@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from fractions import Fraction
 import filecmp
 import hashlib
 import json
@@ -52,16 +53,100 @@ def approved_levels(event, manual_levels):
     return levels
 
 
-def archive_verdict(changed, allowed, sizes, verify_release):
+SPEED_ENTRY = re.compile(r"(\d+)[ \t]+D[ \t]+-(\d+(?:\.\d+)?)%[ \t]+reason=([A-Za-z0-9._-]+)")
+
+
+def speed_declarations(text):
+    """PERFGUARD-SPEED-CHANGES: <level> D -<percent>% reason=<word>[; ...] - an accepted decode slowdown per level
+    (ZCHKD-SPEED-1, 2.10). Only D can be declared; the declared percent is the most the level may lose."""
+    lines = re.findall(r"^PERFGUARD-SPEED-CHANGES:[ \t]*([^\r\n]*)", text, re.MULTILINE)
+    if not lines:
+        return {}
+    if len(lines) != 1:
+        raise ValueError("PERFGUARD-SPEED-CHANGES must be one line")
+    declared = {}
+    for entry in (e.strip() for e in lines[0].split(";")):
+        match = SPEED_ENTRY.fullmatch(entry)
+        if not match:
+            raise ValueError("PERFGUARD-SPEED-CHANGES entries are '<level> D -<percent>% reason=<word>'")
+        level, percent, reason = int(match[1]), float(match[2]), match[3]
+        if level not in LEVELS or level in declared or not 0 < percent <= 50:
+            raise ValueError("PERFGUARD-SPEED-CHANGES contains an unknown or duplicate level or a percent outside (0, 50]")
+        declared[level] = {"fraction": percent / 100, "reason": reason}
+    return declared
+
+
+def approved_speed(event, manual):
+    pr = event.get("pull_request")
+    if pr is None:
+        return speed_declarations(f"PERFGUARD-SPEED-CHANGES: {manual}" if manual else "")
+    if not any(label["name"] == "speed-change" for label in pr.get("labels", [])):
+        return {}
+    declared = speed_declarations(pr.get("body") or "")
+    if not declared:
+        raise ValueError("speed-change requires a PERFGUARD-SPEED-CHANGES declaration")
+    return declared
+
+
+SIZE_ENTRY = re.compile(r"(\d+)[ \t]+\+(\d+(?:\.\d+)?)%[ \t]+reason=([A-Za-z0-9._-]+)")
+SIZE_MAX_PERCENT = Fraction(1, 2)   # a declaration may allow at most +0.5 %
+
+
+def size_declarations(text):
+    """PERFGUARD-SIZE-CHANGES: <level> +<percent>% reason=<word>[; ...] - an accepted archive growth per level above the 0.05 % limit
+    (TRINITY-PERFGUARD-SIZE-1, 23.12). The declared percent is the most the level's archive may grow, at most 0.5 %; the level must
+    also be listed in PERFGUARD-ARCHIVE-CHANGES, and the released decoder must still restore the original bytes."""
+    lines = re.findall(r"^PERFGUARD-SIZE-CHANGES:[ \t]*([^\r\n]*)", text, re.MULTILINE)
+    if not lines:
+        return {}
+    if len(lines) != 1:
+        raise ValueError("PERFGUARD-SIZE-CHANGES must be one line")
+    declared = {}
+    for entry in (e.strip() for e in lines[0].split(";")):
+        match = SIZE_ENTRY.fullmatch(entry)
+        if not match:
+            raise ValueError("PERFGUARD-SIZE-CHANGES entries are '<level> +<percent>% reason=<word>'")
+        level, percent, reason = int(match[1]), Fraction(match[2]), match[3]
+        if level not in LEVELS or level in declared or not 0 < percent <= SIZE_MAX_PERCENT:
+            raise ValueError("PERFGUARD-SIZE-CHANGES contains an unknown or duplicate level or a percent outside (0, 0.5]")
+        declared[level] = {"percent": percent, "text": match[2], "reason": reason}
+    return declared
+
+
+def approved_size(event):
+    """Pull requests only: the size-change label and its declaration line, else no declared growth (the 0.05 % limit holds)."""
+    pr = event.get("pull_request")
+    if pr is None or not any(label["name"] == "size-change" for label in pr.get("labels", [])):
+        return {}
+    declared = size_declarations(pr.get("body") or "")
+    if not declared:
+        raise ValueError("size-change requires a PERFGUARD-SIZE-CHANGES declaration")
+    return declared
+
+
+# The exception to the released-decoder rule for a level whose new archives use a header version newer than every release (FORMAT_ACEPX2
+# 6: older readers refuse it by design): {level: version}. BWT-TAR-1 had {22: 7} until 2.12.0, the first release that reads version 7
+# (TRINITY-PERFGUARD22-1, 23.12): since then level 22 is checked by the released decoder like every other level. Empty = no exception.
+NEW_HEADER_VERSION = {}
+
+
+def archive_verdict(changed, allowed, sizes, verify_release, new_header_version=None, declared_size=None):
     if not changed:
         return "PASS", "byte-identical"
     if not allowed:
         return "FAIL", "change outside approved levels"
-    # Compare against exactly +0.05%, without rounding a displayed percentage.
-    if sizes[1] * 2000 > sizes[0] * 2001:
-        return "FAIL", "archive grew by more than 0.05%"
+    # Compare against exactly +0.05% (or the declared growth), without rounding a displayed percentage.
+    if declared_size is None:
+        if sizes[1] * 2000 > sizes[0] * 2001:
+            return "FAIL", "archive grew by more than 0.05%"
+    elif sizes[1] * 100 > sizes[0] * (100 + declared_size["percent"]):
+        return "FAIL", f"archive grew by more than the declared +{declared_size['text']}% (reason={declared_size['reason']})"
+    if new_header_version is not None:
+        return "CHANGED", f"new header version {new_header_version}: the released decoder refuses it by design; the head decoder restored it in every round"
     if not verify_release():
         return "FAIL", "released decoder did not restore the original bytes"
+    if declared_size is not None and sizes[1] * 2000 > sizes[0] * 2001:
+        return "CHANGED", f"declared growth +{declared_size['text']}% (reason={declared_size['reason']}); released decoder restored byte-identically"
     return "CHANGED", "released decoder restored byte-identically"
 
 
@@ -75,7 +160,7 @@ def release_round_trip(decoder, archive, raw, work):
         return result.returncode == 0 and restored.is_file() and filecmp.cmp(raw, restored, shallow=False)
 
 
-def speed_result(samples, *, same_invocation=False):
+def speed_result(samples, *, same_invocation=False, declared=None):
     base_rates = [(a + b) / 2 for a, _, b in samples]
     aa = median(abs(a - b) / ((a + b) / 2) for a, _, b in samples)
     change = median(new / ref - 1 for (_, new, _), ref in zip(samples, base_rates, strict=True))
@@ -84,6 +169,13 @@ def speed_result(samples, *, same_invocation=False):
     state = "NOISY" if aa > 0.05 else "FAIL" if slower else "WATCH" if change < 0 else "PASS"
     result = {"base_mb_s": median(base_rates), "head_mb_s": median(new for _, new, _ in samples),
               "change": change, "aa": aa, "limit": limit, "state": state}
+    if declared and state == "FAIL":
+        # ZCHKD-SPEED-1: a declared slowdown passes only up to the declared percent plus this run's A/A noise; beyond it,
+        # or on an undeclared level, the guard fails as before (the 3 % limit itself is unchanged)
+        allowed = declared["fraction"] + aa
+        within = change >= -allowed or math.isclose(change, -allowed, rel_tol=1e-12, abs_tol=1e-12)
+        result.update(declared=declared["fraction"], reason=declared["reason"], allowed=allowed,
+                      state="DECLARED" if within else "FAIL")
     if same_invocation:
         result["raw_state"] = state
         result["state"] = "IDENTICAL"
@@ -133,8 +225,9 @@ def measure_round(process, input_bytes):
 def check_profile(archive, level):
     with archive.open("rb") as stream:
         header = stream.read(50)
-    expected = 3 if level in (1, 3, 9, 10) else 4 if level in (21, 23) else 5 if level == 22 else 2
-    if header[:8] != b"ACEPX2\0\0" or int.from_bytes(header[8:12], "little") != expected:
+    # BWT-TAR-1: level 22 writes version 7 for a tar whose record cuts differ from 8 MiB blocks (silesia.tar), else version 5
+    expected = {3} if level in (1, 3, 9, 10) else {4} if level in (21, 23) else {5, 7} if level == 22 else {2}
+    if header[:8] != b"ACEPX2\0\0" or int.from_bytes(header[8:12], "little") not in expected:
         raise RuntimeError(f"expected profile for level {level} is absent in one revision; rebase on dev")
     if level == 23 and (len(header) < 50 or header[48] != 4):
         raise RuntimeError("CM model for level 23 is absent in one revision; rebase on dev")
@@ -149,6 +242,8 @@ def measure(args):
         generator = random.Random(209)
         raw.write_bytes(generator.randbytes(2 << 20) + b"0123456789 example match length " * 65536)
         declared = set()
+        declared_speed = {}
+        declared_size = {}
         level = 1
     else:
         raw = args.input
@@ -156,6 +251,8 @@ def measure(args):
             raise RuntimeError("silesia.tar does not match the pinned corpus")
         event = json.loads(args.event.read_text(encoding="utf-8"))
         declared = approved_levels(event, args.declared)
+        declared_speed = approved_speed(event, args.declared_speed)
+        declared_size = approved_size(event)
 
     # Pin both comparison workers to the first allowed logical CPU.
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
@@ -190,10 +287,15 @@ def measure(args):
         release_checked = True
         return release_round_trip(args.release_decoder, head_path, raw, args.work)
 
-    archive_state, archive_reason = archive_verdict(changed, level in declared, archive_sizes, verify_release)
+    with head_path.open("rb") as stream:
+        head_version = int.from_bytes(stream.read(12)[8:12], "little")
+    new_version = head_version if NEW_HEADER_VERSION.get(level) == head_version and not case else None
+    archive_state, archive_reason = archive_verdict(changed, level in declared, archive_sizes, verify_release, new_version,
+                                                   declared_size.get(level))
     same_invocation = not changed and not delay and head_level == level and worker_digests[0] == worker_digests[1]
     speed = {"C": compression_info(rounds),
-             "D": speed_result([[r["D"] for r in triplet] for triplet in rounds], same_invocation=same_invocation)}
+             "D": speed_result([[r["D"] for r in triplet] for triplet in rounds], same_invocation=same_invocation,
+                               declared=declared_speed.get(level))}
     failed = archive_state == "FAIL" or speed["D"]["state"] == "FAIL"
     receipt = {"level": level, "control": case, "base": args.base_sha, "head": args.head_sha,
                "worker_sha256": worker_digests, "archive_sizes": archive_sizes,
@@ -227,6 +329,8 @@ def render(rows):
         cells = [str(row["level"]), f"{size_a:,} → {size_h:,} ({(size_h-size_a)/size_a:+.3%})", verdict]
         c, d = (row["speed"][phase] for phase in ("C", "D"))
         d_state = d["state"]
+        if "declared" in d:
+            d_state += f" (declared -{d['declared']:.2%} + A/A = -{d['allowed']:.2%}, reason {d['reason']})"
         if "raw_state" in d:
             d_state += f" (observed {d['raw_state']})"
         cells.extend((f"{c['base_mb_s']:,.1f} → {c['head_mb_s']:,.1f} ({c['change']:+.2%})", c["state"],
@@ -268,6 +372,7 @@ def main():
     run.add_argument("--level", type=int, choices=LEVELS, required=True)
     run.add_argument("--control", choices=CONTROLS)
     run.add_argument("--declared", default="")
+    run.add_argument("--declared-speed", default="")
     run.add_argument("--release-decoder", type=Path)
     run.add_argument("--release-tag")
     run.add_argument("--release-sha")

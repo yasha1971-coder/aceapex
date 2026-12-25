@@ -13,6 +13,9 @@ on:
       archive_changes:
         description: Comma-separated archive-changing levels for this comparison
         type: string
+      speed_changes:
+        description: "Accepted decode slowdowns, e.g. '13 D -6.5% reason=zstd-content-checksum' (several: ';')"
+        type: string
 
 permissions:
   contents: read
@@ -66,6 +69,7 @@ jobs:
       LEVEL: ${{ matrix.level }}
       CONTROL: ${{ matrix.control }}
       DECLARED: ${{ inputs.archive_changes }}
+      DECLARED_SPEED: ${{ inputs.speed_changes }}
       RELEASE_TAG: ${{ needs.matrix.outputs.release_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -151,7 +155,7 @@ jobs:
           fi
           python3 scripts/perfguard.py measure --base "$work/base-worker" --head "$work/head-worker" \
             --work "$work/measure" --input "$HOME/corpus/silesia.tar" --event "$GITHUB_EVENT_PATH" \
-            --output perfguard-result.json --level "$LEVEL" --declared "$DECLARED" \
+            --output perfguard-result.json --level "$LEVEL" --declared "$DECLARED" --declared-speed "$DECLARED_SPEED" \
             --base-sha "$PERFGUARD_BASE_SHA" --head-sha "$PERFGUARD_HEAD_SHA" "${control[@]}" "${release[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

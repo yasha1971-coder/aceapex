@@ -53,8 +53,9 @@ if cmp -s c/aceapex_decode.c python/csrc/aceapex_decode.c && cmp -s c/aceapex_de
    && cmp -s src/ax_lit_open.h c/ax_lit_open.h && cmp -s src/ax_lit_open.h python/csrc/ax_lit_open.h \
    && cmp -s src/ax_fast.h c/ax_fast.h && cmp -s src/ax_fast.h python/csrc/ax_fast.h \
    && cmp -s src/ax_zframe.h c/ax_zframe.h && cmp -s src/ax_zframe.h python/csrc/ax_zframe.h \
-   && cmp -s src/xxhash.h c/xxhash.h && cmp -s src/xxhash.h python/csrc/xxhash.h; then r=pass; else r=fail; fi
-printf 'head_python_csrc_in_sync\t%s\tpython/csrc == c/ (aceapex_decode.c, .h); ax_rans.h, ax_lit_open.h, ax_fast.h, ax_zframe.h and xxhash.h identical in src/, c/, python/csrc/\n' "$r"
+   && cmp -s src/xxhash.h c/xxhash.h && cmp -s src/xxhash.h python/csrc/xxhash.h \
+   && cmp -s src/ax_xxh_dispatch.h c/ax_xxh_dispatch.h && cmp -s src/ax_xxh_dispatch.h python/csrc/ax_xxh_dispatch.h; then r=pass; else r=fail; fi
+printf 'head_python_csrc_in_sync\t%s\tpython/csrc == c/ (aceapex_decode.c, .h); ax_rans.h, ax_lit_open.h, ax_fast.h, ax_zframe.h, xxhash.h and ax_xxh_dispatch.h identical in src/, c/, python/csrc/\n' "$r"
 # the GPU rANS chunk decoder (k_rans, per-lane steps in src/ax_rans_warp.h) run on the CPU
 # lane by lane against axr_decode: round-trips, the conformance rANS chunks, mutations
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/rans_emu scripts/rans_warp_emu.cpp 2>$T/emu.err; then
@@ -87,6 +88,75 @@ if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING -Isrc -o $T/gpu_plan_emu scri
   $T/gpu_plan_emu 2>/dev/null || true
 else printf 'head_gpu_plan_emu\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gpe.err | tr '\n\t' '  ')"; printf 'head_gpu_flip_emu\tfail\tbuild failed\n'; printf 'head_gpu_zstd_validate\tfail\tbuild failed\n'; fi
 # the GPU C ABI's host part (src/aceapex_gpu_abi.cpp): flags, last error, version - no CUDA needed
+# head_gpu_plan_empty (+ control): the empty archive and its mutants - CPU library and GPU plan accept / refuse alike (rule 16, 2.9.2)
+for v in "" "-DAX_GPU_EMPTY_NO_ACCEPT"; do n=head_gpu_plan_empty; [ -n "$v" ] && n=head_gpu_plan_empty_control
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/gpu_plan_empty scripts/gpu_plan_empty.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/gpm.err; then
+    $T/gpu_plan_empty 2>/dev/null || printf '%s\tfail\trun failed\n' $n
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/gpm.err | tr '\n\t' '  ')"; fi; done
+# head_xxh_dispatch (+ control): XXH3 with the AVX2 kernel chosen at run time gives xxHash's default values (2.9.3, XXHD-293)
+for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_xxh_dispatch_control
+  if ${CC:-gcc} -std=c99 -O2 $v -Isrc -o $T/xxh_dispatch scripts/xxh_dispatch_test.c 2>$T/xxd.err; then $T/xxh_dispatch || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi; done
+# head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
+bash scripts/c99_xxh_test.sh . 2>/dev/null || true
+# head_fastq_roundtrip, head_fastq_reject (+ control): the FASTQ record-block profile, header version 6 (FQPROF-1)
+for v in "" "-DAX_FASTQ_NO_CHECKSUM"; do n=head_fastq_roundtrip; [ -n "$v" ] && n=head_fastq_reject_control
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/fq_test scripts/fastq_profile_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/fq.err; then
+    mkdir -p $T/fq; if [ -z "$v" ]; then timeout 600 $T/fq_test $T/fq 2>/dev/null || true; else timeout 600 $T/fq_test 2>/dev/null || true; fi
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/fq.err | tr '\n\t' '  ')"; fi; done
+# head_fastq_c99: the C99 decoder reads the FASTQ profile (FQPROF-1 gate 5) - the archives the C++ claim wrote
+if ${CC:-gcc} -std=c99 -O2 -Ic -o $T/fq_c99 scripts/fastq_c99_test.c c/aceapex_decode.c -lzstd 2>$T/fqc.err; then
+  timeout 600 $T/fq_c99 $T/fq reads2M one longread crlf plusname noplus nofinallf emptyseq text onebyte 2>/dev/null || true
+else printf 'head_fastq_c99\tfail\tbuild failed: %s\n' "$(head -c 150 $T/fqc.err | tr '\n\t' '  ')"; fi
+# head_fastq_cli (+ control): the CLI built by make reads its own FASTQ archives (2.11 candidate gate, REL211-1: until then
+# `aceapex d --in <v6> --out <file>` refused them, "Unsupported format version 6"). verify/repro/fastq_cli/reads.aet (2 blocks)
+# and every archive head_fastq_roundtrip wrote: d to a file == the original; reads.fq through c --profile fastq and d == reads.fq;
+# d --out - (stream) and r (a region across the block boundary) == the original. Control: one flipped byte in the last frame
+# of reads.aet - d must exit non-zero and leave no output file.
+if [ -x ./aceapex ]; then R=verify/repro/fastq_cli; fqn=0; fqbad=""
+  fqn=$((fqn+1)); env -i PATH="$PATH" ./aceapex d --in $R/reads.aet --out $T/fqcli_r.out >/dev/null 2>&1 && cmp -s $T/fqcli_r.out $R/reads.fq || fqbad="$fqbad d:reads"
+  # c then d (not the bytes of reads.aet: zstd frames differ between libzstd versions, CLAUDE.md 1; reads.aet is libzstd 1.4.8)
+  fqn=$((fqn+1)); env -i PATH="$PATH" ./aceapex c --in $R/reads.fq --out $T/fqcli_c.aet --profile fastq --threads 2 >/dev/null 2>&1 && [ "$(od -An -tu4 -j8 -N4 $T/fqcli_c.aet | tr -d ' ')" = 6 ] \
+    && env -i PATH="$PATH" ./aceapex d --in $T/fqcli_c.aet --out $T/fqcli_cd.out >/dev/null 2>&1 && cmp -s $T/fqcli_cd.out $R/reads.fq || fqbad="$fqbad c:reads"
+  fqn=$((fqn+1)); env -i PATH="$PATH" ./aceapex d --in $R/reads.aet --out - 2>/dev/null | cmp -s - $R/reads.fq || fqbad="$fqbad stream:reads"
+  fqn=$((fqn+1)); tail -c +30001 $R/reads.fq | head -c 8000 > $T/fqcli_g.ref
+  env -i PATH="$PATH" ./aceapex r --in $R/reads.aet --out $T/fqcli_g.out --region 30000 8000 >/dev/null 2>&1 && cmp -s $T/fqcli_g.out $T/fqcli_g.ref || fqbad="$fqbad region:reads"
+  for a in $T/fq/fq_*.aet; do fqn=$((fqn+1)); b=${a%.aet}
+    env -i PATH="$PATH" ./aceapex d --in $a --out $T/fqcli_x.out >/dev/null 2>&1 && cmp -s $T/fqcli_x.out $b.raw || fqbad="$fqbad d:$(basename $b)"; done
+  [ $fqn -ge 14 ] && [ -z "$fqbad" ] && printf 'head_fastq_cli\tpass\t%d/%d: d to a file on verify/repro/fastq_cli/reads.aet and the %d archives of head_fastq_roundtrip == originals; c --profile fastq then d == reads.fq (version 6); d --out - and a region across the block boundary == the original\n' $fqn $fqn $((fqn-4)) \
+    || printf 'head_fastq_cli\tfail\t%d checks, failed:%s\n' $fqn "$fqbad"
+  cp $R/reads.aet $T/fqcli_flip.aet; z=$(stat -c%s $T/fqcli_flip.aet); printf '\x5a' | dd of=$T/fqcli_flip.aet bs=1 seek=$((z-10)) conv=notrunc 2>/dev/null
+  if env -i PATH="$PATH" ./aceapex d --in $T/fqcli_flip.aet --out $T/fqcli_f.out >/dev/null 2>&1; then fr=fail; m="exit 0 on a flipped archive"
+  elif [ -e $T/fqcli_f.out ]; then fr=fail; m="refused but left an output file"; else fr=pass; m="refused (exit non-zero), no output file"; fi
+  printf 'head_fastq_cli_control\t%s\tone flipped byte in the last frame of reads.aet: %s\n' $fr "$m"
+else printf 'head_fastq_cli\tfail\t./aceapex missing (built by make in the judge)\nhead_fastq_cli_control\tfail\t./aceapex missing\n'; fi
+# head_ra_profile (+ control): aceapex_compress_ra - the default profile with 64 KiB blocks, same format, default bytes untouched
+# (2.10, ARCH-GPU-1C); head_ra_c99: the C99 decoder (axdec above) reads those archives byte for byte
+for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profile_control
+  if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING $v -Isrc -o $T/ra_test scripts/ra_profile_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/ra.err; then
+    mkdir -p $T/ra; $T/ra_test $T/ra 2>/dev/null || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/ra.err | tr '\n\t' '  ')"; fi; done
+ok=0; for k in dna txt dna-gpu txt-gpu; do env -i PATH="$PATH" $T/axdec $T/ra/ra_$k.aet $T/ra/ra_$k.out >/dev/null 2>&1 && cmp -s $T/ra/ra_$k.out $T/ra/ra_$k.raw && ok=$((ok+1)); done
+[ $ok = 4 ] && r=pass || r=fail; printf 'head_ra_c99\t%s\tC99 axdec (XXH3 checked) restores %d/4 aceapex_compress_ra and _ra_gpu archives (DNA, text, 64 KiB blocks) byte for byte\n' "$r" $ok
+# head_zstd_checksum (+ control): the writer's zstd frames carry their content checksum - a damaged literal/offset frame is refused
+# by aceapex_decompress without XXH3, levels 11-14, text and DNA (2.10, ZCHKD-210); control = the 2.9 frames, silent damage
+for v in "" "-DAX_ZSTD_NO_CHECKSUM"; do n=head_zstd_checksum; [ -n "$v" ] && n=head_zstd_checksum_control
+  if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/zstd_checksum scripts/zstd_checksum_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/zck.err; then
+    $T/zstd_checksum 2>/dev/null || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/zck.err | tr '\n\t' '  ')"; fi; done
+# head_perfguard_speed (+ control): a declared decode slowdown passes the performance guard only up to its declared percent (ZCHKD-SPEED-1)
+python3 scripts/perfguard_speed_claim.py 2>/dev/null || printf 'head_perfguard_speed\tfail\trun failed\n'
+# head_gpu_isolate (+ 2 controls): aceapex_gpu_decompress_isolated with a stand-in worker on the CPU - a hung, crashed or
+# lying worker never makes the call wait past its deadline nor gives wrong bytes (GPUSAFE-2, 2.10)
+if ${CXX:-g++} -std=c++17 -O2 -Isrc -c src/aceapex_api.cpp -o $T/api_iso.o 2>$T/iso.err \
+   && ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_mock scripts/gpu_worker_mock.cpp $T/api_iso.o -lzstd -lpthread 2>>$T/iso.err; then
+  for v in "" "-DAX_ISO_TRUST" "-DAX_ISO_NO_TIMEOUT"; do n=head_gpu_isolate; [ "$v" = -DAX_ISO_TRUST ] && n=head_gpu_isolate_control_trust
+    [ "$v" = -DAX_ISO_NO_TIMEOUT ] && n=head_gpu_isolate_control_timeout
+    if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/gpu_iso scripts/gpu_isolate_test.cpp src/aceapex_gpu_isolate.cpp $T/api_iso.o -lzstd -lpthread 2>$T/iso2.err; then
+      mkdir -p $T/iso_s; timeout 120 $T/gpu_iso $T/gpu_mock $T/iso_s 2>/dev/null || [ $? != 124 ] || printf '%s\tfail\tthe claim itself hung (120 s)\n' $n
+    else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/iso2.err | tr '\n\t' '  ')"; fi; done
+else for n in head_gpu_isolate head_gpu_isolate_control_trust head_gpu_isolate_control_timeout; do
+  printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/iso.err | tr '\n\t' '  ')"; done; fi
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/gpu_abi_test scripts/gpu_abi_test.cpp src/aceapex_gpu_abi.cpp 2>$T/gab.err; then
   $T/gpu_abi_test 2>/dev/null || true
 else printf 'head_gpu_abi\tfail\tbuild failed: %s\n' "$(head -c 150 $T/gab.err | tr '\n\t' '  ')"; fi
@@ -134,6 +204,17 @@ if ${CC:-gcc} -std=c99 $C99_SAN -Ic -o $T/c99a_test verify/repro/c99_alloc/c99_a
   ao=$(ASAN_OPTIONS=allocator_may_return_null=1 $T/c99a_test verify/repro/c99_alloc 2>$T/c99a.log); rc=$?
   echo "$ao" | grep '^head_c99_alloc' || printf 'head_c99_alloc\tfail\taborted (exit %s): %s\n' "$rc" "$(grep -m1 -E 'ERROR|runtime error' $T/c99a.log | head -c 200)"
 else printf 'head_c99_alloc\tfail\tbuild failed: %s\n' "$(head -c 150 $T/c99a.err | tr '\n\t' '  ')"; fi
+# head_c99_ranges_stale (+ control): the C99 one-shot ranges after a block that fails to decode - a later range of the block
+# cached before it is decoded again (until 2.11.0: success with other bytes; verify/repro/c99_ranges_stale). The C++ library too
+RS=verify/repro/c99_ranges_stale
+if ${CC:-gcc} -std=c99 $C99_SAN -Ic -o $T/rs_c $RS/c99_ranges_stale_test.c c/aceapex_decode.c -lzstd -lm 2>$T/rs.err \
+   && ${CC:-gcc} -std=c99 -O2 -DAX_C99_STALE_BLOCK -Ic -o $T/rs_old $RS/c99_ranges_stale_test.c c/aceapex_decode.c -lzstd -lm 2>>$T/rs.err \
+   && cp $RS/c99_ranges_stale_test.c $T/rs_test.cpp && ${CXX:-g++} -std=c++17 -O2 -DRS_CPP -Isrc -o $T/rs_cpp $T/rs_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>>$T/rs.err; then
+  rc1=0; o1=$($T/rs_c $RS 2>$T/rs.log) || rc1=$?; rc2=0; o2=$($T/rs_cpp $RS 2>>$T/rs.log) || rc2=$?
+  if [ $rc1 = 0 ] && [ $rc2 = 0 ]; then printf 'head_c99_ranges_stale\tpass\tthree archives (versions 2, 3, 6), one damaged byte in block 1, ranges A (block 0), B (into block 1), C (block 0): C99 one-shot and handle - A right, B refused, C right; C++ library - B refused, no success with other bytes (%s; %s)\n' "$o1" "$o2"
+  else printf 'head_c99_ranges_stale\tfail\tC99 rc %d (%s), C++ rc %d (%s) %s\n' $rc1 "$o1" $rc2 "$o2" "$(grep -m1 -E 'ERROR|runtime error' $T/rs.log | head -c 150)"; fi
+  $T/rs_old $RS 2>/dev/null || true
+else printf 'head_c99_ranges_stale\tfail\tbuild failed: %s\nhead_c99_ranges_stale_control\tfail\tbuild failed\n' "$(head -c 150 $T/rs.err | tr '\n\t' '  ')"; fi
 # 2.6.4: fuzz/fuzz_c99.c (every C99 entry point) without libFuzzer: 20 s of mutants of the conformance fixtures up to
 # 120 KB and the repro archives under ASan+UBSan, allocations above 128 MiB abort; v2.6.3 aborts on the seeds alone
 FZ_SEEDS=$(find verify/fixtures/conf -name '*.aet' -size -120k | sort; ls verify/repro/c99_alloc/*.aet verify/repro/zstd_legacy/*.aet verify/repro/tiny_alloc/*.aet)
@@ -233,6 +314,25 @@ for m in check control; do D=; [ $m = control ] && D=-DAX_HDR_VERSION_NO_CHECK
   else hv="$hv | $m build failed"; hvf=1; fi
 done
 printf 'head_hdr_version_reject\t%s\t%s\n' "$([ $hvf = 0 ] && echo pass || echo fail)" "${hv# | }"
+# head_unknown_version (+ control): an unknown header version through every entry point, on an archive of each version (VERCHECK-1)
+UVD=verify/repro/unknown_version; uvb=""; UVI="-DAX_BWT -Ithird_party/libsais/include"; UVO="src/bwt/archive_h23.o src/bwt/entropy_qf.o src/bwt/entropy_v3.o src/bwt/library_bwt.o src/bwt/preprocess.o third_party/libsais/src/libsais.o"
+if [ -x ./aceapex ] && ls $UVO >/dev/null 2>&1; then
+  cat README.md CHANGELOG.md > $T/uv.raw; for x in "2 --level 12" "3 --level 4" "4 --level 21" "5 --level 22" "6 --profile fastq" "8 --level 26" "9 --level 27"; do set -- $x; v=$1; shift
+    ./aceapex c --in $T/uv.raw --out $T/uv$v.aet "$@" >/dev/null 2>&1 && [ "$(od -An -tu4 -j8 -N4 $T/uv$v.aet | tr -d ' ')" = $v ] || uvb="$uvb make:v$v"; done
+  cp verify/fixtures/bwt/v7/bwt_tar3_default.aet $T/uv7.aet; ./aceapex d --in $T/uv7.aet --out $T/uv7.raw >/dev/null 2>&1 || uvb="$uvb make:v7"
+  UVA="$T/uv7.aet=$T/uv7.raw"; for v in 2 3 4 5 6 8 9; do UVA="$UVA $T/uv$v.aet=$T/uv.raw"; done
+  ${CC:-gcc} -std=c99 -O2 -Ic -c c/aceapex_decode.c -o $T/uvdec.o 2>$T/uv.err \
+    && ${CXX:-g++} -std=c++17 -O1 $UVI -Isrc -o $T/uv_cpp $UVD/unknown_version_test.cpp src/aceapex_api.cpp $UVO -lzstd -lpthread 2>>$T/uv.err \
+    && ${CXX:-g++} -std=c++17 -O1 $UVI -DAX_HDR_VERSION_NO_CHECK -Isrc -o $T/uv_ctl $UVD/unknown_version_test.cpp src/aceapex_api.cpp $UVO -lzstd -lpthread 2>>$T/uv.err \
+    && ${CXX:-g++} -std=c++17 -O1 -DUV_C99 -Ic -o $T/uv_c99 $UVD/unknown_version_test.cpp $T/uvdec.o -lzstd 2>>$T/uv.err \
+    && ${CC:-gcc} -std=c99 -O2 -Ic -o $T/uv_axdec c/axdec.c c/aceapex_decode.c -lzstd 2>>$T/uv.err && ${CC:-gcc} -std=c99 -O2 -fPIC -shared -Ic -o $T/uv_dec.so c/aceapex_decode.c -lzstd 2>>$T/uv.err || uvb="$uvb build:$(head -c 120 $T/uv.err | tr '\n\t' '  ')"
+  if [ -z "$uvb" ]; then
+    u1=$($T/uv_cpp verify/fixtures/empty.aet $UVA 2>/dev/null) || uvb="$uvb cpp"; u2=$($T/uv_c99 verify/fixtures/empty.aet $UVA 2>/dev/null) || uvb="$uvb c99"
+    u3=$(python3 $UVD/cli_test.py ./aceapex $T/uv_axdec $T/uv_dec.so $T verify/fixtures/empty.aet $T/uv[2-9].aet 2>/dev/null) || uvb="$uvb cli"
+    u4=$($T/uv_ctl verify/fixtures/empty.aet $UVA 2>/dev/null) && uvb="$uvb control_not_caught"; fi
+  [ -z "$uvb" ] && printf 'head_unknown_version\tpass\tC++ and GPU plan: %s | C99: %s | CLI, axdec, Python: %s refused | control (2.6.5 rule): %s\n' "$u1" "$u2" "$u3" "$(echo "$u4" | cut -c1-40)" \
+    || printf 'head_unknown_version\tfail\tfailed:%s | %s | %s | %s\n' "$uvb" "$(echo "${u1:-}" | cut -c1-200)" "$(echo "${u2:-}" | cut -c1-200)" "$(echo "${u3:-}" | cut -c1-200)"
+else printf 'head_unknown_version\tfail\t./aceapex or the BWT objects missing (built by make in the judge)\n'; fi
 # 2.6.6 (J3-K of the 2.6.6 gates): a DNA pack (literal chunk mode 1) with exceptions but no gap or val frame is refused -
 # C++ on six entry points (dna_exc_test.cpp), C99 = the Python decoder on three (dna_exc_c99.c); before, C++ read the
 # exceptions from unwritten heap and C99 put zeros. Negative control -DAX_DNA_EXC_NO_CHECK: the damaged archive returns the full size
@@ -334,6 +434,7 @@ else printf 'head_enc_bs_bound\tfail\tbuild failed: %s\n' "$(head -c 150 $T/ebs.
 # 2.6.4: CMake builds, installs and exports the library (aceapex::aceapex) and the CLI; v2.6.3's CMakeLists.txt did not link
 bash scripts/cmake_test.sh . 2>/dev/null || true
 bash scripts/install_test.sh . 2>/dev/null || true
+bash scripts/example_test.sh . 2>/dev/null || true   # 2.9.2 (DOOR-2A): installed region_read example
 # 2.6.4 step 3 (MEM): the encoder holds the blocks at their real size: peak live heap of aceapex_compress on 32 MiB text
 # and DNA, levels 1-4, 1 and 4 threads, within 3 x input + 32 MiB x threads; main a26a6e9: 925-961 MiB (~29 x the input)
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/emt_test verify/repro/enc_mem/enc_mem_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/emt.err; then

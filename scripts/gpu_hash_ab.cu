@@ -55,7 +55,7 @@ int main(int argc, char** argv){
     int status=-1; uint32_t file_crc=0;
     auto run=[&](char mode, double& dev_ms, double& host_ms){
         CK(cudaEventRecord(e0,s));
-        int r=aceapex_gpu_decompress_async(plan,d_in,d_out,d_temp,d_status,mode=='b'?ACEAPEX_GPU_VERIFY_XXH3:0u,s);
+        int r=aceapex_gpu_decompress_async(plan,d_in,d_out,d_temp,d_status,mode=='b'?ACEAPEX_GPU_VERIFY_XXH3:ACEAPEX_GPU_NO_VERIFY,s);
         if(r){ fprintf(stderr,"decode returned %d\n",r); exit(4); }
         if(mode=='c'){
             if(nvcompBatchedCRC32Async(dp,dn,nb,dcrc,opts,nvcompCRC32OnlySegment,dst,s)!=nvcompSuccess){ fprintf(stderr,"nvcompBatchedCRC32Async failed\n"); exit(5); }

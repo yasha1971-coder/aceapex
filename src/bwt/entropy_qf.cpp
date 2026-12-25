@@ -13,8 +13,10 @@
 #if (defined(__SSE2__) || defined(_M_X64)) && defined(__SSSE3__) && !defined(AX_BWT_SCALAR)   // aceapex: SSE path, else scalar
 #include <emmintrin.h>
 #include <tmmintrin.h>
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(AX_BWT_SCALAR)
+#include "bwt_neon.hpp"       // BWT-ARM-1: the same operations with NEON (aarch64: Linux, macOS arm64)
 #else
-#include "bwt_sse_emul.hpp"   // the same operations on plain lanes (ARM, macOS arm64; AX_BWT_SCALAR for the judge)
+#include "bwt_sse_emul.hpp"   // the same operations on plain lanes (other hosts; AX_BWT_SCALAR for the judge)
 #endif
 
 namespace crown2h23 {
@@ -568,9 +570,29 @@ struct Runs {
     std::vector<uint32_t> lengths;
 };
 
+Runs transform_uncached(const Bytes& input, uint32_t begin, uint32_t length);
+// aceapex BWTENC-2: the four QF coders (QF, QF4, QF6, QFCdf) of one BWT image transform the same lanes; the transform of a lane depends
+// on its bytes alone, so a lane whose bytes equal a cached one (length and memcmp) takes the cached runs - the same runs, the same frame
+// bytes. One cache per thread, the last four lanes; encode_pair empties it when it returns (qf_transform_cache_clear).
+// The thread_local is a plain pointer (no TLS destructor to register: allocation-failure tests refuse that allocation too); the cache is
+// allocated without throwing - none, no caching - and freed by qf_transform_cache_clear.
+struct TransformCache { struct Entry { Bytes bytes; Runs runs; }; std::array<Entry, 4> e; uint32_t next = 0; };
+thread_local TransformCache* transform_cache = nullptr;
 Runs transform(const Bytes& input, uint32_t begin, uint32_t length) {
     require(begin <= input.size() && length <= input.size() - begin,
             "qf transform range exceeds input");
+    const uint8_t* p = input.data() + begin;
+    if (transform_cache != nullptr)
+        for (auto& e : transform_cache->e)
+            if (e.bytes.size() == length && length != 0 && std::memcmp(e.bytes.data(), p, length) == 0) return e.runs;
+    Runs runs = transform_uncached(input, begin, length);
+    if (length >= 4096) {
+        if (transform_cache == nullptr) transform_cache = new (std::nothrow) TransformCache();
+        if (transform_cache != nullptr) { auto& e = transform_cache->e[transform_cache->next++ & 3]; e.bytes.assign(p, p + length); e.runs = runs; }
+    }
+    return runs;
+}
+Runs transform_uncached(const Bytes& input, uint32_t begin, uint32_t length) {
     Runs runs;
     std::array<bool, 256> seen{};
     for (uint32_t i = 0; i < length; ++i) {
@@ -921,11 +943,12 @@ bool qf_encode_impl(const Bytes& input, Bytes& payload, std::string& error,
             }
         }
         require(encoded.size() <= maximum_payload(n), "qf encoding exceeds payload bound");
+        // aceapex GEMFIX-1 A1: the RAW container only when it is not larger than the coded one (its size is known from the
+        // header alone; same payload bytes)
         Bytes raw;
-        raw.reserve(input.size()+32);
         put_header(raw,0,n,lanes,Suffix);
-        raw.insert(raw.end(),input.begin(),input.end());
-        if (raw.size() <= encoded.size()) {
+        if (raw.size() + input.size() <= encoded.size()) {
+            raw.insert(raw.end(),input.begin(),input.end());
             payload.swap(raw);
             transitions = 0;
         } else payload.swap(encoded);
@@ -1103,5 +1126,7 @@ bool qf_model_selftest(std::string& error) {
     }
     return false;
 }
+
+void qf_transform_cache_clear() { delete transform_cache; transform_cache = nullptr; }   // BWTENC-2
 
 }  // namespace crown2h23

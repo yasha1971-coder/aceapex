@@ -7,9 +7,9 @@ extern "C" {
 #endif
 
 #define ACEAPEX_VERSION_MAJOR 2
-#define ACEAPEX_VERSION_MINOR 9
-#define ACEAPEX_VERSION_PATCH 1
-#define ACEAPEX_VERSION_STRING "2.9.1"
+#define ACEAPEX_VERSION_MINOR 13
+#define ACEAPEX_VERSION_PATCH 0
+#define ACEAPEX_VERSION_STRING "2.13.0"
 
 /* One-shot compression */
 int64_t aceapex_compress(
@@ -27,7 +27,13 @@ int64_t aceapex_compress(
                              21 = the CM profile (2.7.0, docs/FORMAT_CM.md; 2.9.0: model 3), 23 = the CM profile with model 4
                              (2.9.0: xqbpb c7 + LS=1 - smaller tables, faster decode). A 2.7.x level N writes the bytes of 2.8.0
                              level N+10 (N 1..10) or N-10 (N 11..20) - except 2.7.x level 20, which wrote the default profile
-                             (an unlisted level); 2.8.x level 10 is the PARSE-1 fast level */
+                             (an unlisted level); 2.8.x level 10 is the PARSE-1 fast level.
+                             26 (FASTP7-EMBED-1; 2.12.0): level 9's parse as header version 8 - absolute-source
+                             commands and an XXH3-64 per block (docs/FORMAT_FAST.md 7); never larger than level 9 plus 8 bytes
+                             per block; region and ranges reads of it are checked by the block digests;
+                             27 = the DENSE profile (2.13.0, docs/FORMAT_DENSE.md: header version 9, 16 MiB blocks, suffix-array
+                             candidates and a priced parse, Huffman streams; every read checks the digest of every block it
+                             decodes; builds with AX_BWT, refused without) */
     int         threads   /* 0=auto */
 );
 
@@ -119,6 +125,20 @@ int64_t aceapex_decompress_ranges(
     aceapex_range_t*  ranges, size_t count,
     int               threads
 );
+
+/* 2.10 (ARCH-GPU-1C): aceapex_compress for region access - the default profile (levels 0, 11-20, 24, 25) with 64 KiB
+   blocks, 64 KiB literal chunks and 4 KiB token chunks, so a small region read decodes about 64 KiB instead of a 1 MiB
+   block (chr1: 4 KiB read p50 443 -> 49 us on one core, archive +0.43 %). Same format: every reader of the default
+   profile reads it. Other levels: ACEAPEX_ERR_DATA. CLI: c --ra. */
+int64_t aceapex_compress_ra(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
+/* FQPROF-1 (2.11): the FASTQ record-block profile, header version 6 (docs/FORMAT_FASTQ.md): blocks of about 32 KiB
+   made of whole records, five zstd frames per block (names, sequences, plus lines, qualities, lengths); what does not
+   parse as FASTQ is stored in raw blocks, so any input round-trips. Read by aceapex_decompress*, region, ranges and
+   stream; older readers refuse version 6. aceapex_compress_bound(n) bounds the archive. CLI: c --profile fastq. */
+int64_t aceapex_compress_fastq(const void* src, size_t src_size, void* dst, size_t dst_capacity, int threads);
+/* 2.10: aceapex_compress_ra with the open profile of v2 (no zstd frame; its own GPU kernels): GPU region reads without
+   nvCOMP - 4 KiB p50 0.62 ms on an L4, 0.76 ms on a T4 (chr1, archive +4.9 % against level 12). Same format. CLI: c --ra-gpu. */
+int64_t aceapex_compress_ra_gpu(const void* src, size_t src_size, void* dst, size_t dst_capacity, int level, int threads);
 
 /* Bound for output buffer */
 size_t aceapex_compress_bound(size_t src_size);

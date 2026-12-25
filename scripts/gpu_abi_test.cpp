@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <type_traits>
 
+void agpu_poison(void);   // src/aceapex_gpu_abi.cpp (2.4)
 static int calls = 0, stub_err = 0; static uint64_t seen = ~0ull; static uint32_t seen_b0 = 0, seen_b1 = 0; static char dummy;
 aceapex_gpu_plan* agpu_plan_build(const void*, size_t, uint64_t flags, int* err, uint32_t b0, uint32_t b1) {
     calls++; seen = flags; seen_b0 = b0; seen_b1 = b1; *err = stub_err; return stub_err ? nullptr : (aceapex_gpu_plan*)&dummy; }
@@ -33,11 +34,16 @@ int main() {
     const unsigned v = aceapex_gpu_version();
     const bool vok = v == ACEAPEX_GPU_API_VERSION
         && v == ACEAPEX_GPU_API_VERSION_MAJOR * 10000u + ACEAPEX_GPU_API_VERSION_MINOR * 100u + ACEAPEX_GPU_API_VERSION_PATCH;
-    const bool mok = ACEAPEX_GPU_PLAN_FLAGS == ACEAPEX_GPU_VALIDATE_ZSTD && ACEAPEX_GPU_DECODE_FLAGS == ACEAPEX_GPU_VERIFY_XXH3;
-    const bool ok = !bad && vok && mok && refused == 63;
+    const bool mok = ACEAPEX_GPU_PLAN_FLAGS == ACEAPEX_GPU_VALIDATE_ZSTD && ACEAPEX_GPU_DECODE_FLAGS == (ACEAPEX_GPU_VERIFY_XXH3 | ACEAPEX_GPU_NO_VERIFY);
+    // 2.4 (GPUSAFE-2): after a sync timeout the process is poisoned - both plan calls refuse with E_POISONED before the builder
+    int pois = 0; pois += aceapex_gpu_device_poisoned() == 0;
+    agpu_poison(); pois += aceapex_gpu_device_poisoned() == 1;
+    calls = 0; pois += !aceapex_gpu_plan_create(a, sizeof a, 0) && aceapex_gpu_last_error() == ACEAPEX_GPU_E_POISONED && !calls;
+    calls = 0; pois += !aceapex_gpu_plan_create_blocks(a, sizeof a, 2, 9, 0) && aceapex_gpu_last_error() == ACEAPEX_GPU_E_POISONED && !calls;
+    const bool ok = !bad && vok && mok && refused == 63 && pois == 4;
     printf("head_gpu_abi\t%s\tplan_create(uint64_t flags): %d unknown flag bits refused with E_ARGS before the builder (%d wrong), known mask passed through, plan_create_blocks: empty range / unknown flags refused, the range reaches the builder; "
-           "builder error reported; version %u.%u.%u = %u (aceapex_gpu_version %u)%s\n",
-           ok ? "pass" : "fail", refused, bad, ACEAPEX_GPU_API_VERSION_MAJOR, ACEAPEX_GPU_API_VERSION_MINOR, ACEAPEX_GPU_API_VERSION_PATCH,
+           "builder error reported; poisoned process: %d/4 checks (flag, both plan calls refused before the builder); version %u.%u.%u = %u (aceapex_gpu_version %u)%s\n",
+           ok ? "pass" : "fail", refused, bad, pois, ACEAPEX_GPU_API_VERSION_MAJOR, ACEAPEX_GPU_API_VERSION_MINOR, ACEAPEX_GPU_API_VERSION_PATCH,
            ACEAPEX_GPU_API_VERSION, v, mok ? "" : "; flag masks differ from the documented flags");
     return ok ? 0 : 1;
 }

@@ -3,7 +3,8 @@ Third-party material in ACEAPEX
 
 ACEAPEX is MIT-licensed (LICENSE). The repository includes the following third-party material.
 
-1. src/xxhash.h - xxHash 0.8.3, the whole header, unmodified (XXH3-64 is the archive checksum).
+1. src/xxhash.h (copies in c/ and python/csrc/) - xxHash 0.8.3, the whole header, with one change: XXH_vld1q_u64 on AArch64 GCC loads
+   through an unaligned type (as proposed in Cyan4973/xxHash#1199). XXH3-64 is the archive checksum.
    Copyright (C) 2012-2023 Yann Collet. BSD 2-Clause License (text below).
 
 2. src/ax_xxh3.h - our code (XXH3-64 split for a GPU); its 192-byte default secret table is taken from xxHash.

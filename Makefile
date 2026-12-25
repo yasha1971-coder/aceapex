@@ -1,6 +1,10 @@
 CC ?= gcc
 CXX ?= g++
-CXXFLAGS = -std=c++17 -O3 -march=native -funroll-loops -DACEAPEX_CLI
+# MARCH: the target CPU of every object (default native). The clang CI job sets MARCH=x86-64-v3 (CLANG-MARCH-1, 19.12): clang 18
+# with -march=native fails on some GitHub runner CPUs ("always_inline function '_mm256_setzero_si256' requires target feature
+# 'evex512'", from immintrin.h via src/ax_xxh_dispatch.h). Archive bytes do not depend on it (scripts/clang_gcc_bytes.sh).
+MARCH ?= native
+CXXFLAGS = -std=c++17 -O3 -march=$(MARCH) -funroll-loops -DACEAPEX_CLI
 LD = $(CXX)
 PKG_CONFIG ?= pkg-config
 ZSTD_CFLAGS := $(shell $(PKG_CONFIG) --cflags libzstd 2>/dev/null)
@@ -22,7 +26,7 @@ endif
 build/zstd/libzstd.a:
 	mkdir -p build/zstd
 	for f in $(ZSTD_SRC)/lib/common/*.c $(ZSTD_SRC)/lib/compress/*.c $(ZSTD_SRC)/lib/decompress/*.c $(ZSTD_SRC)/lib/decompress/*.S; do \
-	  [ -f "$$f" ] && $(CC) -O3 -march=native -I$(ZSTD_SRC)/lib -I$(ZSTD_SRC)/lib/common -c -o build/zstd/$$(basename $$f).o $$f || exit 1; done
+	  [ -f "$$f" ] && $(CC) -O3 -march=$(MARCH) -I$(ZSTD_SRC)/lib -I$(ZSTD_SRC)/lib/common -c -o build/zstd/$$(basename $$f).o $$f || exit 1; done
 	ar rcs $@ build/zstd/*.o
 
 PROG = aceapex
@@ -43,10 +47,10 @@ BWT_OBJS = $(BWT_SRCS:.cpp=.o) third_party/libsais/src/libsais.o
 CXXFLAGS += -DAX_BWT -Ithird_party/libsais/include
 endif
 third_party/libsais/src/libsais.o: third_party/libsais/src/libsais.c third_party/libsais/include/libsais.h
-	$(CC) -O3 -march=native -Ithird_party/libsais/include -c -o $@ $<
+	$(CC) -O3 -march=$(MARCH) -Ithird_party/libsais/include -c -o $@ $<
 # src/bwt at -O2 without -funroll-loops (BWT-1 B4, 07.12): with the CLI's -O3 -funroll-loops the QFCdf decoder lost ~2.6 % D
 # (HOLD-2 D/bsc 0e0 0.964 -> 0.989 at -O2 -march=native; yasha-context ACEAPEX/bwt1/B4_DIAG.log, B4_FIX.log). Same output bytes.
-BWT_CXXFLAGS = -std=c++17 -O2 -march=native -Ithird_party/libsais/include
+BWT_CXXFLAGS = -std=c++17 -O2 -march=$(MARCH) -Ithird_party/libsais/include
 $(BWT_SRCS:.cpp=.o): %.o: %.cpp src/bwt/archive_h23.hpp src/bwt/entropy_qf.hpp src/bwt/entropy_v3.hpp src/bwt/library_bwt.hpp src/bwt/preprocess.hpp src/bwt/bwt_compat.hpp src/bwt/bwt_sse_emul.hpp
 	$(CXX) $(BWT_CXXFLAGS) -c -o $@ $<
 
@@ -59,10 +63,10 @@ $(PROG): $(OBJS) $(BWT_OBJS) $(ZSTD_DEP)
 	$(LD) -o $@ $(OBJS) $(BWT_OBJS) -lpthread $(ZSTD_LIBS)
 
 clean:
-	rm -rf $(OBJS) $(BWT_OBJS) $(PROG) axdec libaceapex_decode.so libaceapex_gpu.so.1 libaceapex_gpu.so build/zstd
+	rm -rf $(OBJS) $(BWT_OBJS) $(PROG) axdec libaceapex_decode.so libaceapex_gpu.so.1 libaceapex_gpu.so aceapex-gpu-worker build/zstd
 
 # aceapex_api.cpp #includes aceapex_main.cpp; make must see that edge.
-src/aceapex_api.o: src/aceapex_main.cpp src/aceapex.h src/ax_bwt_cfg.h src/ax_align.h src/ax_fast.h src/ax_fast_enc.h src/ax_fast_glue.h src/ax_fast_wide.h src/ax_zframe.h src/lit_fse.cpp src/ax_cm.h src/ax_cm_model.h src/ax_cm_model_v2.h src/ax_cm_model_v3.h src/ax_cm_contract_r66.inc src/ax_bwt.h src/bwt/archive_h23.hpp
+src/aceapex_api.o: src/aceapex_main.cpp src/aceapex.h src/ax_bwt_cfg.h src/ax_align.h src/ax_fast.h src/ax_fast_enc.h src/ax_fast_glue.h src/ax_fast_wide.h src/ax_zframe.h src/lit_fse.cpp src/ax_cm.h src/ax_cm_model.h src/ax_cm_model_v2.h src/ax_cm_model_v3.h src/ax_cm_contract_r66.inc src/ax_bwt.h src/ax_cld2.h src/ax_dense.h src/dense/dense_enc.h src/dense/dense_codec.h src/bwt/archive_h23.hpp
 
 # Standalone C99 decoder (no C++, no threads): CLI and a shared library for bindings.
 axdec: c/axdec.c c/aceapex_decode.c c/aceapex_decode.h c/ax_rans.h c/ax_lit_open.h c/ax_env.h c/ax_fast.h
@@ -79,10 +83,15 @@ GPU_ARCH ?= -gencode arch=compute_75,code=sm_75 -gencode arch=compute_75,code=co
 GPU_NV := $(if $(NVCOMP),-DACEAPEX_GPU_NVCOMP -I$(NVCOMP)/include -L$(NVCOMP)/lib64 -l:libnvcomp.so.5 -lzstd,)
 gpu-lib: libaceapex_gpu.so.1
 
-libaceapex_gpu.so.1: src/aceapex_gpu_lib.cu src/aceapex_gpu_abi.cpp src/aceapex_gpu.h src/aceapex_gpu_plan.h src/aceapex_gpu_kernels.cuh src/ax_vec.h src/ax_xxh3.h
+libaceapex_gpu.so.1: src/aceapex_gpu_lib.cu src/aceapex_gpu_abi.cpp src/aceapex_gpu_isolate.cpp src/aceapex_gpu_ipc.h src/aceapex_gpu.h src/aceapex_gpu_plan.h src/aceapex_gpu_kernels.cuh src/ax_vec.h src/ax_xxh3.h
 	$(NVCC) -std=c++17 -O3 $(GPU_ARCH) -Isrc -shared -Xcompiler -fPIC -Xlinker -soname=libaceapex_gpu.so.1 \
-		-o $@ src/aceapex_gpu_lib.cu src/aceapex_gpu_abi.cpp $(GPU_NV)
+		-o $@ src/aceapex_gpu_lib.cu src/aceapex_gpu_abi.cpp src/aceapex_gpu_isolate.cpp $(GPU_NV)
 	ln -sf libaceapex_gpu.so.1 libaceapex_gpu.so
+
+# 2.10 (GPUSAFE-2): the worker process of aceapex_gpu_decompress_isolated (untrusted archives), linked with the library
+gpu-worker: aceapex-gpu-worker
+aceapex-gpu-worker: src/aceapex_gpu_worker.cu src/aceapex_gpu_ipc.h libaceapex_gpu.so.1
+	$(NVCC) -std=c++17 -O2 $(GPU_ARCH) -Isrc -o $@ src/aceapex_gpu_worker.cu -L. -laceapex_gpu -Xlinker -rpath='$$ORIGIN'
 
 test:
 	./verify.sh HEAD

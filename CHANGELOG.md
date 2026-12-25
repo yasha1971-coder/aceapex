@@ -4,6 +4,239 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## v2.13.0 — 2026-12-24
+
+Level 27, a dense profile that decodes fast on one thread, and a faster level 22 encoder.
+- **Level 27 writes header version 9.** No release up to 2.12 reads it, nor do the C99 decoder, the Python package and the GPU library:
+  each refuses such an archive with an error code and hands out no bytes. Until 2.12.0 level 27 was an unlisted level that wrote the
+  default profile.
+- Unchanged: the bytes of levels 0-26, of `--ra`, `--ra-gpu` and `--profile fastq`.
+
+- **Level 27: the DENSE profile, header version 9 (`docs/FORMAT_DENSE.md`; DENSEL-LEVEL-1, from the draft PR #100).** Blocks of 16 MiB,
+  each an LZ stream of byte-aligned commands in Huffman or raw streams, after an optional filter per 1 MiB. Between the default profile
+  and level 22: silesia.tar 56 957 763 bytes, 26.8735 %. CLI `--profile dense`.
+  - Every read - whole, region, ranges, stream, the plain functions included - checks an XXH3-64 digest of every block it decodes.
+  - Readers: the C++ library and CLI built with `AX_BWT`. The C99 decoder, the Python package and the GPU library refuse version 9 with
+    an error code, as every release up to 2.12.0 does. Until 2.12.0 level 27 was an unlisted level that wrote the default profile.
+  - The bytes of every other level are unchanged. The archive is the same on every host and with any number of threads.
+  - Speed of the 2.13.0 package on silesia.tar, EPYC 4344P, 1 thread, median of 5: compression 18.3 MB/s, decompression 2579 MB/s
+    (blocks only, without the hash of the whole file and the write).
+  - Price: compression is slow, and the encoder holds about 210 MiB per thread for a 16 MiB block.
+  - How it was tuned: parameters were chosen on DEV-2, but the size limit it had to stay under (57.48 MB on silesia.tar) was taken from
+    the TurboBench table for that file.
+  - `docs/FORMAT_DENSE.md` is enough to write a reader: `verify/repro/dense/spec_reader.py` is one, written from it alone.
+  - Claims `head_dense_*` (11), level 27 in `head_san_multiblock`, `head_unknown_version`, api_fuzz, fuzz_api and fuzz_dense.
+- Level 22 compresses faster with the same archive bytes (BWTENC-2 a): silesia.tar +13.6 %, about 1.5 ->
+  1.7 MB/s (packages 2.12.0 and 2.13.0, EPYC 4344P, 1 thread, median of 5). The run transform of a BWT image is computed once for its four coders; the match finder and the parse of method 2 do less work for the same choices.
+- Level 22, blocks coded by method 2 (CLD2, FORMAT_BWT 6.5): their streams and filters are decoded faster, the same bytes and the
+  same refusals (DENSEL-PATH-1). The inverse filters work on 16 bytes at a time (SSSE3, AArch64 NEON), the Huffman loop keeps no bit
+  counter per symbol. EPYC 4344P, 1 thread, GCC 11.4: a tar of ELF files 625 -> 704 MB/s, silesia.tar 105.1 -> 105.8 MB/s (one of
+  its 12 blocks is method 2). Claims `head_dense_dec` (+ control): the fast paths against the plain loops of the same header.
+- Level 10 compresses 3.4 % slower, 25.6 -> 24.8 MB/s (silesia.tar, packages 2.12.0 and 2.13.0, EPYC 4344P, 1 thread, median of 9; the same
+  bytes; seen in two series, cause not established). Compression of levels 1-9, 11-14, 21, 23 and 26: -1.5 to +2.0 %, a second copy of 2.12.0
+  moved by up to 1.6 %; decompression of levels 1-14, 21-23 and 26: -1.0 to +1.5 %, the copy by up to 2.3 %.
+- Fixed, level 22 archives of a tar, blocks coded by method 2 (affects 2.12.0): a Huffman stream with a sub-stream shorter than its 8 bytes
+  of padding was decoded instead of refused. No encoder writes one, and the block's XXH3-64 is checked in either case. Found by the
+  review of the version 9 document; 15 inputs in `head_dense_reject`.
+
+## v2.12.0 — 2026-12-22
+
+Level 26, tar-aware blocks at level 22, and a fix in the C99 decoder.
+- **Level 22 on a tar archive now writes header version 7.** No release up to 2.11 reads it, nor do the C99 decoder, the Python
+  package and the GPU library. Level 22 on any other input writes the bytes of 2.11.0.
+- **Level 26 writes header version 8.** No release up to 2.11 reads it, nor does the GPU library. Until 2.11 level 26 was an
+  unlisted level that wrote the default profile.
+- Each of these readers refuses such an archive with an error code and hands out no bytes.
+- Price: level 22 compresses a tar about four times slower than 2.11.0 - silesia.tar 5.7 -> 1.5 MB/s (2.11.0 and 2.12.0 packages,
+  AMD EPYC 4344P, 1 thread, median of 5); decompression 88.6 -> 93.7 MB/s.
+- Unchanged: the bytes of levels 0-21 and 23-25, of `--ra`, `--ra-gpu` and `--profile fastq`.
+
+- **Fixed, C99 decoder, `aceapex_decompress_ranges` (affects 2.1.0 to 2.11.0): on a damaged archive one range could return
+  success with other bytes.** After a block failed to decode, a later range of the same call that lies wholly in the block
+  before it was served from the buffer the failed decode had overwritten. The failing range itself was reported and the call
+  returned fewer ranges than asked. Intact archives are not affected; neither are the C++ library and CLI, the GPU library, the
+  persistent handle (`aceapex_dec_ranges`), the Python package (it uses the handle), `aceapex_decompress_region` and whole
+  decodes. Claim `head_c99_ranges_stale` (+ control), inputs `verify/repro/c99_ranges_stale/`.
+- **Level 26: the fast profile with absolute-source commands and an XXH3-64 per block, header version 8 (FASTP7-EMBED-1,
+  `docs/FORMAT_FAST.md` 7).** Level 9's parse recoded: a command stores the match source as an
+  offset in the block, matches of the common command are at most 32 bytes, long runs of copies are one command, far short
+  matches are dropped under a cap - the archive is never larger than the level-9 archive plus 8 bytes per block. Origin:
+  HW's research prototype "fast 9 with the cap" (HW-MISA-WIN-1), measured on ARM in ACEAPEX-MISAWIN-ARM-1.
+  - Bytes of levels 0-25, `--ra`, `--ra-gpu` and `--profile fastq`: unchanged. The bytes of level 26 do not depend on the
+    number of threads.
+  - Integrity: every block carries the XXH3-64 of its original bytes. `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3`,
+    the stream decoder with `ACEAPEX_STREAM_VERIFY`, `aceapex d`, `axdec` and - new for a region - `aceapex_decompress_region`
+    and `aceapex_decompress_ranges` check the blocks they decode; `aceapex_decompress` / `_mt` do not hash, as for every
+    version.
+  - Readers: the C++ library and CLI, the C99 decoder (`axdec`, the Python package). The GPU library refuses version 8
+    (`ACEAPEX_GPU_E_ARCHIVE`); releases up to 2.11 refuse it with an error code.
+  - Open debt: the encoder is level 9's optimal parse plus a recoding pass, about 1 MB/s per core.
+  - Claims `head_fast8_roundtrip`, `head_fast8_reject` (+ control), `head_fast8_fixture`, `head_fast8_c99` (+ 2 controls),
+    `head_fast8_cli` (+ control), `head_fast8_python`, `head_fast8_gpu_reject`, `head_fast8_copy256` (the 32-byte copies of
+    the AVX2 clone are 256-bit moves), `head_fast8_fuzz` (the block decoder against a
+    byte-by-byte model of the specification under ASan/UBSan, two negative controls); level 26 in api_fuzz and in the
+    ClusterFuzzLite seeds; regression inputs `verify/repro/fast8/`.
+- **Level 22 (BWT profile): blocks along the records of a tar (BWT-TAR-1, header version 7, `docs/FORMAT_BWT.md` §6).** For a
+  tar archive level 22 cuts its blocks only at the ends of tar records - a record of 8 MiB or more gets its own block, smaller
+  records are grouped to at least 8 MiB, blocks up to 64 MiB - and writes header version 7 (a second table of block lengths).
+  Every other input is version 5, the same bytes as 2.11.0; levels other than 22 unchanged.
+  - Price: a version-7 block of up to 64 MiB needs up to about 640 MiB per decoding thread (explicit limit
+    `ACEAPEX_BWT7_MEM_LIMIT`; `ACEAPEX_BWT7_TOTAL_MEM` = 2 GiB bounds the threads that decode at once). Releases up to 2.11 refuse
+    version 7; the C99 decoder, Python and the GPU library refuse it.
+  - Block method 2 (CLD2, FORMAT_BWT 6.5): in version 7 a block may be a match-coder record instead of the BWT frame - DENSE-L's
+    parse with predicted literals (port of HW-CROWN-LAB-1's prototype); the encoder takes it when it is at most 1 % larger than the
+    BWT frame, after a probe on three 512 KiB slices (CLD2 coded in full only if its sample is <= 110 % of the BWT sample). Its decoder writes into the output and needs 5 x (block, at most 16 MiB) + 1 MiB.
+  - silesia.tar: 47 508 293 bytes = 22.4151 % (2.11.0: 49 764 935 = 23.4798 %), compressed at 1.5 MB/s (2.11.0: 5.7 MB/s; EPYC
+    4344P, 1 thread).
+  - The DENSE-L parse of this encoder read one entry past the match finder's buffers in every 1 MiB chunk but the last (found as a
+    Bus error on Apple M1; the value was not used, the archives were right). Fixed before this release; no release had this
+    code. Claims `head_cld2_chunk_edge` (+ control), inputs `verify/repro/dense_oob/` (DENSE-OOB-1).
+- Level 22 on AArch64: the QF entropy coder uses NEON instead of a scalar emulation, the CRC32C of the BWT frames uses the ARMv8
+  instructions where the CPU has them. The same bytes. Measured on header version 5 (silesia.tar, 1 thread, GCP c4a, median of 3):
+  decompression 41.5 -> 55.2 MB/s; not measured on version 7 (BWT-ARM-1).
+
+- Decompression of the fast levels (header version 3) in builds made with GCC 11 or 12 for x86-64, the release package among
+  them: the 32-byte copy of the block decoder is one 256-bit move (V3COPY-1). These compilers expanded `memcpy(d, s, 32)` into two
+  16-byte moves even with AVX2 enabled. One thread, EPYC 4344P, the package's flags, levels 1, 2, 3, 4, 7, 10 of the block
+  decoder in `ax_fast.h`: silesia +2.2 to +4.9 %; whole CLI, 2.12.0
+  against the 2.11.0 package: levels 1, 2, 3 +1.1, -0.1, +2.0 %. In the C++ library levels 4, 8 and 9 use another decoder on AVX2 CPUs, which had
+  the 256-bit moves already; the C99 decoder and the Python package use this one at every fast level. Builds with GCC 13, 14 or
+  Clang: the same machine code as before. No archive byte changes. Claim `head_fast_copy256`.
+
+- `xxhash.h` (xxHash 0.8.3, copies in `src/`, `c/`, `python/csrc/`): on AArch64 with GCC the NEON load goes through an unaligned
+  type, as proposed upstream (Cyan4973/xxHash#1199). XXH3 read through a type with 16-byte alignment from addresses without it:
+  undefined behaviour in C, reported by UBSan on every input above 240 bytes; the hash values were right. The sanitizer claims of the
+  judge now run on AArch64 (ARMSAN-1).
+
+## v2.11.0 — 2026-12-20
+
+The FASTQ record-block profile, header version 6.
+- New: `c --profile fastq` (`aceapex_compress_fastq`) writes version 6; the C++ library and CLI and the C99 decoder (Python)
+  read it, whole and by region.
+- Unchanged: the bytes of every level 0-25 and of `--ra` / `--ra-gpu`; 2.10 and 2.11 read each other's archives of versions 2-5.
+- Price: the GPU library does not read version 6 (it refuses it with `ACEAPEX_GPU_E_ARCHIVE`); releases up to 2.10 refuse it
+  with an error code.
+- Decompression of level 4 is 2.5-4.5 % slower than in 2.10.0 (two runs, silesia, 1 thread): binary layout; the decoder code of
+  levels 1-10 did not change.
+
+- **FASTQ record-block profile (FQPROF-1, header version 6, `docs/FORMAT_FASTQ.md`): `aceapex_compress_fastq`, CLI
+  `c --profile fastq`.** Blocks of whole records (about 32 KiB), five zstd-12 frames each (names, sequences, plus lines,
+  qualities, lengths), with their content checksums; what does not parse as FASTQ goes into raw blocks, so every input
+  round-trips. Header and table carry CRC32C; a region read finds its blocks by binary search.
+  - Readers: the C++ library and CLI (whole, region, ranges, stream) and the C99 decoder (Python); the GPU library refuses
+    version 6; releases up to 2.10 refuse it with an error code. Default bytes of every level unchanged.
+  - The 2.11.0 package (static zstd 1.6.0), ace-core (AMD EPYC 4344P), 1 thread, archive opened once, 1000 random 4 KiB
+    reads (`docs/research/fastq_211/RESULTS.md`):
+
+    | input | FASTQ profile | level 12 | zstd-seekable/3, 64 KiB frames | zstd-seekable/3, 32 KiB frames |
+    |---|---:|---:|---:|---:|
+    | ERR194147 1 GB: % of input | 21.40 | 24.83 | 25.81 | 26.46 |
+    | ERR194147: 4 KiB read p50, us | 24.19 | — | 33.95 | 18.48 |
+    | SRR19746232 1 GiB: % of input | 47.31 | 50.99 | 51.13 | 51.39 |
+    | SRR19746232: 4 KiB read p50, us | 32.12 | — | 43.28 | 24.46 |
+
+    At equal 32 KiB blocks zstd-seekable/3 reads a 4 KiB region in less time (p50); the FASTQ profile stores fewer bytes.
+  - Claims `head_fastq_roundtrip`, `head_fastq_reject` (+ control), `head_fastq_c99`; FASTQ archives in api_fuzz and the
+    ClusterFuzzLite seeds.
+  - The CLI decodes version 6 to a file (`aceapex d`): until this fix it refused its own FASTQ archives ("Unsupported format
+    version 6"), found on the 2.11 candidate; `r` and `d --out -` already read them. Claim `head_fastq_cli` (+ control),
+    regression input `verify/repro/fastq_cli/`.
+
+## v2.10.0 — 2026-12-19
+
+Region reads without decoding the file, on the CPU and on the GPU, in the same format v2.
+- New: two writer options, `--ra` (CPU region reads) and `--ra-gpu` (GPU region reads); zstd frames carry their content
+  checksum; the GPU library does not hang and does not output unchecked bytes by default (GPUSAFE-2); one nvCOMP call per
+  region; the version tree `docs/VERSIONS.md`.
+- Unchanged: the format (version 2 for the default levels; 2.9.3 readers read every 2.10.0 archive, 2.10.0 reads every older
+  one); the bytes of levels 1-10 and 21-23; the default writer (no option = the 2.9.3 block layout).
+- Price: decompression of levels 0, 11-20, 24, 25 up to about 6 % slower (zstd checks each frame's XXH64; level 13 on
+  silesia -6.13 %, declared to the performance guard); their archives +0.1 % on DNA; `--ra` +0.43 % size on chr1, `--ra-gpu`
+  +4.84 % against level 12.
+
+- **GPU region mode (ARCH-GPU-1D, Yakiv 18.12): `aceapex_compress_ra_gpu`, CLI `c --ra-gpu`.** `--ra` with the open profile of
+  v2 (no zstd frame, own GPU kernels).
+  - Same format: 2.9.3 readers (C++, C99) restore it; default bytes of every level unchanged.
+  - chr1: 62 364 802 B (+4.84 % against level 12); 4 KiB GPU region p50 0.62 ms on an L4, 0.76 ms on a T4 (zstd `--ra`:
+    1.22 / 2.17 ms); whole decode on an L4 without the check 41 GB/s.
+  - Claims `head_ra_profile` and `head_ra_c99` cover both modes.
+- **GPU: one nvCOMP call per region and per whole decode (ARCH-GPU-1C P2, Yakiv 18.12).** A range read decoded each run of
+  selected zstd frames (3 token streams, literals) with its own nvCOMP call; the selected frames are now packed and decoded
+  by one call, and the whole decode passes tokens and literals in one call. chr1, 4 KiB region p50, 1 MiB blocks: T4
+  9.27 -> 7.08 ms, L4 7.04 -> 5.62 ms; 64 KiB blocks (`--ra`): -0.06 ms; whole decode 3-7 % faster. Every window and
+  whole decode byte for byte (Colab, `ACEAPEX/archgpu` research logs).
+- **Region-access mode (ARCH-GPU-1C, Yakiv 18.12): `aceapex_compress_ra`, CLI `c --ra`.** The default profile with 64 KiB
+  blocks, 64 KiB literal chunks and 4 KiB token chunks, so a small region read decodes about 64 KiB instead of a 1 MiB block.
+  - Same format v2: 2.9.3 readers (C++ and C99) restore it.
+  - chr1, ace-core, C99 handle, 1 thread, 1000 random 4 KiB reads: p50 468 -> 51.3 us, p99 729 -> 84 us; archive +0.43 %
+    (59 485 965 -> 59 739 191 B).
+  - Other levels refused. Default bytes of every level unchanged (silesia and chr1 4 MiB, levels 0-25 compared with dev).
+  - Claims `head_ra_profile` (+ control), `head_ra_c99`.
+- **zstd frames carry their content checksum (ZCHKD-210, Yakiv 17.12):** every zstd frame the writer makes (default profile
+  levels 0, 11-14 and their synonyms; DNA pack frames) sets zstd's `Content_Checksum_flag` (4 bytes per frame). libzstd checks
+  it on every read, so a damaged literal or offset frame is refused even without the XXH3 check and in a region read
+  (FORMAT_ACEPX2 §5). Archive bytes of these levels change; the format does not (old archives read as before, 2.9.x readers
+  read the new ones). Claim `head_zstd_checksum` (+ control with the 2.9 frames).
+  Price, accepted by Yakiv (17.12, ZCHKD-SPEED-1):
+  - levels 0, 11-20, 24 and 25: decompression up to 6 % slower — libzstd checks each frame's XXH64; level 13 on silesia
+    is 6.13 % slower on the performance guard, the price declared to it;
+  - size +0.1 % on DNA (chr1 level 12: +0.096 %), +48 B on silesia level 13;
+  - levels 1-10 and 21-23: byte-identical, speed unchanged.
+- **GPU library 2.4 (GPUSAFE-2, Yakiv 17.12): no hang and no unchecked output by default.** Archive bytes unchanged.
+  - `flags = 0` of a full decode now checks the XXH3 of the output on the device (`ACEAPEX_GPU_NO_VERIFY` turns it off;
+    the 2.3 flag `ACEAPEX_GPU_VERIFY_XXH3` still accepted). nvCOMP checks no zstd frame checksum, raw bytes carry none.
+  - `aceapex_gpu_decompress_isolated`: the decode of an untrusted archive in a worker process (`aceapex-gpu-worker`,
+    `make gpu-worker`) killed at the deadline - a hung nvCOMP kernel ends with it, the caller gets
+    `ACEAPEX_GPU_E_TIMEOUT`. `aceapex_gpu_decompress_sync`: a bounded wait in this process; after a timeout every call
+    returns `ACEAPEX_GPU_E_POISONED`. New codes `E_TIMEOUT`, `E_POISONED`, `E_WORKER`, `E_STATUS`.
+  - Claims `head_gpu_isolate` (+ 2 controls); `head_gpu_abi` checks the poisoned process.
+- **Docs and CI:** `docs/VERSIONS.md` and `scripts/versions.py` - every release with its commit, Release files, sha256 and DOI,
+  from git and the GitHub API (#136); README opens with one measured table and its receipts, the install version set by
+  `scripts/readme_version.sh` (#137); FORMAT_ACEPX2 reserves header version 6 for the FASTQ profile planned for 2.11 - no
+  2.10 code writes or reads it (#138); the performance guard accepts a declared speed change (`PERFGUARD-SPEED-CHANGES`, #132);
+  the CI byte comparison of gcc and clang builds runs levels 5-8 on the first 16 MiB of chr1 (#139).
+
+## v2.9.3 — 2026-12-17
+
+Archive bytes unchanged.
+
+- **The XXH3 check costs less (CHK293 path (a), XXHD-293):** on x86-64 (GCC, Clang) the AVX2 kernel of XXH3 is chosen at run
+  time beside the SSE2 one the x86-64-v2 builds compile (`src/ax_xxh_dispatch.h`, one copy in `c/` and `python/csrc/`; no
+  global XXH symbol); aarch64 already uses NEON. The C99 verified decode (`aceapex_decompress_ex` with the flag, `axdec`, the
+  Python `verify=True`) hashes each block right after decoding it, while it is in cache, instead of a second pass over the
+  output. Same XXH3 values, so archives and checks do not change. C99, 1 thread, ace-core, silesia levels 1 / 3 / 12: the check
+  costs +18 / +13 / +3 % of the decode (2.9.2: +48 / +35 / +5 %). The C++ library hashes the encoder input and the
+  verified outputs with the same kernel choice; its multi-threaded `aceapex_decompress_ex` still hashes after the decode.
+  Claim head_xxh_dispatch (+ control): 600 buffers, one-shot and streamed, equal to XXH3_64bits.
+
+## v2.9.2 — 2026-12-16
+
+Archive bytes unchanged: every level writes the bytes of 2.9.1, and 2.9.1 and 2.9.2 read each other's archives.
+
+- **Faster compression, same bytes** (code readings GEMINI-CODEREAD-1A/1B/1C checked one by one; TRINITY-WASTE-1):
+  - levels 2-4: the lazy probe's match at `pos + 1` is reused when inserting `pos` cannot change that search (#111);
+  - level 10: PSV and NSV over the suffix array in one stack pass (#113);
+  - levels 11-14: `find_matches` skips the 4-byte branch when 8 compared bytes differ and the match needs at least 8, and the
+    origin table is filled lazily (#117);
+  - level 22: the RAW container of a BWT block is built only when it wins (#116).
+- **CI:** apt steps retry and skip the packages.microsoft.com source (#118).
+- **`axdec` checks the archive's XXH3 by default (rule 16: damaged data is never output as valid):** the C99 reader CLI
+  decodes a whole archive with `ACEAPEX_VERIFY_XXH3`, as the C++ CLI does; a mismatch exits with the data error and leaves no
+  output file. Until 2.9.1 a changed literal or distance byte decoded with exit 0 to wrong bytes. `--no-check` skips the check
+  and says so on stderr. Region and ranges reads stay structure-checked only (the XXH3 covers the whole original, FORMAT 5).
+  The library functions are unchanged: `aceapex_decompress` (C++ and C99) does not hash, `aceapex_decompress_ex` with the
+  flag does. Claim head_c99_xxh (+ control): 137 one-byte mutants at levels 1 and 12 - no silent wrong output, same result as
+  the C++ verified decode.
+- **GPU library accepts the empty archive (rule 16: one format on CPU and GPU):** the plan builder takes the empty archive
+  (FORMAT_ACEPX2 1.2) on the CPU decoders' rule - num_blocks 0, orig_size 0, version 2, 0 < block_size <= 64 MiB, all stream
+  sizes 0 - and its decode writes nothing and reports status 0 (ACEAPEX_GPU_VERIFY_XXH3: the header's XXH3 of zero bytes).
+  Until 2.9.1 plan_create refused it (ACEAPEX_GPU_E_ARCHIVE) while the CPU decoders accept it. Claim head_gpu_plan_empty
+  (+ control): the empty archive and three mutants, CPU library and plan agree. Archive bytes unchanged.
+- **Installed example (DOOR-2A):** `cmake --install` adds `share/aceapex/examples/region_read` — a C99 program that writes bytes
+  `[offset, offset+length)` of the original to stdout, decoding only the blocks that cover them, with a CMakeLists.txt; it builds
+  against the installed package through `pkg-config aceapex` or `find_package(aceapex)`. Claim `head_install_example`.
+  Archive bytes unchanged.
+
 ## v2.9.1 — 2026-12-14
 
 Archive bytes change only at levels 21 and 23 (encoder only; the 2.9.0 decoder reads the new archives). Every other level writes

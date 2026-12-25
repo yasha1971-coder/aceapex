@@ -61,8 +61,9 @@ zstd's `windowLogMax`.
 An empty input is exactly one header: `num_blocks = 0`, `orig_size = 0`, all four
 `z*_sz = 0`, `block_size != 0` (encoders write 65536), `xxhash` = XXH3-64 of zero bytes
 (`2d06800538d394c2`). Readers accept `num_blocks = 0` only under these conditions, and with `version` 2 and the
-`block_size` bound of §1.1 as for any archive (2.6.7). A reader MAY refuse empty archives altogether (the GPU library does:
-it decodes nothing on a device).
+`block_size` bound of §1.1 as for any archive (2.6.7). Every decoder of this repository accepts it - the GPU library too
+since 2.9.2 (its decode writes nothing and reports status 0; until 2.9.1 it refused the empty archive, which the CPU decoders
+accept). Another reader MAY refuse empty archives altogether.
 A region read of length 0 returns 0 bytes; any other length is an error.
 Fixture: `verify/fixtures/empty.aet`.
 
@@ -292,14 +293,16 @@ does not depend on either.
 ## 5. Integrity
 
 `xxhash` is the XXH3-64 of the whole original input and lets a full decode be verified.
-It does not cover a region read; the per-chunk zstd frames carry their own checksums
-only if the writer enabled them (the reference writer does not), so a region reader's
-guarantees are: every frame decoded to exactly the expected length, every bound above
-held. An input that breaks a rule of this document (§8) MUST produce an error, never bytes. A damage that breaks no rule
+It does not cover a region read. The per-chunk zstd frames carry their own content checksum (XXH64, zstd's
+`Content_Checksum_flag`) only if the writer enabled it: the reference writer does since 2.10 for every zstd frame it makes
+(archives of 2.9 and earlier have none; both read the same, the flag is per frame). A reader whose zstd decoder checks it
+(libzstd does; nvCOMP 5.x does not) refuses a damaged frame even in a region read. Chunks that are not zstd frames (raw,
+rANS, the fast and CM profiles) have no such check. Beyond that a region reader's guarantees are: every frame decoded to
+exactly the expected length, every bound above held. An input that breaks a rule of this document (§8) MUST produce an error, never bytes. A damage that breaks no rule
 (a changed literal byte inside a raw chunk, a flipped bit inside a zstd block) decodes to the declared size with other
 bytes; only `xxhash` sees it. A reader that offers a whole decode SHOULD offer it with this check - the reference library:
 `aceapex_decompress_ex` with `ACEAPEX_VERIFY_XXH3` (C++ and C99, 2.6.7), the streaming decoder with
-`ACEAPEX_STREAM_VERIFY`, the CLI by default - and data from untrusted sources SHOULD be read only through it. The
+`ACEAPEX_STREAM_VERIFY`, the CLI and the C99 `axdec` (2.9.2) by default - and data from untrusted sources SHOULD be read only through it. The
 reference decoders are fuzzed under ASan/UBSan (every push; 1 h before a release) with no crash and no verified wrong
 output.
 
@@ -309,11 +312,67 @@ output.
 2 means. Version 3 (ACEAPEX 2.4.0) is the FAST profile, a different block layout under the
 same magic and the same first 36 header bytes: [FORMAT_FAST.md](FORMAT_FAST.md). Version 4 (ACEAPEX 2.7.0) is the CM
 profile, the same way: [FORMAT_CM.md](FORMAT_CM.md). Version 5 (ACEAPEX 2.8.0) is the BWT profile:
-[FORMAT_BWT.md](FORMAT_BWT.md) (read and written by builds with `AX_BWT`; refused elsewhere). A future
+[FORMAT_BWT.md](FORMAT_BWT.md) (read and written by builds with `AX_BWT`; refused elsewhere). Version 6 (ACEAPEX 2.11.0)
+is the FASTQ record-block profile: [FORMAT_FASTQ.md](FORMAT_FASTQ.md) (written by `--profile fastq`; read by the C++ library
+and the C99 decoder; the GPU library refuses it). No release up to 2.10 writes it, and their readers reject it by the rule below. Version 7 (ACEAPEX 2.12.0) is the BWT profile with blocks
+along the records of a tar: [FORMAT_BWT.md](FORMAT_BWT.md) §6 (written by level 22 for such inputs; read by the C++ library
+with `AX_BWT`; refused elsewhere). Version 8 (ACEAPEX 2.12.0) is the fast profile with absolute sources and
+block digests: [FORMAT_FAST.md](FORMAT_FAST.md) §7 (written by level 26; read by the C++ library and the C99 decoder; the GPU
+library refuses it). Version 9 (ACEAPEX 2.13.0) is the DENSE profile: [FORMAT_DENSE.md](FORMAT_DENSE.md) (written by level 27; read by the
+C++ library with `AX_BWT`; refused elsewhere). A future
 incompatible change increments `version`; readers MUST reject versions
-they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 reads 2, 3, 4 and 5). Flag bits in stream words are reserved: unknown set bits are an
-error, not a hint. Compatibility rule: a reader of version N reads every archive of
-version <= N; a writer writes only the version it declares.
+they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; 2.12 reads 2 to 8; 2.13 reads 2 to 9). Flag bits in stream words are reserved: unknown set bits are an
+error, not a hint. Compatibility rule: a release of the C++ library (built with `AX_BWT`) reads every version earlier releases
+wrote; the other decoders read the versions of their column in 6.1 and refuse the rest. A writer writes only the version it declares.
+
+Numbers of the field `version`:
+
+| number | use |
+|---|---|
+| 0, 1 | never written by a release; refused |
+| 2 | default profile |
+| 3 | FAST |
+| 4 | CM |
+| 5 | BWT |
+| 6 | FASTQ |
+| 7 | BWT along tar records |
+| 8 | FAST with absolute sources and block digests |
+| 9 | DENSE (level 27) |
+| 10 | the next free number |
+| 99 | never to be assigned: the tests use it as a version no reader knows |
+
+Numbers of the field `profile` (offset 36; not in version 2, where a stream size stands there): 1 FAST, 2 CM, 3 BWT, 4 FASTQ, 5 FAST with absolute sources, 6 DENSE; 7 is the
+next free.
+
+### 6.1 Which decoder reads which version (2.13.0)
+
+Each version of the format has a list of the decoders of this project that read it. Inside the list every decoder gives
+the same bytes as the C++ library; outside it a decoder refuses the archive with an error code before decoding anything,
+and never outputs bytes. Measured at v2.9.2 on an empty input and on 4 MiB of silesia at levels 0 … 25 (yasha-context
+`BUS/reports/ACEAPEX/ACEAPEX-LEVELMAP-1.md`); the GPU column is the plan builder's decision (`aceapex_gpu_plan_create`),
+the FPGA column is the host program of the FPGA decoder (repository xqbpb, branch fpga1).
+2.10.0 adds two writer options that write version 2 (no new version): `--ra` (64 KiB blocks, zstd chunks) and `--ra-gpu`
+(64 KiB blocks, the open profile: no zstd frame). Every reader of version 2 reads them, the 2.9.3 readers included (claims
+`head_ra_profile` and `head_ra_c99`; release gate J6 of 2.10.0 decodes them with the 2.9.3 CLI).
+
+| version | written by levels | C++ library, CLI | C99 decoder, `axdec`, Python | GPU library | FPGA decoder |
+|---|---|---|---|---|---|
+| 2, the empty archive (1.2) | every level, for an empty input | reads | reads | reads | reads |
+| 2 | 11-14 (0 = 12; 15-20 and 24, 25 = 14); `--ra`, `--ra-gpu` (2.10.0) | reads | reads | reads; zstd chunks need nvCOMP, else `ACEAPEX_GPU_E_NVCOMP` (`--ra-gpu` archives have none) | refuses |
+| 3 (FAST) | 1-10 | reads | reads | refuses, `ACEAPEX_GPU_E_ARCHIVE` | reads |
+| 4 (CM) | 21, 23 | reads | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+| 5 (BWT) | 22 | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+| 6 (FASTQ, from 2.11) | `--profile fastq` (`aceapex_compress_fastq`); releases up to 2.10 refuse it | reads | reads | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+| 7 (BWT along tar records, from 2.12) | 22, for a tar whose record cuts differ from 8 MiB blocks; releases up to 2.11 refuse it | reads (builds with `AX_BWT`; others refuse) | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses |
+| 8 (fast, absolute sources + block digests; from 2.12) | 26; releases up to 2.11 refuse it | reads | reads; region and ranges reads are checked by the block digests | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
+| 9 (DENSE; from 2.13) | 27; releases up to 2.12 refuse it | reads (builds with `AX_BWT`; others refuse); every read is checked by the block digests | refuses, `ACEAPEX_ERR_DATA` | refuses, `ACEAPEX_GPU_E_ARCHIVE` | refuses (its host reads version 3 only; by its code, not run) |
+
+The default format, version 2 (level 0 = 12, levels 11-14), is one file that decodes byte for byte the same on the CPU and
+the GPU. The other profiles - version 3 (fast, levels 1-10; CPU and FPGA), 4 (CM) and 5 (BWT; C++ library and CLI) - are
+read by the decoders of their row; every other decoder refuses them with a code. Inside a list, damaged data is refused
+only where the XXH3 of the original is checked (5): the CLIs and
+the FPGA host check it by default, the library functions with a flag, the GPU library with `ACEAPEX_GPU_VERIFY_XXH3`;
+region reads check the structure only.
 
 ## 7. Conformance
 
@@ -338,7 +397,7 @@ on 3 013 stored archives of every release (0 newly refused).
 | 3 | header + table + any stream size beyond the input, each term checked | MUST | 1.1 |
 | 4 | `num_blocks` = 0 unless `orig_size`, all four stream sizes are 0 and `block_size` != 0 | MUST | 1.2 |
 | 5 | `block_size` above 64 MiB (also for the empty archive); a token chunk above 16 MiB; a token slice above `4 * block_size + 4096`; a decoded literal stream above `orig_size`; a decoded token stream above `4 * orig_size + 1 MiB` | MAY | 1.1, 3.1 |
-| 6 | an empty archive at all (the GPU library: nothing to decode on a device) | MAY | 1.2 |
+| 6 | an empty archive at all (readers outside this repository; every decoder here, the GPU library included since 2.9.2, accepts it) | MAY | 1.2 |
 | 7 | a block slice outside its decoded stream (offset or size) | MUST | 1.1, 1.3 |
 | 8 | block slices that do not follow each other; whole-archive readers check every entry, region readers MUST check the span and its two neighbours, MAY the whole table | MUST | 1.3 |
 | 9 | token stream: bit 63 of its first word; an entry with bits 48..61 set or with bits 62 and 63 both set; a chunk table or chunk bodies beyond the stream | MUST | 3.1 |

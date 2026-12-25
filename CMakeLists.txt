@@ -100,6 +100,9 @@ install(TARGETS aceapex EXPORT aceapex-targets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES src/aceapex.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+# 2.9.2 (DOOR-2A): a C99 region-read example that builds against the installed package (pkg-config or find_package).
+install(FILES examples/region_read/region_read.c examples/region_read/CMakeLists.txt
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/aceapex/examples/region_read)
 install(EXPORT aceapex-targets NAMESPACE aceapex:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/aceapex)
 configure_package_config_file(cmake/aceapex-config.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/aceapex-config.cmake
                               INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/aceapex)
