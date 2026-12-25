@@ -209,10 +209,13 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
         // version 5: V3 and QFCdf (the release pair). Version 7 (BWT-TAR-1 step 4, FORMAT_BWT 6.6): also QF, QF4, QF6 (frame entropy ids
         // 1..3, read by every BWT reader) - taken only when the smallest of them is at least ALT_PERMYRIAD / 100 % smaller than the pair's
         // best frame, since they decode about 2x slower than QFCdf on x86 (about the same on ARM). Tuning builds: ACEAPEX_BWT7_ALT=off.
+        // L22-KEEPV3-2: QF4 and QF6 are no longer coded (V3, QFCdf and QF stay, the same 1.25 %): coding is faster, and a block that
+        // took QF4 / QF6 now takes QF or QFCdf. V3 stays the pair's frame, so the frame CLD2 is measured against (FORMAT_BWT 6.5) is
+        // the one of 2.13.0 unless QF wins by 1.25 % (L22-KEEPV3-1: without V3, src-perl block 2 left CLD2 and decoded 10x slower).
         constexpr uint64_t ALT_PERMYRIAD = 125;
-        const crown2h23::Entropy ents[5] = {crown2h23::Entropy::V3, crown2h23::Entropy::QFCdf, crown2h23::Entropy::QF, crown2h23::Entropy::QF4, crown2h23::Entropy::QF6};
-        const char* am = ax_getenv("ACEAPEX_BWT7_ALT"); const int ne = cld && !(am && !strcmp(am, "off")) ? 5 : 2;
-        crown2h23::Bytes frs[5]; crown2h23::ArchiveChoice chs[5];
+        const crown2h23::Entropy ents[3] = {crown2h23::Entropy::V3, crown2h23::Entropy::QFCdf, crown2h23::Entropy::QF};
+        const char* am = ax_getenv("ACEAPEX_BWT7_ALT"); const int ne = cld && !(am && !strcmp(am, "off")) ? 3 : 2;
+        crown2h23::Bytes frs[3]; crown2h23::ArchiveChoice chs[3];
         if (!crown2h23::encode_pair(in, ents, ne, frs, chs, err)) return codec_err(err);
         crown2h23::Bytes alt; uint64_t alt_need = 0;
         for (int e = 2; e < ne; e++) { const uint64_t nd = frame_need(frs[e].data(), frs[e].size()); if (nd == 0 || nd > limit) continue; if (alt.empty() || frs[e].size() < alt.size()) { alt.swap(frs[e]); alt_need = nd; } }

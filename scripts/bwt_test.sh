@@ -117,6 +117,7 @@ while IFS=$'\t' read -r name isha asha envv; do case "$name" in \#*|"") continue
   [ "$(sha256sum < $f | cut -c1-64)" = "$asha" ] || ybad="$ybad $name:archive-sha"
   [ "$(sha256sum < $T/in/tar7 | cut -c1-64)" = "$isha" ] || ybad="$ybad $name:gen7.py"
   env -i PATH="$PATH" $B d --in $f --out $T/y.out >/dev/null 2>&1; [ "$(sha256sum < $T/y.out 2>/dev/null | cut -c1-64)" = "$isha" ] || ybad="$ybad $name:decode"
+  [ "$envv" = decode-only ] && continue   # an archive of an earlier encoder rule (L22-KEEPV3-2): decoded, not re-encoded
   env -i PATH="$PATH" $E $B c --in $T/in/tar7 --out $T/y.aet --profile bwt --threads 2 >/dev/null 2>&1; [ "$(sha256sum < $T/y.aet 2>/dev/null | cut -c1-64)" = "$asha" ] || ybad="$ybad $name:encode-bytes"
 done < verify/fixtures/bwt/v7/manifest.tsv
 [ -z "$ybad" ] && [ $ny -gt 0 ] && printf 'head_bwt7_fixtures\tpass\t%d version-7 archives (3 blocks cut at tar record ends; methods 1 and 2; written on x86-64 Linux) decode to their input and the encoder writes the same bytes again (%s)\n' $ny "$(uname -sm)" \
