@@ -8,8 +8,7 @@ on:
     # main: its protection requires the three Analyze checks, and a release PR into main has a head that is not on dev
     # (2.6.6: PR #56, head release-2.6.x 7556cf3 - no CodeQL had run on it, the PR stayed blocked)
     branches: [ "dev", "release", "main" ]
-  schedule:
-    - cron: '27 3 * * 1'
+  workflow_dispatch:   # every Monday on dev, started by scheduled_dev.yml
 
 permissions:
   contents: read

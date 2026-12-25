@@ -1,8 +1,6 @@
 name: ClusterFuzzLite batch fuzzing
 on:
-  schedule:
-  - cron: '17 3 * * *'
-  workflow_dispatch:
+  workflow_dispatch:   # every night on dev, started by scheduled_dev.yml (a schedule here would fuzz main, the last release)
 permissions: read-all
 jobs:
   batch:

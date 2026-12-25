@@ -10,8 +10,9 @@ ACEAPEX has one maintainer: Yakiv Shavidze (@yasha1971-coder). He decides what i
 
 ## Releases
 
-- `dev` is the working branch. `main` is the last release.
-- A release is a tag on `main`, a GitHub Release, a CHANGELOG.md entry and a Zenodo DOI.
+- `dev` is the working branch. `main` is the default branch and the last release: it moves only by the pull request `dev` -> `main`
+  right after the tag, never by a force-push. The check "main is release" compares the two trees every day.
+- A release is a tag, `main` at the tree of that tag, a GitHub Release, a CHANGELOG.md entry and a Zenodo DOI.
 - A release ships only when its release gates (listed in CHANGELOG.md) pass, including byte-identical archives for unchanged levels.
 
 ## Security
