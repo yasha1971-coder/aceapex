@@ -1,0 +1,32 @@
+# MAIN-GUARD-1: main is the last release (tree equal to the highest tag vX.Y.Z). main moves only by the PR dev -> main right after the tag.
+# The controls run first, every time: 2.9.1 against v2.13.0 must be reported, 2.13.0 against its own tag must not.
+# On a pull request to this check only the controls run: between a tag and the merge into main the two differ by design.
+name: main is release
+on:
+  schedule:
+  - cron: '53 5 * * *'
+  release:
+    types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+    - 'scripts/main_is_release.sh'
+    - '.github/workflows/main_is_release.yml'
+permissions:
+  contents: read
+jobs:
+  main-is-release:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: controls
+      run: |
+        rc=0; bash scripts/main_is_release.sh 25d4456301152e6d957b2c10a7bdfec0794f9ba3 v2.13.0 || rc=$?
+        [ $rc = 1 ] || { echo "control failed: 2.9.1 against v2.13.0 gave exit $rc, not 1"; exit 1; }
+        bash scripts/main_is_release.sh 217bdb986b4d6eb7cfb991f2cbd09eaf6393f42f v2.13.0
+    - name: main against the last release
+      if: github.event_name != 'pull_request'
+      run: bash scripts/main_is_release.sh origin/main

@@ -1,0 +1,24 @@
+# MAIN-GUARD-1: schedules run on the default branch, and that is main (the last release) since 25.12.2026. The nightly fuzzing and the weekly
+# CodeQL have to look at the work in progress: this workflow starts them on dev. ClusterFuzzLite has no input for a branch, it builds
+# GITHUB_SHA; a run started by workflow_dispatch with ref dev has dev there. (GITHUB_TOKEN may start workflow_dispatch runs.)
+name: Scheduled runs on dev
+on:
+  schedule:
+  - cron: '17 3 * * *'
+  - cron: '27 3 * * 1'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - name: ClusterFuzzLite batch on dev (nightly)
+      if: github.event.schedule != '27 3 * * 1'
+      run: gh workflow run cflite_batch.yml --repo "$GITHUB_REPOSITORY" --ref dev
+    - name: CodeQL on dev (Mondays)
+      if: github.event.schedule != '17 3 * * *'
+      run: gh workflow run codeql.yml --repo "$GITHUB_REPOSITORY" --ref dev
