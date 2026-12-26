@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from perfguard import approved_levels, approved_size, approved_speed, archive_verdict, size_declarations, release_round_trip, speed_declarations, speed_result
+from perfguard import (approved_levels, approved_size, approved_speed, archive_verdict, measure_round, parse_phases, phase_summary,
+                       release_round_trip, size_declarations, speed_declarations, speed_result)
 
 
 def pull_request(labels, body="PERFGUARD-ARCHIVE-CHANGES: 21, 23"):
@@ -129,3 +130,33 @@ class SpeedPolicyTest(unittest.TestCase):   # ZCHKD-SPEED-1
         self.assertEqual(speed_result(rounds(-0.09), declared=declared)["state"], "FAIL")    # beyond declared + A/A
         self.assertEqual(speed_result(rounds(-0.0613), declared={"fraction": 0.03, "reason": "x"})["state"], "FAIL")
         self.assertEqual(speed_result(rounds(-0.01), declared=declared)["state"], "WATCH")   # inside 3 %: unchanged
+
+
+class PhaseTest(unittest.TestCase):   # GATE-PHASE-1
+    def test_phases_argument(self):
+        self.assertEqual(parse_phases("malloc"), [None])
+        self.assertEqual(parse_phases("0:0, 512:3136"), [(0, 0), (512, 3136)])
+        for bad in ("", "0", "0:4096", "4096:0", "0:0,0:0", "-1:0", "0:0;1:1"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_phases(bad)
+
+    @staticmethod
+    def triplet(base, head, rates=(100.0, 100.0, 100.0)):
+        return [{"phase": list(p), "D": d} for p, d in zip((base, head, base), rates)]
+
+    def test_different_phases_are_reported(self):
+        alike = phase_summary([self.triplet((16, 16, 0), (16, 16, 0))] * 5)
+        self.assertTrue(alike["same"])
+        self.assertEqual(len(alike["met"]), 1)
+        differ = phase_summary([self.triplet((16, 16, 0), (16, 16, 0)), self.triplet((16, 16, 0), (0, 1088, 3008), (100, 97, 100))])
+        self.assertFalse(differ["same"])
+        self.assertAlmostEqual(min(m["change"] for m in differ["met"]), -0.03)
+
+    def test_worker_must_use_the_requested_phases(self):
+        process = Mock()
+        process.stdout.readline.return_value = "10 - 5.0 16 16 0\n"
+        self.assertEqual(measure_round(process, 100)["phase"], [16, 16, 0])
+        process.stdin.write.assert_called_with("round\n")
+        with self.assertRaises(RuntimeError):
+            measure_round(process, 100, (0, 1088))
+        process.stdin.write.assert_called_with("round 0 1088\n")

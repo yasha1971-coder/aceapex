@@ -7,6 +7,8 @@
 #   scripts/perf_gate.sh            check; exit 1 on a regression
 #   scripts/perf_gate.sh --update   the same; when nothing regressed, rows more than TOL % faster are written into the
 #                                   baseline (only those) - commit the baseline with its log, on its own
+# PHASES="in out" (0..4095) puts the archive and the output that many bytes past a page boundary; default: as malloc gives them. The last
+# column of the log is what each row was measured at: in, out, in - out, mod 4096 (GATE-PHASE-1).
 # Log: results/perf-gate-<date>-<commit>.log
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,7 +22,7 @@ if [ "$CPU" != "$BCPU" ]; then echo "perf gate: host '$CPU' is not the baseline 
 g++ -std=c++17 -O3 -march=native -Isrc -o "$P/perf_bench" scripts/perf_bench.cpp src/aceapex_api.cpp -lzstd -lpthread
 make -s >/dev/null
 { echo "# perf gate $(date -u +%FT%TZ), commit $C, $CPU, median of $RUNS, tolerance $TOL %"
-  printf 'archive\tprofile\tthreads\tbase_s\tnow_s\tchange\tGB/s\tverdict\n'; } > "$LOG"
+  printf 'archive\tprofile\tthreads\tbase_s\tnow_s\tchange\tGB/s\tverdict\tphases\n'; } > "$LOG"
 NEW=$P/baseline.new; FAILS=$P/fails; : > "$NEW"; : > "$FAILS"
 row(){ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >> "$NEW"; }
 while IFS=$'\t' read -r name prof thr base bytes orig gbs commit date; do
@@ -34,13 +36,13 @@ while IFS=$'\t' read -r name prof thr base bytes orig gbs commit date; do
     row "$name" "$prof" "$thr" "$base" "$bytes" "$orig" "$gbs" "$commit" "$date"; continue
   fi
   PIN=""; [ "$thr" = 1 ] && PIN="taskset -c 2"
-  if ! r=$($PIN "$P/perf_bench" "$A" "$O" "$thr" "$RUNS"); then
+  if ! r=$($PIN "$P/perf_bench" "$A" "$O" "$thr" "$RUNS" ${PHASES:-}); then
     printf '%s\t%s\t%s\t%s\t-\t-\t-\tMISMATCH\n' "$name" "$prof" "$thr" "$base" | tee -a "$LOG"; echo x >> "$FAILS"
     row "$name" "$prof" "$thr" "$base" "$bytes" "$orig" "$gbs" "$commit" "$date"; continue
   fi
-  now=$(echo "$r" | cut -d" " -f1); out=$(echo "$r" | cut -d" " -f3)
+  now=$(echo "$r" | cut -d" " -f1); out=$(echo "$r" | cut -d" " -f3); ph=$(echo "$r" | cut -d" " -f6-8 | tr " " ,)
   read -r ch v g < <(awk -v b="$base" -v n="$now" -v t="$TOL" -v o="$out" 'BEGIN{c=100*(n/b-1); printf "%+.1f%% %s %.2f\n", c, (c>t?"FAIL":(c< -t?"FASTER":"OK")), o/n/1e9}')
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$prof" "$thr" "$base" "$now" "$ch" "$g" "$v" | tee -a "$LOG"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$prof" "$thr" "$base" "$now" "$ch" "$g" "$v" "$ph" | tee -a "$LOG"
   [ "$v" = FAIL ] && echo x >> "$FAILS"
   if [ "$v" = FASTER ]; then row "$name" "$prof" "$thr" "$now" "$bytes" "$orig" "$g" "$C" "$(date -u +%Y-%m-%d)"
   else row "$name" "$prof" "$thr" "$base" "$bytes" "$orig" "$gbs" "$commit" "$date"; fi

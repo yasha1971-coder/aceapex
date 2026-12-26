@@ -21,6 +21,7 @@ CONTROLS = ("identical", "slow-d", "archive-change")
 CORPUS_SHA256 = "a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2"
 CORPUS_BYTES = 211_947_520
 ROUNDS = 5
+PAGE = 4096
 
 
 def sha256(path):
@@ -208,17 +209,48 @@ def driver(executable, raw, archive, level, delay=0):
             raise RuntimeError("benchmark worker returned an error")
 
 
-def measure_round(process, input_bytes):
-    process.stdin.write("round\n")
+def parse_phases(text):
+    """GATE-PHASE-1: 'malloc' - the buffers as malloc gives them (the default); 'IN:OUT[,IN:OUT...]' - every round is measured at each of these
+    offsets (bytes past a 4096-byte boundary) of the archive and of the output, the same for both builds."""
+    if text == "malloc":
+        return [None]
+    pairs = []
+    for entry in text.split(","):
+        match = re.fullmatch(r"[ \t]*(\d+):(\d+)[ \t]*", entry)
+        if not match or int(match[1]) >= PAGE or int(match[2]) >= PAGE:
+            raise ValueError("--phases is 'malloc' or IN:OUT[,IN:OUT...] with offsets below 4096")
+        pairs.append((int(match[1]), int(match[2])))
+    if len(pairs) != len(set(pairs)):
+        raise ValueError("--phases repeats a pair")
+    return pairs
+
+
+def phase_summary(rounds):
+    """The phases met, whether base and head had the same ones in every triplet, and the D change at each phase."""
+    met = {}
+    for triplet in rounds:
+        met.setdefault(tuple(tuple(r["phase"]) for r in triplet), []).append([r["D"] for r in triplet])
+    rows = []
+    for key, samples in met.items():
+        result = speed_result(samples)
+        rows.append({"base": list(key[0]), "head": list(key[1]), "change": result["change"], "aa": result["aa"]})
+    return {"same": all(len(set(key)) == 1 for key in met), "met": rows}
+
+
+def measure_round(process, input_bytes, phase=None):
+    process.stdin.write("round\n" if phase is None else f"round {phase[0]} {phase[1]}\n")
     process.stdin.flush()
     response = process.stdout.readline().split()
-    if len(response) != 3:
+    if len(response) != 6:
         raise RuntimeError("benchmark worker returned no timing record")
     stored, d_ns = int(response[0]), float(response[2])
     c_ns = None if response[1] == "-" else float(response[1])
     if stored <= 0 or not all(math.isfinite(t) and t > 0 for t in (c_ns, d_ns) if t is not None):
         raise RuntimeError("invalid benchmark worker timing")
-    return {"stored": stored, "c_ns": c_ns, "d_ns": d_ns,
+    phases = [int(value) for value in response[3:]]
+    if phase is not None and phases[:2] != list(phase):
+        raise RuntimeError("the benchmark worker did not use the requested phases")
+    return {"stored": stored, "c_ns": c_ns, "d_ns": d_ns, "phase": phases,
             "C": None if c_ns is None else input_bytes * 1000 / c_ns, "D": input_bytes * 1000 / d_ns}
 
 
@@ -265,11 +297,12 @@ def measure(args):
     rounds = []
     with driver(args.base, raw, base_path, level) as base, driver(head_binary, raw, head_path, head_level, delay) as head:
         for index in range(ROUNDS):
-            values = [measure_round(p, size) for p in (base, head, base)]
-            if index % 2:
-                values[0], values[2] = values[2], values[0]
-            rounds.append(values)
-            print(f"Round {index + 1}: {values}", flush=True)
+            for phase in args.phases:
+                values = [measure_round(p, size, phase) for p in (base, head, base)]
+                if index % 2:
+                    values[0], values[2] = values[2], values[0]
+                rounds.append(values)
+                print(f"Round {index + 1}: {values}", flush=True)
     check_profile(base_path, level)
     check_profile(head_path, head_level)
     archive_sizes = [path.stat().st_size for path in (base_path, head_path)]
@@ -301,7 +334,7 @@ def measure(args):
                "worker_sha256": worker_digests, "archive_sizes": archive_sizes,
                "archive_sha256": digests, "archive_state": archive_state, "archive_reason": archive_reason,
                "released_decoder": {"tag": args.release_tag, "commit": args.release_sha} if release_checked else None,
-               "speed": speed, "rounds": rounds, "would_fail": failed}
+               "speed": speed, "phases": phase_summary(rounds), "rounds": rounds, "would_fail": failed}
     args.output.write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(render([receipt]), end="")
     if case == "identical":
@@ -337,6 +370,13 @@ def render(rows):
                       f"{d['base_mb_s']:,.1f} → {d['head_mb_s']:,.1f} ({d['change']:+.2%})",
                       f"{d['aa']:.2%} / {d['limit']:.2%}", d_state))
         lines.append("| " + " | ".join(cells) + " |")
+    placed = [row for row in sorted(rows, key=lambda row: row["level"]) if row.get("phases")]
+    if placed:
+        lines += ["", "Decode buffers, bytes past a 4096-byte boundary (input, output, input - output) and the D change there:", ""]
+    for row in placed:
+        met = "; ".join(f"{tuple(m['base'])}" + ("" if m["base"] == m["head"] else f" → {tuple(m['head'])}") + f" {m['change']:+.2%}"
+                        for m in row["phases"]["met"])
+        lines.append(f"- level {row['level']}: {'base and PR alike' if row['phases']['same'] else 'BASE AND PR DIFFER'}: {met}")
     return "\n".join(lines) + "\n"
 
 
@@ -373,6 +413,7 @@ def main():
     run.add_argument("--control", choices=CONTROLS)
     run.add_argument("--declared", default="")
     run.add_argument("--declared-speed", default="")
+    run.add_argument("--phases", type=parse_phases, default=[None], metavar="malloc|IN:OUT[,...]")
     run.add_argument("--release-decoder", type=Path)
     run.add_argument("--release-tag")
     run.add_argument("--release-sha")
