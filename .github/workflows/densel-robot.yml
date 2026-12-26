@@ -1,15 +1,21 @@
-# ACEAPEX-MAIN-GUARD-1, a test on a temporary branch: may GITHUB_TOKEN start the ClusterFuzzLite batch on dev, and does it build dev's commit?
+# ACEAPEX-CROWN27-1: level 27's encoder variants on the runners' processors (looking for EPYC 9V45). The research bench only, no TurboBench.
 name: densel-robot
 on: push
-permissions: {}
+permissions: {contents: read}
 jobs:
-  start:
+  quick:
+    strategy: {fail-fast: false, matrix: {n: [1, 2, 3, 4, 5, 6, 7, 8]}}
     runs-on: ubuntu-24.04
-    permissions:
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 40
     steps:
-    - name: ClusterFuzzLite batch on dev
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with: {path: d}
+    - name: bench
       run: |
-        gh workflow run cflite_batch.yml --repo "$GITHUB_REPOSITORY" --ref dev && echo "dispatch accepted"
+        lscpu | grep "Model name"; cat /sys/kernel/mm/transparent_hugepage/enabled; g++ --version | head -1
+        curl -sSL --retry 3 https://github.com/DataCompression/corpus-collection/raw/main/Silesia-Corpus/silesia.tar.gz | gunzip -c > silesia.tar; echo "a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2  silesia.tar" | sha256sum -c -
+        git clone -q --depth 1 -b v2.13.0 https://github.com/yasha1971-coder/aceapex.git ax 2>/dev/null
+        gcc -O3 -march=haswell -Iax/third_party/libsais/include -c -o sais.o ax/third_party/libsais/src/libsais.c
+        b() { local o=$1 h=$2; shift 2; g++ -std=c++17 -O3 -march=haswell -w -DENC="\"$h\"" "$@" -Id/c27 -Iax/src -Iax/src/dense -Iax/third_party/libsais/include -DXXH_INLINE_ALL -o $o d/c27/cb.cpp sais.o; }
+        P="-DP_LPT=32 -DP_HPF=8"; b base e0.h; b a0 e2.h $P -DP_DOM=0; b a0t40 e2.h $P -DP_DOM=0 -DP_TP=40; b a40 e2.h $P -DP_DOM=40; b a40t40 e2.h $P -DP_DOM=40 -DP_TP=40; b a64 e2.h $P -DP_DOM=64
+        for r in 1 2; do echo "plain base $(taskset -c 1 ./base 1 9 silesia.tar)"; for x in base a0 a0t40 a40 a40t40 a64; do echo "huge $x $(GLIBC_TUNABLES=glibc.malloc.hugetlb=1 taskset -c 1 ./$x 1 9 silesia.tar)"; done; done
