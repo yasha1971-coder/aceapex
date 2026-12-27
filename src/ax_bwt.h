@@ -9,6 +9,7 @@
 // Every check of the header, the table and a frame's buffers comes before the allocation it guards; no exception of the block
 // codec leaves this file (std::bad_alloc -> -3, anything else -> -2).
 #pragma once
+#define AX_BWT22_FAST_DEFAULT 1   // L22-FASTCDF-1 robot working branch only: level 22 = the fast mode (not for merging)
 #include <algorithm>
 #include <array>
 #include <atomic>
