@@ -1,0 +1,13 @@
+# POST214-1 item 2 (RT-RACE-1): which process outlives the watchdog of run_template.sh; the script before and after the fix. Temporary branch.
+name: rt-race-probe
+on: push
+permissions: {contents: read}
+jobs:
+  race:
+    strategy: {fail-fast: false, matrix: {os: [macos-15, ubuntu-24.04], script: [old, new]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with: {persist-credentials: false}
+    - run: bash --version | head -1; uname -a; bash race.sh "$PWD/${{ matrix.script }}/run_template.sh" 600 12
