@@ -7,9 +7,9 @@ extern "C" {
 #endif
 
 #define ACEAPEX_VERSION_MAJOR 2
-#define ACEAPEX_VERSION_MINOR 13
+#define ACEAPEX_VERSION_MINOR 14
 #define ACEAPEX_VERSION_PATCH 0
-#define ACEAPEX_VERSION_STRING "2.13.0"
+#define ACEAPEX_VERSION_STRING "2.14.0"
 
 /* One-shot compression */
 int64_t aceapex_compress(

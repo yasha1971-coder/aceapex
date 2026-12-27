@@ -4,10 +4,14 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased
+## v2.14.0 — 2026-12-27
 
-- Level 27 compresses faster, the same archive bytes: the big arrays of a frame are asked for on 2 MiB pages (Linux), the next hash candidates
-  are prefetched, and a branch the processor could not predict is gone (CROWN27-2, variant A).
+Level 27 compresses faster. No archive byte of any level changes against 2.13.0, and no decoder changes.
+- **Level 27: the same archive bytes, faster compression** (CROWN27-2, variant A). The big arrays of a frame are
+  asked for on 2 MiB pages (Linux; a hint the kernel may refuse), the next hash candidates are prefetched, and a branch the processor could
+  not predict is gone. The other levels do not use this code.
+- `NOTICE`, `THIRD_PARTY_LICENSES`: libsais also serves the encoders of levels 10 and 27, not only the BWT profile.
+- `main` is the default branch and the last release; the check "main is release" compares its tree with the tag every day (MAIN-GUARD-1).
 
 ## v2.13.0 — 2026-12-24
 
