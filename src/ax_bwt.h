@@ -9,6 +9,7 @@
 // Every check of the header, the table and a frame's buffers comes before the allocation it guards; no exception of the block
 // codec leaves this file (std::bad_alloc -> -3, anything else -> -2).
 #pragma once
+#define AX_BWT22_FAST_DEFAULT 1   // L22-CSPEED-1 robot working branch only: level 22 = the fast mode (not for merging)
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -205,7 +206,7 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
 #else
     try {
         const crown2h23::Bytes in(src, src + n); crown2h23::Bytes best; uint64_t best_need = 0; std::string err;
-        // L22-CSPEED-1 part 2 (experimental, not a product mode): ACEAPEX_BWT22_FAST=1 (or a build with AX_BWT22_FAST_DEFAULT) codes one
+        // L22-CSPEED-1 part 2 (experimental, not a product mode). ROBOT WORKING BRANCH: fast is the default here (TurboBench calls level 22): ACEAPEX_BWT22_FAST=1 (or a build with AX_BWT22_FAST_DEFAULT) codes one
         // filter and one coder - E8/E9 where the block takes it, else none; QF - with no CLD2 and no probe. The same frames every reader
         // of version 5 / 7 reads (FORMAT_BWT 6.6); chosen on the 38 seen tars (xqbpb l22cspeed1/data38/fastrule.txt).
 #ifdef AX_BWT22_FAST_DEFAULT
