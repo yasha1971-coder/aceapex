@@ -4,10 +4,18 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
-## Unreleased
+## v2.14.0 — 2026-12-27
 
-- Level 27 compresses faster, the same archive bytes: the big arrays of a frame are asked for on 2 MiB pages (Linux), the next hash candidates
-  are prefetched, and a branch the processor could not predict is gone (CROWN27-2, variant A).
+Level 27 compresses faster. No archive byte of any level changes against 2.13.0, and no decoder changes.
+- **Level 27: the same archive bytes, faster compression** (CROWN27-2, variant A). The big arrays of a frame are
+  asked for on 2 MiB pages (Linux; a hint the kernel may refuse), the next hash candidates are prefetched, and a branch the processor could
+  not predict is gone. silesia.tar, AMD EPYC 4344P, 1 thread, the whole command: 18.2 -> 20.2 MB/s, +11.0 % (median of 9; a second copy of 2.13.0
+  moved by 0.03 %). Peak memory is the same.
+- **Price: level 1 decompresses about 1 % slower on the same machine, though its code is unchanged**: -1.09 % over 8 copies of each binary and 40
+  rounds, noise 0.00 %; a first series of 9 rounds showed -2.63 %. The same build without the level 27 change shows no loss.
+  Levels 12, 22, 26 and 27: -0.3 to +0.8 %. The remaining levels were compared by bytes only.
+- `NOTICE`, `THIRD_PARTY_LICENSES`: libsais also serves the encoders of levels 10 and 27, not only the BWT profile.
+- `main` is the default branch and the last release; the check "main is release" compares its tree with the tag every day (MAIN-GUARD-1).
 
 ## v2.13.0 — 2026-12-24
 

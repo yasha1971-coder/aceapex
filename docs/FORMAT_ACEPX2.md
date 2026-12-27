@@ -321,7 +321,7 @@ block digests: [FORMAT_FAST.md](FORMAT_FAST.md) §7 (written by level 26; read b
 library refuses it). Version 9 (ACEAPEX 2.13.0) is the DENSE profile: [FORMAT_DENSE.md](FORMAT_DENSE.md) (written by level 27; read by the
 C++ library with `AX_BWT`; refused elsewhere). A future
 incompatible change increments `version`; readers MUST reject versions
-they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; 2.12 reads 2 to 8; 2.13 reads 2 to 9). Flag bits in stream words are reserved: unknown set bits are an
+they do not implement (the 2.4.0 … 2.6.x readers reject anything but 2 and 3; 2.7.0 reads 2, 3 and 4; 2.8.0 … 2.10.0 read 2, 3, 4 and 5; 2.11 reads 2 to 6; 2.12 reads 2 to 8; 2.13 and 2.14 read 2 to 9). Flag bits in stream words are reserved: unknown set bits are an
 error, not a hint. Compatibility rule: a release of the C++ library (built with `AX_BWT`) reads every version earlier releases
 wrote; the other decoders read the versions of their column in 6.1 and refuse the rest. A writer writes only the version it declares.
 
@@ -344,7 +344,7 @@ Numbers of the field `version`:
 Numbers of the field `profile` (offset 36; not in version 2, where a stream size stands there): 1 FAST, 2 CM, 3 BWT, 4 FASTQ, 5 FAST with absolute sources, 6 DENSE; 7 is the
 next free.
 
-### 6.1 Which decoder reads which version (2.13.0)
+### 6.1 Which decoder reads which version (2.14.0)
 
 Each version of the format has a list of the decoders of this project that read it. Inside the list every decoder gives
 the same bytes as the C++ library; outside it a decoder refuses the archive with an error code before decoding anything,

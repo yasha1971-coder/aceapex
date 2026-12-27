@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release (2.13.x). Older releases get no fixes; upgrade.
+Only the latest release (2.14.x). Older releases get no fixes; upgrade.
 
 ## Reporting
 

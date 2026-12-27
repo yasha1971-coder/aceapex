@@ -35,7 +35,7 @@ SRCS = src/aceapex_api.cpp
 OBJS := $(SRCS:.cpp=.o)
 
 # BWT profile (2.8.0, docs/FORMAT_BWT.md): the block codec src/bwt (separate units) and libsais (third_party, Apache-2.0).
-# AX_BWT=0 builds the library without it (-DAX_NO_BWT: levels 22 and 10 and header version 5 refused). A build of
+# AX_BWT=0 builds the library without it (-DAX_NO_BWT: levels 10, 22 and 27 and header versions 5, 7 and 9 refused). A build of
 # src/aceapex_api.cpp alone with -Isrc (TurboBench) compiles the codec into that unit (src/ax_bwt_cfg.h, AX_BWT_EMBED).
 AX_BWT ?= 1
 ifneq ($(AX_BWT),1)
