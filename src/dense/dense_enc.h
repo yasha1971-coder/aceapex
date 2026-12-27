@@ -3,7 +3,7 @@
 // encoder; level 22's block method 2 keeps it, and with it its bytes. Own code.
 //   candidates  the two suffix-order neighbours of a position (libsais; PSV / NSV in one stack pass) and a 2-way hash table of 4-byte keys
 //   parse       dynamic programming over 64 KiB segments, 8 (AVX2) or 4 lengths at a time. Prices are 1/16 bits after Huffman: literals by value, offset
-//               bytes by class, commands by their own frequency in the blocks before
+//               bytes by class, commands by their own frequency in the blocks before. A position is searched only if it can still win (DOM; CROWN27-1)
 //   cover       a match and the literals before it are written with the cheapest sequence of table commands, from a table rebuilt per E block
 //   E blocks    512 KiB of output; a stream that Huffman would shorten by less than 140/1024 is stored raw - the decoder copies it
 // Integer arithmetic only: the same bytes on every host and compiler (claim head_dense_fixtures).
@@ -12,11 +12,32 @@
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
+#if defined(__linux__)
+#include <stdlib.h>
+#include <sys/mman.h>
+#endif
 
 namespace axde {
 using namespace axdl;
-constexpr uint32_t LM = 32, MM = 1024, TM = 128, SEG = 1u << 16, HB1 = 17, WAYS = 2, NICE = 96, EB = 512u << 10, RAWT = 140;
-constexpr int32_t LB = 90, TP = 24;   // a literal's price inside a cover (5.6 bits); what a command costs beyond its bits (it costs the decoder time)
+constexpr uint32_t LM = 32, MM = 1024, TM = 128, SEG = 1u << 16, HB1 = 17, WAYS = 2, NICE = 96, EB = 512u << 10, RAWT = 140, AHEAD = 8;
+constexpr int32_t LB = 90, TP = 24, DOM = 64;   // a literal's price inside a cover (5.6 bits); what a command costs beyond its bits (it costs the decoder time); see search_parse
+
+// The arrays of a 16 MiB frame are read in suffix order, that is, at random: on 4 KiB pages most reads miss the TLB. From 4 MiB on they are asked for
+// on 2 MiB pages (Linux; a hint, the kernel may refuse it). Nothing written depends on it.
+template <class T> struct BigAlloc { typedef T value_type; static constexpr size_t PG = (size_t)2 << 20, MIN = (size_t)4 << 20;
+    BigAlloc() = default; template <class U> BigAlloc(const BigAlloc<U>&) {}
+    T* allocate(size_t n) { if (n > SIZE_MAX / 2 / sizeof(T)) throw std::bad_alloc();
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+        if (n * sizeof(T) >= MIN) { const size_t r = (n * sizeof(T) + PG - 1) & ~(PG - 1); void* q = nullptr; if (posix_memalign(&q, PG, r) != 0) throw std::bad_alloc(); (void)madvise(q, r, MADV_HUGEPAGE); return (T*)q; }
+#endif
+        return (T*)::operator new(n * sizeof(T)); }
+    void deallocate(T* q, size_t n) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+        if (n * sizeof(T) >= MIN) { free(q); return; }
+#endif
+        (void)n; ::operator delete(q); }
+    template <class U> bool operator==(const BigAlloc<U>&) const { return true; } template <class U> bool operator!=(const BigAlloc<U>&) const { return false; } };
+typedef std::vector<int32_t, BigAlloc<int32_t>> Big32; typedef std::vector<uint8_t, BigAlloc<uint8_t>> Big8;
 
 // 16 * log2(b / a), rounded, for 1 <= a <= b
 inline int32_t bits16(uint32_t a, uint32_t b) { return (int32_t)((log2q(b) - log2q(a) + (1u << 27)) >> 28); }
@@ -61,7 +82,7 @@ inline uint32_t mlen2(const uint8_t* a, const uint8_t* b, uint32_t lim) { uint32
     return l; }
 // the suffix array of b in sa; nb[2p], nb[2p + 1] = the nearest earlier positions before and after p in suffix order (-1: none). The stack lies
 // in sa's part that is already read.
-inline bool neighbours(const uint8_t* b, uint32_t n, std::vector<int32_t>& sav, std::vector<int32_t>& nbv) {
+inline bool neighbours(const uint8_t* b, uint32_t n, Big32& sav, Big32& nbv) {
     sav.resize(n); nbv.resize((size_t)n * 2 + 64); int32_t* const A = nbv.data(); int32_t* const S = sav.data(); for (uint32_t i = 0; i < 64; i++) A[(size_t)n * 2 + i] = 0;
     if (n < 2) { for (uint32_t i = 0; i < 2 * n; i++) A[i] = -1; return true; }
     if (libsais(b, S, (int32_t)n, 0, nullptr) != 0) return false;
@@ -71,29 +92,6 @@ inline bool neighbours(const uint8_t* b, uint32_t n, std::vector<int32_t>& sav, 
         A[2 * (size_t)x] = h >= 0 ? S[h] : -1; S[++h] = x; }
     for (; h >= 0; --h) A[2 * (size_t)S[h] + 1] = -1;
     return true; }
-// a segment's candidates: for every position the longest match (>= 4) of each distance class - S, N, F - at distances >= 33
-struct Cand { uint16_t len[3][SEG]; uint32_t dist[3][SEG]; };
-__attribute__((noinline)) inline void find_seg(const uint8_t* const base, const int32_t* const nb, uint32_t* const T, uint32_t c0, uint32_t m, Cand& o) {
-    const uint8_t* const B = base + c0; const int32_t* const A = nb + 2 * (size_t)c0; const uint64_t K = 0x9E3779B185EBCA87ull << 32; uint32_t i = 0, dp[2] = {0, 0}, lp[2] = {0, 0};   // dp, lp: the last position's distance and length per neighbour
-    while (i < m) { const uint32_t p = c0 + i, cap = std::min<uint32_t>(MM, m - i); const uint8_t* const P = B + i; uint32_t* const r = T + (size_t)WAYS * ((ld64(P) * K) >> (64 - HB1));
-        uint32_t L[3] = {0, 0, 0}, D[3] = {0, 0, 0};
-        auto lift = [](uint32_t d) { return d * ((MIND + d - 1) / d); };   // d < 33: its first multiple >= 33
-        auto cmp = [&](uint32_t d) __attribute__((always_inline)) { const uint8_t* const s = P - d; uint32_t l = vlen(P, s); if (__builtin_expect(l == VL, 0) && cap > VL) l += mlen2(P + VL, s + VL, cap - VL); return l; };
-        auto put = [&](uint32_t l, uint32_t d) __attribute__((always_inline)) { const uint32_t k = (uint32_t)(d > MIND + 255) + (uint32_t)(d > MIND + 65535), ol = L[k], od = D[k]; l = std::min(l, cap); const bool g = (l > ol) & (l >= 4); L[k] = g ? l : ol; D[k] = g ? d : od; };
-        for (uint32_t x = 0; x < WAYS; x++) if (r[x] != 0xFFFFFFFFu) { uint32_t d = p - r[x]; if (__builtin_expect(d < MIND, 0)) { if (!d) continue; d = lift(d); if (d > p) continue; } put(cmp(d), d); }
-        __builtin_prefetch(base + (A[2 * (size_t)i + 48] & (int32_t)(FRAME_MAX - 1))); __builtin_prefetch(base + (A[2 * (size_t)i + 49] & (int32_t)(FRAME_MAX - 1)));
-        for (uint32_t x = 0; x < 2; x++) { const int32_t c = A[2 * (size_t)i + x]; if (c < 0) { lp[x] = 0; continue; } uint32_t d = p - (uint32_t)c, l;
-            if (d == dp[x] && lp[x] > 1) l = lp[x] - 1;   // the match of the position before, one shorter: nothing to read
-            else { dp[x] = d; const uint32_t raw = d; if (__builtin_expect(d < MIND, 0)) { d = lift(d); if (d > p) { lp[x] = 0; continue; } } l = cmp(d); if (l >= cap || raw != d) { lp[x] = 0; put(l, d); continue; } }
-            lp[x] = l; put(l, d); }
-        for (uint32_t x = WAYS; --x > 0;) r[x] = r[x - 1];
-        r[0] = p;
-        for (int k = 0; k < 3; k++) { o.len[k][i] = (uint16_t)L[k]; o.dist[k][i] = D[k]; }
-        i++; const uint32_t bm = std::max(L[0], std::max(L[1], L[2]));
-        if (__builtin_expect(bm >= NICE, 0)) {            // a long match is taken: its positions enter the table and are not searched
-            for (const uint32_t e = std::min(m, i + bm - 1); i < e; i++) { uint32_t* const q = T + (size_t)WAYS * ((ld64(B + i) * K) >> (64 - HB1)); for (uint32_t x = WAYS; --x > 0;) q[x] = q[x - 1]; q[0] = c0 + i; for (int k = 0; k < 3; k++) o.len[k][i] = 0; }
-            lp[0] = lp[1] = 0; } } }
-
 // The parse is compiled twice where the build is a baseline x86-64 one (the release package): without AVX2 GCC turns the 8-lane relaxation
 // into scalar code, five times slower. The same integers, the same choices, the same bytes. The condition is ax_fast.h's AXF_CLONES.
 #if defined(__x86_64__) && defined(__linux__) && defined(__GLIBC__) && ((defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 6) || (defined(__clang__) && __clang_major__ >= 14)) && !defined(AXF_NO_CLONES)
@@ -101,7 +99,10 @@ __attribute__((noinline)) inline void find_seg(const uint8_t* const base, const 
 #else
 #define AXDE_CLONES __attribute__((noinline))   // (clang refuses noinline beside target_clones; a cloned function is not inlined anyway)
 #endif
-// ---- parse. Node i: C cost, R the repeat distance there (after a match: its distance), I = length | kind << 16 | literal run << 20 ----
+// ---- search and parse. Node i: C cost, R the repeat distance there (after a match: its distance), I = length | kind << 16 | literal run << 20 ----
+// Candidates of a position: the longest match (>= 4) of each distance class - S, N, F - at distances >= 33. A node is not searched when a node
+// further on is already reached at most DOM / 16 bits dearer: whatever starts here can start there, shorter, for about the same price. (Without that
+// test, DOM = -infinity, the bytes are those of 2.13.0.) Positions inside a match of NICE bytes or more are not searched either.
 // LANES: lengths relaxed at a time - the width the target compares in one instruction (8 = AVX2, 4 = NEON; a wider vector is split into scalars)
 #if !defined(AXDE_LANES) && defined(__aarch64__)
 #define AXDE_LANES 4
@@ -112,20 +113,42 @@ constexpr uint32_t LANES = AXDE_LANES;
 typedef int32_t vni __attribute__((vector_size(4 * AXDE_LANES))); typedef int16_t vns __attribute__((vector_size(2 * AXDE_LANES)));
 struct Prices { int32_t lc[256], ob[5], hi2[256], tk[256], tb, lr[64]; };
 struct Nodes { int32_t C[SEG + 16]; uint32_t R[SEG + 16], I[SEG + 16]; };
-AXDE_CLONES static void parse_seg(const uint8_t* const B, const Cover& cv, const Prices& q, const uint8_t* const NT, uint32_t c0, uint32_t m, const Cand& cd, Nodes& nd) {
-    int32_t* const C = nd.C; uint32_t* const R = nd.R; uint32_t* const I = nd.I;
-    for (uint32_t i = 0; i < m; i++) { const int32_t c = C[i]; const uint32_t u = I[i] >> 20, r = R[i], p = c0 + i;
-        { const uint32_t u2 = u + (u < 63); const int32_t v = c + q.lc[B[p]] + q.lr[u2] - q.lr[u]; if (v < C[i + 1]) { C[i + 1] = v; R[i + 1] = r; I[i + 1] = 1 | (uint32_t)KL << 16 | u2 << 20; } }
-        const uint32_t row = std::min(u, LM) * TM; const int32_t cb = c - q.lr[u];   // the literal run's estimate gives way to the exact price of its commands
-        auto one = [&](uint32_t L, int32_t v, uint32_t k, uint32_t d) { if (v < C[i + L]) { C[i + L] = v; R[i + L] = d; I[i + L] = L | k << 16; } };
-        auto many = [&](uint32_t lo, uint32_t M, int32_t o, const int16_t* y, uint32_t k, uint32_t d) __attribute__((always_inline)) {   // lengths lo..M (<= 96), the last group by its mask
+AXDE_CLONES static void search_parse(const uint8_t* const base, const int32_t* const nb, uint32_t* const T, const Cover& cv, const Prices& q, const uint8_t* const NT, uint32_t c0, uint32_t m, Nodes& nd) {
+    int32_t* const C = nd.C; uint32_t* const R = nd.R; uint32_t* const I = nd.I; const uint8_t* const B = base + c0; const int32_t* const A = nb + 2 * (size_t)c0; const uint64_t K = 0x9E3779B185EBCA87ull << 32;
+    uint32_t dp[2] = {0, 0}, lp[2] = {0, 0}, ns = 0, bj = 0; int32_t bc = 0;   // dp, lp: the distance and length of a neighbour one position before; ns: no search below it (inside a long match); bj, bc: the cheapest node ahead
+    for (uint32_t i = 0; i < m; i++) { const int32_t c = C[i]; const uint32_t u = I[i] >> 20, r = R[i], p = c0 + i, cap = std::min<uint32_t>(MM, m - i); const uint8_t* const P = B + i;
+        { const uint32_t u2 = u + (u < 63); const int32_t v = c + q.lc[*P] + q.lr[u2] - q.lr[u]; if (v < C[i + 1]) { C[i + 1] = v; R[i + 1] = r; I[i + 1] = 1 | (uint32_t)KL << 16 | u2 << 20; } }
+        uint32_t* const h = T + (size_t)WAYS * ((ld64(P) * K) >> (64 - HB1));
+        __builtin_prefetch(base + (A[2 * (size_t)i + 48] & (int32_t)(FRAME_MAX - 1))); __builtin_prefetch(base + (A[2 * (size_t)i + 49] & (int32_t)(FRAME_MAX - 1)));
+        { const uint32_t y = T[(size_t)WAYS * ((ld64(P + AHEAD) * K) >> (64 - HB1))]; __builtin_prefetch(base + (y & (FRAME_MAX - 1))); }
+        if (bj > i && c + DOM >= bc) {
+            for (uint32_t x = WAYS; --x > 0;) h[x] = h[x - 1];
+            h[0] = p; lp[0] = lp[1] = 0; continue; }
+        const uint32_t row = std::min(u, LM) * TM; const int32_t cb = c - q.lr[u];
+        auto ahead = [&](uint32_t j) __attribute__((always_inline)) { if (bj <= i || C[j] <= bc) { bc = C[j]; bj = j; } };
+        auto one = [&](uint32_t L, int32_t v, uint32_t k, uint32_t d) { if (v < C[i + L]) { C[i + L] = v; R[i + L] = d; I[i + L] = L | k << 16; } ahead(i + L); };
+        auto many = [&](uint32_t lo, uint32_t M, int32_t o, const int16_t* y, uint32_t k, uint32_t d) __attribute__((always_inline)) {
             vni seq; for (uint32_t x = 0; x < LANES; x++) seq[x] = (int32_t)x;
             const vni vd = seq * 0 + (int32_t)d;
             for (uint32_t L = lo; L <= M; L += LANES) { vns y0; memcpy(&y0, y + L, sizeof y0); vni cc, rr, ii; memcpy(&cc, C + i + L, sizeof cc); const vni v = __builtin_convertvector(y0, vni) + o, Ls = seq + (int32_t)L, g = (v < cc) & (Ls <= (int32_t)M);
-                memcpy(&rr, R + i + L, sizeof rr); memcpy(&ii, I + i + L, sizeof ii); cc = (cc & ~g) | (v & g); rr = (rr & ~g) | (vd & g); ii = (ii & ~g) | ((Ls | (int32_t)(k << 16)) & g); memcpy(C + i + L, &cc, sizeof cc); memcpy(R + i + L, &rr, sizeof rr); memcpy(I + i + L, &ii, sizeof ii); } };
-        if (r && u && r <= p && B[p] == B[p - r] && B[p + 1] == B[p + 1 - r]) { const uint32_t M = mlen2(B + p, B + p - r, std::min<uint32_t>(MM, m - i)); if (M > NICE) one(M, cb + q.tb * NT[M], KR, r); else if (M >= 2) many(2, M, cb, cv.tc[KR].data() + row, KR, r); }
-        uint32_t lo = 4; for (uint32_t k = 0; k < 3; k++) { const uint32_t M = cd.len[k][i]; if (M < lo) continue; const uint32_t d = cd.dist[k][i]; const int32_t o = cb + q.ob[KS + k] + (k == 2 ? q.hi2[(uint8_t)((d - MIND) >> 16)] : 0);
-            if (M >= NICE) one(M, o + q.tb * NT[M], KS + k, d); else many(lo, M, o, cv.tc[KS + k].data() + row, KS + k, d); lo = M + 1; } } }
+                memcpy(&rr, R + i + L, sizeof rr); memcpy(&ii, I + i + L, sizeof ii); cc = (cc & ~g) | (v & g); rr = (rr & ~g) | (vd & g); ii = (ii & ~g) | ((Ls | (int32_t)(k << 16)) & g); memcpy(C + i + L, &cc, sizeof cc); memcpy(R + i + L, &rr, sizeof rr); memcpy(I + i + L, &ii, sizeof ii); }
+            ahead(i + M); };
+        if (r && u && r <= p && *P == P[-(ptrdiff_t)r] && P[1] == P[1 - (ptrdiff_t)r]) { const uint32_t M = mlen2(P, P - r, cap); if (M > NICE) one(M, cb + q.tb * NT[M], KR, r); else if (M >= 2) many(2, M, cb, cv.tc[KR].data() + row, KR, r); }
+        if (i < ns) { for (uint32_t x = WAYS; --x > 0;) h[x] = h[x - 1]; h[0] = p; continue; }
+        uint32_t L[3] = {0, 0, 0}, D[3] = {0, 0, 0};
+        auto lift = [](uint32_t d) { return d * ((MIND + d - 1) / d); };
+        auto cmp = [&](uint32_t d) __attribute__((always_inline)) { const uint8_t* const s = P - d; uint32_t l = vlen(P, s); if (__builtin_expect(l == VL, 0) && cap > VL) l += mlen2(P + VL, s + VL, cap - VL); return l; };
+        auto put = [&](uint32_t l, uint32_t d) __attribute__((always_inline)) { const uint32_t k = (uint32_t)(d > MIND + 255) + (uint32_t)(d > MIND + 65535), ol = L[k], od = D[k]; l = std::min(l, cap); const bool g = (l > ol) & (l >= 4); L[k] = g ? l : ol; D[k] = g ? d : od; };
+        for (uint32_t x = 0; x < WAYS; x++) if (h[x] != 0xFFFFFFFFu) { uint32_t d = p - h[x]; if (__builtin_expect(d < MIND, 0)) { if (!d) continue; d = lift(d); if (d > p) continue; } put(cmp(d), d); }
+        for (uint32_t x = 0; x < 2; x++) { const int32_t a = A[2 * (size_t)i + x]; if (a < 0) { lp[x] = 0; continue; } uint32_t d = p - (uint32_t)a, l;
+            if (lp[x] > 32 && d == dp[x]) l = lp[x] - 1;   // one shorter than a position before: nothing to read (a compare of 32 bytes is cheaper than a wrong guess)
+            else { dp[x] = d; const uint32_t raw = d; if (__builtin_expect(d < MIND, 0)) { d = lift(d); if (d > p) { lp[x] = 0; continue; } } l = cmp(d); if (l >= cap || raw != d) { lp[x] = 0; put(l, d); continue; } }
+            lp[x] = l; put(l, d); }
+        for (uint32_t x = WAYS; --x > 0;) h[x] = h[x - 1];
+        h[0] = p;
+        uint32_t lo = 4; for (uint32_t k = 0; k < 3; k++) { const uint32_t M = L[k]; if (M < lo) continue; const uint32_t d = D[k]; const int32_t o = cb + q.ob[KS + k] + (k == 2 ? q.hi2[(uint8_t)((d - MIND) >> 16)] : 0);
+            if (M >= NICE) one(M, o + q.tb * NT[M], KS + k, d); else many(lo, M, o, cv.tc[KS + k].data() + row, KS + k, d); lo = M + 1; }
+        const uint32_t bm = std::max(L[0], std::max(L[1], L[2])); if (__builtin_expect(bm >= NICE, 0)) { ns = i + bm; lp[0] = lp[1] = 0; } } }
 
 // ---- streams ----
 // the bytes of axdl::huff_enc, written with whole-word stores; raw when Huffman saves less than RAWT / 1024
@@ -149,7 +172,7 @@ inline void put_stream2(std::vector<uint8_t>& o, const std::vector<uint8_t>& sv)
     o[base] = m; o[base + 1] = (uint8_t)sz; o[base + 2] = (uint8_t)(sz >> 8); o[base + 3] = (uint8_t)(sz >> 16); o.resize(base + 4 + sz); }
 
 // what one encoding thread keeps over the frames it writes: about 210 MiB for frames of 16 MiB
-struct Work { std::vector<int32_t> sa, nb; std::vector<uint32_t> tab; Cand cand; Nodes nodes; Cover cov, cov0; Prices p0; uint8_t nt[MM + 1]; bool ready = false; };
+struct Work { Big32 sa, nb; Big8 in; std::vector<uint32_t> tab; Nodes nodes; Cover cov, cov0; Prices p0; uint8_t nt[MM + 1]; bool ready = false; };
 inline void prepare(Work& w) {
     if (w.ready) return;
     for (int k = 0; k < 5; k++) { w.cov0.first[k].assign((size_t)(LM + 1) * (MM + 1), 0); w.cov0.aft[k].assign(MM + 1, 0); w.cov0.more[k].assign(MM + 1, 0); w.cov0.tc[k].assign((size_t)(LM + 1) * TM + 16, 30000); }
@@ -162,7 +185,7 @@ inline void prepare(Work& w) {
 // one frame of n <= 16 MiB bytes -> out. need: the largest E block's decoder scratch. dig: FORMAT_DENSE 2.1 - the XXH3-64 of the list of the
 // E blocks' XXH3-64 (their output before the inverse filters) and the filter bytes. false: libsais failed
 template <class H> inline bool encode_frame(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out, uint64_t& need, uint64_t& dig, Work& w, H xxh) {
-    prepare(w); Cover& cv = w.cov; cv = w.cov0; Prices q = w.p0; std::vector<uint8_t> b(src, src + n), fl, hl;
+    prepare(w); Cover& cv = w.cov; cv = w.cov0; Prices q = w.p0; std::vector<uint8_t> fl, hl; Big8& b = w.in; b.assign(src, src + n);
     for (uint32_t o = 0; o < n || (n == 0 && o == 0); o += CHUNK) { const uint32_t k = std::min(n - o, CHUNK); const uint8_t f = n ? probe(b.data() + o, k) : 0; fl.push_back(f);
         if (f == 1) e8_fwd(b.data() + o, k); else if (f >= 2) d_fwd(b.data() + o, k, f - 1u);
         if (n == 0) break; }
@@ -192,10 +215,9 @@ template <class H> inline bool encode_frame(const uint8_t* src, uint32_t n, std:
         anc += (uint32_t)t.lit + t.len; blk += (uint32_t)t.lit + t.len; if (blk >= EB) flush(0); };
     struct Step { uint32_t p, d; uint16_t l; uint8_t k; }; std::vector<Step> path;
     for (uint32_t c0 = 0; c0 < lim; c0 += SEG) { const uint32_t m = std::min(SEG, lim - c0);
-        find_seg(B, w.nb.data(), w.tab.data(), c0, m, w.cand);
         q.lr[0] = 0; for (int32_t x = 1; x < 64; x++) q.lr[x] = x <= 3 ? 10 * x : x < 8 ? 60 : q.tb;
         Nodes& nd = w.nodes; std::fill(nd.C, nd.C + m + 1, INT32_MAX / 2); nd.C[0] = 0; nd.R[0] = rep; nd.I[0] = std::min(63u, c0 - anc) << 20;
-        parse_seg(B, cv, q, w.nt, c0, m, w.cand, nd);
+        search_parse(B, w.nb.data(), w.tab.data(), cv, q, w.nt, c0, m, nd);
         path.clear(); for (uint32_t i = m; i > 0; ) { const uint32_t L = nd.I[i] & 0xFFFF, k = (nd.I[i] >> 16) & 15; if (k != KL) path.push_back({c0 + i - L, nd.R[i], (uint16_t)L, (uint8_t)k}); i -= L; }
         for (size_t t = path.size(); t-- > 0; ) { const Step x = path[t]; uint32_t l = x.l; int k = x.k; if (x.p < anc) continue;
             while (x.p - anc > LM) { uint32_t y = 128; while (y > x.p - anc) y >>= 1; emit(cv.kl[y], 0); }

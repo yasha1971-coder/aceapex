@@ -233,14 +233,29 @@ inline const PE* ptab() {
 // mn: 33 for a new distance, 0 for the repeat distance (d = (r & rm) + offset + mn)
 struct FA { uint8_t lit, i0, i1, i2; uint16_t len; uint8_t mn, fl; }; struct FB { uint32_t mask, rm; }; struct FT { FA a[256]; FB b[256]; };
 inline const FT* ftab() { static const FT t = [] { FT v; for (int c = 0; c < 256; ++c) { const PE& e = ptab()[c]; v.a[c] = {(uint8_t)e.lit, e.i0, e.i1, e.i2, e.len, (uint8_t)(e.rmask ? 0 : MIND), (uint8_t)((e.len != 0) | ((e.lit > 32 || e.len > 32) << 1))}; v.b[c] = {e.mask, e.rmask}; } return v; }(); return &t; }
+// the decoding table of a complete code (or of one symbol of length 1): tab[bits] = symbol << 8 | length, every entry of 2^HL written. cnt[l]: symbols of
+// length l. Built by doubling: the codes of length l, bit-reversed, fill a table of 2^l entries, which is copied behind itself when l grows (the way of
+// libdeflate; own code). The code after `c` in canonical order, reversed: the highest 0 bit below the length is set, the bits above it cleared.
+inline void huff_table(const uint8_t* L, const uint32_t* cnt, uint32_t nz, uint16_t* tab) {
+    if (nz == 1) { uint32_t a = 0; while (!L[a]) ++a; for (uint32_t r = 0; r < (1u << HL); ++r) tab[r] = (uint16_t)(a << 8 | 1); return; }
+    uint32_t at[HL + 2]; at[1] = 0; for (uint32_t l = 1; l <= HL; ++l) at[l + 1] = at[l] + cnt[l];
+    uint8_t sy[256 + 1]; { uint32_t w[HL + 1]; w[0] = 256; for (uint32_t l = 1; l <= HL; ++l) w[l] = at[l]; for (uint32_t a = 0; a < 256; ++a) { const uint32_t l = L[a]; sy[w[l]] = (uint8_t)a; w[l] += l != 0; } }
+    uint32_t c = 0, k = 0; tab[0] = 0;
+    for (uint32_t l = 1; l <= HL; ++l) { const uint32_t h = 1u << (l - 1); memcpy(tab + h, tab, h * sizeof *tab);   // the table of l - 1 bits, twice
+        for (const uint32_t e = at[l + 1]; k < e; ++k) { tab[c] = (uint16_t)((uint32_t)sy[k] << 8 | l); const uint32_t z = c ^ (2 * h - 1); if (!z) continue; const uint32_t b = 1u << (31 - __builtin_clz(z)); c = (c & (b - 1)) | b; } } }
 // one Huffman stream of n symbols; ae = end of the frame (the bit reader never reads past it)
 inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, const uint8_t* ae, uint16_t* tab) {
-    if (psz < 137) return false; int L[256]; for (int a = 0; a < 256; ++a) L[a] = (p[a >> 1] >> ((a & 1) * 4)) & 15;
-    { uint64_t kr = 0; int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { if (L[a] > (int)HL) return false; kr += 1ull << (HL - L[a]); ++nz; }
-      if (!(kr == (1ull << HL) || (nz == 1 && kr == (1ull << (HL - 1))))) return false; }
-    uint32_t C[256] = {0}; huff_codes(L, C);   // a complete code writes every entry of tab; one symbol of length 1 writes the even ones
-    int nz = 0; for (int a = 0; a < 256; ++a) if (L[a]) { ++nz; for (uint32_t r = C[a]; r < (1u << HL); r += 1u << L[a]) tab[r] = (uint16_t)(a << 8 | L[a]); }   // symbol high, length low: a shift takes the count as it is
-    if (nz == 1) for (uint32_t r = 1; r < (1u << HL); r += 2) tab[r] = tab[r ^ 1];
+    if (psz < 137) return false; uint8_t L[256]; uint32_t cnt[16] = {0}; for (int a = 0; a < 128; ++a) { const uint32_t x = p[a]; L[2 * a] = x & 15; L[2 * a + 1] = (uint8_t)(x >> 4); ++cnt[x & 15]; ++cnt[x >> 4]; }
+    { uint64_t kr = 0; for (uint32_t l = 1; l <= HL; ++l) kr += (uint64_t)cnt[l] << (HL - l);
+      const uint32_t nz = 256 - cnt[0]; if (cnt[12] | cnt[13] | cnt[14] | cnt[15] || !(kr == (1ull << HL) || (nz == 1 && kr == (1ull << (HL - 1))))) return false;
+#ifndef AX_DENSE_REF
+      huff_table(L, cnt, nz, tab);   // symbol high, length low: a shift takes the count as it is
+#else
+      int l[256]; for (int a = 0; a < 256; ++a) l[a] = L[a];
+      uint32_t C[256] = {0}; huff_codes(l, C); for (int a = 0; a < 256; ++a) if (l[a]) for (uint32_t r = C[a]; r < (1u << HL); r += 1u << l[a]) tab[r] = (uint16_t)(a << 8 | l[a]);
+      if (nz == 1) for (uint32_t r = 1; r < (1u << HL); r += 2) tab[r] = tab[r ^ 1];
+#endif
+    }
     const uint32_t s0 = get24(p + 128), s1 = get24(p + 131), s2 = get24(p + 134);
     if (s0 < 8 || s1 < 8 || s2 < 8 || (uint64_t)137 + s0 + s1 + s2 + 8 > psz) return false;   // each sub-stream holds its 8 pad bytes
     const uint8_t* b0 = p + 137; const uint8_t* b1 = b0 + s0; const uint8_t* b2 = b1 + s1; const uint8_t* b3 = b2 + s2; const uint8_t* e3 = p + psz;
