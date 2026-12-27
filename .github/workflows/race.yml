@@ -10,4 +10,8 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with: {persist-credentials: false}
-    - run: bash --version | head -1; uname -a; bash race.sh "$PWD/${{ matrix.script }}/run_template.sh" 600 12
+    - if: runner.os == 'macOS'   # as ci.yml does it: the script uses GNU realpath
+      run: |
+        brew install coreutils gnu-sed >/dev/null
+        echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH; echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> $GITHUB_PATH
+    - run: bash --version | head -1; uname -a; bash race.sh "$PWD/${{ matrix.script }}/run_template.sh" 2000 24
