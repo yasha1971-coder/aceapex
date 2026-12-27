@@ -206,7 +206,7 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
     try {
         const crown2h23::Bytes in(src, src + n); crown2h23::Bytes best; uint64_t best_need = 0; std::string err;
         // L22-CSPEED-1 part 2 (experimental, not a product mode): ACEAPEX_BWT22_FAST=1 (or a build with AX_BWT22_FAST_DEFAULT) codes one
-        // filter and one coder - E8/E9 where the block takes it, else none; QF - with no CLD2 and no probe. The same frames every reader
+        // filter and one coder - E8/E9 where the block takes it, else none; QFCdf (L22-FASTCDF-1; QF in L22-CSPEED-1 decoded at 39 MB/s) - with no CLD2 and no probe. The same frames every reader
         // of version 5 / 7 reads (FORMAT_BWT 6.6); chosen on the 38 seen tars (xqbpb l22cspeed1/data38/fastrule.txt).
 #ifdef AX_BWT22_FAST_DEFAULT
         const char* fm = ax_getenv("ACEAPEX_BWT22_FAST"); const bool fast = !(fm && !strcmp(fm, "0"));
@@ -215,9 +215,9 @@ inline int enc_block(const uint8_t* src, size_t n, std::vector<uint8_t>& blk, ui
 #endif
         if (fast) {
             crown2h23::Bytes fr; crown2h23::ArchiveChoice ch;
-            bool ok = crown2h23::encode_forced_for_control(in, crown2h23::Entropy::QF, crown2h23::Filter::E8E9, fr, ch, err);
+            bool ok = crown2h23::encode_forced_for_control(in, crown2h23::Entropy::QFCdf, crown2h23::Filter::E8E9, fr, ch, err);
             if (!ok && !err.empty()) return codec_err(err);
-            if (!ok) { ok = crown2h23::encode_forced_for_control(in, crown2h23::Entropy::QF, crown2h23::Filter::Plain, fr, ch, err); if (!ok) return codec_err(err.empty() ? std::string("fast BWT: no plain QF frame") : err); }
+            if (!ok) { ok = crown2h23::encode_forced_for_control(in, crown2h23::Entropy::QFCdf, crown2h23::Filter::Plain, fr, ch, err); if (!ok) return codec_err(err.empty() ? std::string("fast BWT: no plain QFCdf frame") : err); }
             const uint64_t nd = frame_need(fr.data(), fr.size());
             blk.clear();
             if (nd != 0 && nd <= limit && 1 + fr.size() < 5 + n) { blk.reserve(1 + fr.size()); blk.push_back(1); blk.insert(blk.end(), fr.begin(), fr.end()); need = nd; }
