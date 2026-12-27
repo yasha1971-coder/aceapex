@@ -11,7 +11,8 @@ ACEAPEX is MIT-licensed (LICENSE). The repository includes the following third-p
    Copyright (C) 2012-2023 Yann Collet. BSD 2-Clause License (text below).
 
 3. third_party/libsais/ - libsais, commit b1aa1fde090e00a4e2030b9fb54198698b84e463 (src/libsais.c, include/libsais.h, LICENSE),
-   unmodified; compiled into the library and the CLI with the BWT profile (AX_BWT / ACEAPEX_BWT, 2.8.0).
+   unmodified; compiled into the library and the CLI with the BWT profile (AX_BWT / ACEAPEX_BWT, 2.8.0);
+   used by the BWT profile (level 22) and by the encoders of levels 10 and 27.
    Copyright (c) 2021-2026 Ilya Grebnov. Apache License 2.0 with LLVM Exceptions - the full text is third_party/libsais/LICENSE
    (LICENSE.libsais in the release packages); attribution in NOTICE.
 

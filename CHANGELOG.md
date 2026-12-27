@@ -4,6 +4,11 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- Level 27 compresses faster, the same archive bytes: the big arrays of a frame are asked for on 2 MiB pages (Linux), the next hash candidates
+  are prefetched, and a branch the processor could not predict is gone (CROWN27-2, variant A).
+
 ## v2.13.0 — 2026-12-24
 
 Level 27, a dense profile that decodes fast on one thread, and a faster level 22 encoder.

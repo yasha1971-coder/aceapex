@@ -12,11 +12,32 @@
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
+#if defined(__linux__)
+#include <stdlib.h>
+#include <sys/mman.h>
+#endif
 
 namespace axde {
 using namespace axdl;
-constexpr uint32_t LM = 32, MM = 1024, TM = 128, SEG = 1u << 16, HB1 = 17, WAYS = 2, NICE = 96, EB = 512u << 10, RAWT = 140;
+constexpr uint32_t LM = 32, MM = 1024, TM = 128, SEG = 1u << 16, HB1 = 17, WAYS = 2, NICE = 96, EB = 512u << 10, RAWT = 140, AHEAD = 8;
 constexpr int32_t LB = 90, TP = 24;   // a literal's price inside a cover (5.6 bits); what a command costs beyond its bits (it costs the decoder time)
+
+// The arrays of a 16 MiB frame are read in suffix order, that is, at random: on 4 KiB pages most reads miss the TLB. From 4 MiB on they are asked for
+// on 2 MiB pages (Linux; a hint, the kernel may refuse it). Nothing written depends on it.
+template <class T> struct BigAlloc { typedef T value_type; static constexpr size_t PG = (size_t)2 << 20, MIN = (size_t)4 << 20;
+    BigAlloc() = default; template <class U> BigAlloc(const BigAlloc<U>&) {}
+    T* allocate(size_t n) { if (n > SIZE_MAX / 2 / sizeof(T)) throw std::bad_alloc();
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+        if (n * sizeof(T) >= MIN) { const size_t r = (n * sizeof(T) + PG - 1) & ~(PG - 1); void* q = nullptr; if (posix_memalign(&q, PG, r) != 0) throw std::bad_alloc(); (void)madvise(q, r, MADV_HUGEPAGE); return (T*)q; }
+#endif
+        return (T*)::operator new(n * sizeof(T)); }
+    void deallocate(T* q, size_t n) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+        if (n * sizeof(T) >= MIN) { free(q); return; }
+#endif
+        (void)n; ::operator delete(q); }
+    template <class U> bool operator==(const BigAlloc<U>&) const { return true; } template <class U> bool operator!=(const BigAlloc<U>&) const { return false; } };
+typedef std::vector<int32_t, BigAlloc<int32_t>> Big32; typedef std::vector<uint8_t, BigAlloc<uint8_t>> Big8;
 
 // 16 * log2(b / a), rounded, for 1 <= a <= b
 inline int32_t bits16(uint32_t a, uint32_t b) { return (int32_t)((log2q(b) - log2q(a) + (1u << 27)) >> 28); }
@@ -61,7 +82,7 @@ inline uint32_t mlen2(const uint8_t* a, const uint8_t* b, uint32_t lim) { uint32
     return l; }
 // the suffix array of b in sa; nb[2p], nb[2p + 1] = the nearest earlier positions before and after p in suffix order (-1: none). The stack lies
 // in sa's part that is already read.
-inline bool neighbours(const uint8_t* b, uint32_t n, std::vector<int32_t>& sav, std::vector<int32_t>& nbv) {
+inline bool neighbours(const uint8_t* b, uint32_t n, Big32& sav, Big32& nbv) {
     sav.resize(n); nbv.resize((size_t)n * 2 + 64); int32_t* const A = nbv.data(); int32_t* const S = sav.data(); for (uint32_t i = 0; i < 64; i++) A[(size_t)n * 2 + i] = 0;
     if (n < 2) { for (uint32_t i = 0; i < 2 * n; i++) A[i] = -1; return true; }
     if (libsais(b, S, (int32_t)n, 0, nullptr) != 0) return false;
@@ -82,8 +103,9 @@ __attribute__((noinline)) inline void find_seg(const uint8_t* const base, const 
         auto put = [&](uint32_t l, uint32_t d) __attribute__((always_inline)) { const uint32_t k = (uint32_t)(d > MIND + 255) + (uint32_t)(d > MIND + 65535), ol = L[k], od = D[k]; l = std::min(l, cap); const bool g = (l > ol) & (l >= 4); L[k] = g ? l : ol; D[k] = g ? d : od; };
         for (uint32_t x = 0; x < WAYS; x++) if (r[x] != 0xFFFFFFFFu) { uint32_t d = p - r[x]; if (__builtin_expect(d < MIND, 0)) { if (!d) continue; d = lift(d); if (d > p) continue; } put(cmp(d), d); }
         __builtin_prefetch(base + (A[2 * (size_t)i + 48] & (int32_t)(FRAME_MAX - 1))); __builtin_prefetch(base + (A[2 * (size_t)i + 49] & (int32_t)(FRAME_MAX - 1)));
+        { const uint32_t y = T[(size_t)WAYS * ((ld64(P + AHEAD) * K) >> (64 - HB1))]; __builtin_prefetch(base + (y & (FRAME_MAX - 1))); }   // the hash candidate of a position further on
         for (uint32_t x = 0; x < 2; x++) { const int32_t c = A[2 * (size_t)i + x]; if (c < 0) { lp[x] = 0; continue; } uint32_t d = p - (uint32_t)c, l;
-            if (d == dp[x] && lp[x] > 1) l = lp[x] - 1;   // the match of the position before, one shorter: nothing to read
+            if (lp[x] > 32 && d == dp[x]) l = lp[x] - 1;   // the match of the position before, one shorter: nothing to read. Below 32 bytes a compare costs less than a wrong guess
             else { dp[x] = d; const uint32_t raw = d; if (__builtin_expect(d < MIND, 0)) { d = lift(d); if (d > p) { lp[x] = 0; continue; } } l = cmp(d); if (l >= cap || raw != d) { lp[x] = 0; put(l, d); continue; } }
             lp[x] = l; put(l, d); }
         for (uint32_t x = WAYS; --x > 0;) r[x] = r[x - 1];
@@ -149,7 +171,7 @@ inline void put_stream2(std::vector<uint8_t>& o, const std::vector<uint8_t>& sv)
     o[base] = m; o[base + 1] = (uint8_t)sz; o[base + 2] = (uint8_t)(sz >> 8); o[base + 3] = (uint8_t)(sz >> 16); o.resize(base + 4 + sz); }
 
 // what one encoding thread keeps over the frames it writes: about 210 MiB for frames of 16 MiB
-struct Work { std::vector<int32_t> sa, nb; std::vector<uint32_t> tab; Cand cand; Nodes nodes; Cover cov, cov0; Prices p0; uint8_t nt[MM + 1]; bool ready = false; };
+struct Work { Big32 sa, nb; Big8 in; std::vector<uint32_t> tab; Cand cand; Nodes nodes; Cover cov, cov0; Prices p0; uint8_t nt[MM + 1]; bool ready = false; };
 inline void prepare(Work& w) {
     if (w.ready) return;
     for (int k = 0; k < 5; k++) { w.cov0.first[k].assign((size_t)(LM + 1) * (MM + 1), 0); w.cov0.aft[k].assign(MM + 1, 0); w.cov0.more[k].assign(MM + 1, 0); w.cov0.tc[k].assign((size_t)(LM + 1) * TM + 16, 30000); }
@@ -162,7 +184,7 @@ inline void prepare(Work& w) {
 // one frame of n <= 16 MiB bytes -> out. need: the largest E block's decoder scratch. dig: FORMAT_DENSE 2.1 - the XXH3-64 of the list of the
 // E blocks' XXH3-64 (their output before the inverse filters) and the filter bytes. false: libsais failed
 template <class H> inline bool encode_frame(const uint8_t* src, uint32_t n, std::vector<uint8_t>& out, uint64_t& need, uint64_t& dig, Work& w, H xxh) {
-    prepare(w); Cover& cv = w.cov; cv = w.cov0; Prices q = w.p0; std::vector<uint8_t> b(src, src + n), fl, hl;
+    prepare(w); Cover& cv = w.cov; cv = w.cov0; Prices q = w.p0; std::vector<uint8_t> fl, hl; Big8& b = w.in; b.assign(src, src + n);
     for (uint32_t o = 0; o < n || (n == 0 && o == 0); o += CHUNK) { const uint32_t k = std::min(n - o, CHUNK); const uint8_t f = n ? probe(b.data() + o, k) : 0; fl.push_back(f);
         if (f == 1) e8_fwd(b.data() + o, k); else if (f >= 2) d_fwd(b.data() + o, k, f - 1u);
         if (n == 0) break; }
