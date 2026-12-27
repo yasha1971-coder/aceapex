@@ -56,6 +56,13 @@ inline void wr32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (u
 inline uint32_t get24(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16; }
 inline void put24(std::vector<uint8_t>& a, uint32_t v) { a.push_back((uint8_t)v); a.push_back((uint8_t)(v >> 8)); a.push_back((uint8_t)(v >> 16)); }
 inline uint64_t ld64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }   // little-endian hosts only (the container checks)
+#if defined(__riscv) && !defined(__riscv_misaligned_fast)
+inline uint64_t ldw(const uint8_t* p, const uint8_t* s, const uint8_t* e) {   // RV27-2: the 8 bytes at p from two aligned words when both lie in [s, e)
+    const uintptr_t a = (uintptr_t)p & ~(uintptr_t)7;
+    if (a < (uintptr_t)s || a + 16 > (uintptr_t)e) return ld64(p);
+    const uint8_t* const w = p - ((uintptr_t)p & 7); uint64_t lo, hi; memcpy(&lo, __builtin_assume_aligned(w, 8), 8); memcpy(&hi, __builtin_assume_aligned(w + 8, 8), 8);
+    const unsigned sh = (unsigned)((uintptr_t)p & 7) * 8; return sh ? (lo >> sh) | (hi << (64 - sh)) : lo; }
+#endif
 inline uint64_t ld64s(const uint8_t* p, const uint8_t* ae) { if (ae - p >= 8) return ld64(p); uint64_t v = 0; for (int k = 0; k < 8 && p + k < ae; ++k) v |= (uint64_t)p[k] << (8 * k); return v; }
 #if defined(__AVX__)
 inline void cp32(uint8_t* d, const uint8_t* s) { _mm256_storeu_si256((__m256i*)d, _mm256_loadu_si256((const __m256i*)s)); }   // GCC 11 and 12 split memcpy(32) in two (V3COPY-1)
@@ -257,9 +264,18 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
         if ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)) { uint64_t B0 = ld64(P0) | TOP, B1 = ld64(P1) | TOP, B2 = ld64(P2) | TOP, B3 = ld64(P3) | TOP;
 #define AXDL_HD(B, O) { const uint32_t e = tab[B & m]; B >>= e & 63; O = (uint8_t)(e >> 8); }
 #define AXDL_H4(j) AXDL_HD(B0, o0[i + j]) AXDL_HD(B1, o1[i + j]) AXDL_HD(B2, o2[i + j]) AXDL_HD(B3, o3[i + j])
-#define AXDL_RF(P, B) { const uint32_t z = (uint32_t)__builtin_clzll(B); P += z >> 3; B = (ld64(P) | TOP) >> (z & 7); }
+#if defined(__riscv) && !defined(__riscv_misaligned_fast)
+            // RV27-2: with -march=rv64gc, gcc builds an unaligned memcpy(8) from 8 byte loads. When both aligned words around P lie
+            // inside P's sub-stream [rs, re) (its 8 pad bytes included), the refill takes those two words and a shift instead - the same
+            // 64 bits, no byte outside the sub-stream; near its edges the byte loads stay. x86 and ARM do not take this path.
+            const uint8_t* const rs0 = b0; const uint8_t* const rs1 = b1; const uint8_t* const rs2 = b2; const uint8_t* const rs3 = b3;
+            const uint8_t* const re0 = b1; const uint8_t* const re1 = b2; const uint8_t* const re2 = b3; const uint8_t* const re3 = e3;
+#define AXDL_RF(P, B, S, E) { const uint32_t z = (uint32_t)__builtin_clzll(B); P += z >> 3; B = (ldw(P, S, E) | TOP) >> (z & 7); }
+#else
+#define AXDL_RF(P, B, S, E) { const uint32_t z = (uint32_t)__builtin_clzll(B); P += z >> 3; B = (ld64(P) | TOP) >> (z & 7); }
+#endif
             // the first words hold 63 bits; every later one at least 56
-            for (; i + 5 <= nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 5) { AXDL_H4(0) AXDL_H4(1) AXDL_H4(2) AXDL_H4(3) AXDL_H4(4) AXDL_RF(P0, B0) AXDL_RF(P1, B1) AXDL_RF(P2, B2) AXDL_RF(P3, B3) }
+            for (; i + 5 <= nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 5) { AXDL_H4(0) AXDL_H4(1) AXDL_H4(2) AXDL_H4(3) AXDL_H4(4) AXDL_RF(P0, B0, rs0, re0) AXDL_RF(P1, B1, rs1, re1) AXDL_RF(P2, B2, rs2, re2) AXDL_RF(P3, B3, rs3, re3) }
 #undef AXDL_RF
 #undef AXDL_H4
 #undef AXDL_HD
