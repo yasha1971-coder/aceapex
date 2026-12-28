@@ -23,7 +23,7 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   - Claims `head_bsum_*`.
 - **The trailer goes with small blocks (Yakiv, 28.12.2026):** every version-2 archive with blocks of at most 64 KiB carries it, not only `--ra` and
   `--ra-gpu`: `ACEAPEX_BS` ≤ 65536 in the CLI and in tuning builds. Such archives grow by 24 bytes + 8 per block (4 KiB blocks: +0.4 %, 16 KiB:
-  +0.1 %) and are read by every release from 2.0. No level cuts blocks below 256 KiB by itself, so the bytes of the levels do not change.
+  +0.1 %); every release from 2.1.0 reads them as it reads the same archive without the trailer (1416 of 1416 calls). No level cuts blocks below 256 KiB by itself, so the bytes of the levels do not change.
   `AX_BSUM=0` writes the archives of before. Claim `head_bsum_small_blocks` and its control.
 
 ## v2.14.0 — 2026-12-27
