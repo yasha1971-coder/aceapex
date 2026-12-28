@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # perf_gate.sh - performance gate of the CPU decoder on ace-core. Every row of results/baseline_ace-core.tsv (archive,
-# profile, threads) is decoded RUNS times (median after a warm-up; every run compared with the original); a row more
+# profile, threads) is decoded in RUNS processes (each: a warm-up, then the median of 3; the row's time is the median of the processes, since a
+# process keeps the speed state it started in, PERFGUARD-PAIR-1; every run compared with the original); a row more
 # than TOL % (default 5) slower than its baseline fails the gate. The archives are encoded once into $PERF_DIR
 # (default .wk/perf) with the row's profile and must have the baseline's size (the same bytes: zstd frames depend on
 # the libzstd version), else the row is SKIPPED. On a host other than the baseline's CPU the gate is skipped.
@@ -34,7 +35,9 @@ while IFS=$'\t' read -r name prof thr base bytes orig gbs commit date; do
     row "$name" "$prof" "$thr" "$base" "$bytes" "$orig" "$gbs" "$commit" "$date"; continue
   fi
   PIN=""; [ "$thr" = 1 ] && PIN="taskset -c 2"
-  if ! r=$($PIN "$P/perf_bench" "$A" "$O" "$thr" "$RUNS"); then
+  r=""; for _ in $(seq "$RUNS"); do one=$($PIN "$P/perf_bench" "$A" "$O" "$thr" 3) || { r=""; break; }; r+="$one"$'\n'; done
+  r=$(printf '%s' "$r" | sort -n | awk '{v[NR]=$0} END {if (NR) print v[int((NR+1)/2)]}')
+  if [ -z "$r" ]; then
     printf '%s\t%s\t%s\t%s\t-\t-\t-\tMISMATCH\n' "$name" "$prof" "$thr" "$base" | tee -a "$LOG"; echo x >> "$FAILS"
     row "$name" "$prof" "$thr" "$base" "$bytes" "$orig" "$gbs" "$commit" "$date"; continue
   fi

@@ -86,7 +86,10 @@ if [ "${RT_NO_PGROUP:-0}" = 1 ]; then "$@" & CHILD=$!; else "${RT_SETSID[@]}" "$
     if [ "${RT_NO_PGROUP:-0}" = 1 ]; then kill -TERM "$CHILD" 2>/dev/null || true
     else kill -TERM -- "-$CHILD" 2>/dev/null || true; sleep 10 & S=$!; wait "$S" || true; kill -KILL -- "-$CHILD" 2>/dev/null || true; fi; fi ) & WD=$!
 rc=0; wait "$CHILD" || rc=$?
-kill "$WD" 2>/dev/null || true
+# one TERM is not enough: when it reaches the watchdog between `sleep &` and `wait`, bash enters wait with the trap still pending and the watchdog
+# stays until its sleep ends (up to 10 s after a termination, up to WATCHDOG s when the command ends at once). A second TERM interrupts the wait.
+# Measured on macos-15, bash 3.2 (RT-RACE-1, 28.12.2026): 15 of 2000 runs left the watchdog behind, 0 of 2000 with the repeated TERM.
+for _ in $(seq 50); do kill "$WD" 2>/dev/null || break; sleep 0.1; done; kill -KILL "$WD" 2>/dev/null || true
 if [ "${RT_NO_PGROUP:-0}" != 1 ] && pgrep -g "$CHILD" >/dev/null 2>&1; then log "process group $CHILD: $(pgrep -g "$CHILD" | wc -l) processes left after the command - terminating"
   kill -TERM -- "-$CHILD" 2>/dev/null || true; sleep 1; kill -KILL -- "-$CHILD" 2>/dev/null || true; fi
 [ "$rc" -eq 0 ] && log "DONE '$TASK' rc=0" || die "'$TASK' exited rc=$rc"
