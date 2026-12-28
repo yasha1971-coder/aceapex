@@ -2,7 +2,7 @@ ACEAPEX
 Copyright (c) 2026 Yakiv Shavidze. MIT License (LICENSE).
 
 This product includes libsais (third_party/libsais, commit b1aa1fde090e00a4e2030b9fb54198698b84e463), the suffix array and
-Burrows-Wheeler transform library of the BWT profile (level 22):
+Burrows-Wheeler transform library of the BWT profile (level 22) and of the encoders of levels 10 and 27:
    Copyright (c) 2021-2026 Ilya Grebnov <ilya.grebnov@gmail.com>
    Licensed under the Apache License, Version 2.0 with LLVM Exceptions (SPDX: Apache-2.0 WITH LLVM-exception);
    the license text is third_party/libsais/LICENSE in the sources and LICENSE.libsais in the release packages.
