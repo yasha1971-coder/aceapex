@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from perfguard import approved_levels, approved_size, approved_speed, archive_verdict, size_declarations, release_round_trip, speed_declarations, speed_result
+from perfguard import LEVELS, approved_levels, approved_size, approved_speed, archive_verdict, decode_rounds, size_declarations, release_round_trip, speed_declarations, speed_result
 
 
 def pull_request(labels, body="PERFGUARD-ARCHIVE-CHANGES: 21, 23"):
@@ -129,3 +129,31 @@ class SpeedPolicyTest(unittest.TestCase):   # ZCHKD-SPEED-1
         self.assertEqual(speed_result(rounds(-0.09), declared=declared)["state"], "FAIL")    # beyond declared + A/A
         self.assertEqual(speed_result(rounds(-0.0613), declared={"fraction": 0.03, "reason": "x"})["state"], "FAIL")
         self.assertEqual(speed_result(rounds(-0.01), declared=declared)["state"], "WATCH")   # inside 3 %: unchanged
+
+
+class PairingTest(unittest.TestCase):   # PERFGUARD-PAIR-1
+    def test_every_figure_is_a_new_process_and_the_order_alternates(self):
+        calls = []
+        with patch("builtins.print"):
+            rows = decode_rounds(4, lambda side: calls.append(side) or float(len(calls)))
+        self.assertEqual("".join(calls), "bhhb" "hbbh" "bhhb" "hbbh")
+        self.assertEqual(rows[0]["b"], [1.0, 4.0]); self.assertEqual(rows[1]["h"], [5.0, 8.0])
+        # a drift over the run favours neither side
+        self.assertEqual([sum(row["b"]) for row in rows], [sum(row["h"]) for row in rows])
+
+    def test_two_speed_states_do_not_widen_the_limit(self):
+        # two of every five base pairs land in different states, in either direction: the median of the signed differences stays at 0
+        pairs = [(103.0, 100.0), (100.0, 100.0), (100.0, 103.0), (100.0, 100.0), (100.0, 100.0)] * 3
+        slow = speed_result([(a, (a + b) / 2 * 0.95, b) for a, b in pairs])
+        self.assertEqual((slow["aa"], slow["limit"], slow["state"]), (0.0, 0.03, "FAIL"))
+        half = [(103.0, 100.0), (100.0, 103.0), (100.0, 103.0), (103.0, 100.0), (100.0, 100.0)] * 3
+        self.assertEqual(speed_result([(a, (a + b) / 2 * 0.95, b) for a, b in half])["state"], "FAIL")
+        self.assertEqual(speed_result([(a, (a + b) / 2, b) for a, b in half])["state"], "PASS")
+
+    def test_a_steady_difference_between_base_processes_still_widens_the_limit(self):
+        result = speed_result([(102.0, 96.0, 98.0)] * 5)
+        self.assertAlmostEqual(result["aa"], 0.04); self.assertAlmostEqual(result["limit"], 0.08); self.assertEqual(result["state"], "WATCH")
+
+    def test_workflow_measures_every_level(self):
+        text = (Path(__file__).parent.parent / ".github/workflows/perfguard.yml").read_text(encoding="utf-8")
+        self.assertIn(f"for level in {LEVELS}]", text)

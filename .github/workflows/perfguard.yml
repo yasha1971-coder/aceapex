@@ -38,7 +38,7 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           cases = [{"label": f"level-{level}", "level": level, "control": ""}
-                   for level in (1, 3, 9, 10, 13, 21, 22, 23)] if os.environ["CONTROLS_ONLY"] != "true" else []
+                   for level in (1, 3, 9, 10, 13, 21, 22, 23, 27)] if os.environ["CONTROLS_ONLY"] != "true" else []
           cases.extend({"label": case, "level": 1, "control": case}
                        for case in ("identical", "slow-d", "archive-change"))
           print("cases=" + json.dumps({"include": cases}, separators=(",", ":")))
