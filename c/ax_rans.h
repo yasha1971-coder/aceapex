@@ -187,7 +187,9 @@ static const uint32_t AXR_PERM[256][8] = {
  * next popcount words, each lane its rank among them (a permutation picked by the mask from a 256-entry table).
  * Bounds once per vector: the words a vector needs must be < W (the scalar fails at the same word). The last,
  * partial group and the final checks run as in the scalar decoder. */
-__attribute__((target("avx2,popcnt"))) static int axr_decode_avx2(const uint8_t* src, size_t sz, uint8_t* out, size_t n) {
+/* OPEN-REGR-2: the entry on a 64-byte boundary - the speed of this loop depended on where the rest of the unit put it (open
+   profile of genomes 5-8 % slower after unrelated changes elsewhere, e.g. #151); with the boundary fixed it does not */
+__attribute__((target("avx2,popcnt"), aligned(64))) static int axr_decode_avx2(const uint8_t* src, size_t sz, uint8_t* out, size_t n) {
     if (sz < 32 + 128 + 4) return -1;
     const uint8_t* p = src; const uint8_t* e = src + sz;
     uint32_t tab[AXR_M];

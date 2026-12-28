@@ -15,6 +15,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   - A region read depends on the digests of the blocks it returns, not on the rest of the trailer: a changed digest refuses the reads of its block, a cut
     trailer all of them; damage to another block's digest or to the seal does not. The cost of a read no longer grows with the archive. Whole decodes fall
     back to the header's XXH3. Claims `head_bsum_local`, `_c99` and controls.
+  - A trailer whose magic is damaged counts as damaged, not as
+    missing: it is known by its size or by its count (TRINITY-REVIEW-181: one bit of the magic and one of the data gave a region with other bytes and
+    success). A file cut exactly in front of its trailer cannot be told from an archive that never had one. Claims `head_bsum_magic`, `_c99`,
+    `_python` and controls.
   - **Region reads as fast as before 2.10 again (REGION-REGR-1).** Since 2.10.0 every zstd frame carries a checksum, and libzstd hashed the whole
     chunk, 66 to 90 KB, for a 4 KiB read. With a valid trailer the C++ and C99 readers leave the frame checksums to the block digests. 4 KiB
     reads, EPYC 4344P, against archives without frame checksums: 2.14.0 +4.3 to +19.0 %; now -0.7 to +2.3 % (C99 handle) and +1.1 to +3.0 %

@@ -326,21 +326,29 @@ The seal ties the digests to this header: a trailer cut from another archive, or
 after the trailer are ignored. The empty archive (1.2) has no trailer. `num_blocks` is already checked against `orig_size` and the
 container when a reader comes here, so the trailer's size is bounded by the bytes present.
 
-**States.** *Absent:* fewer than 24 + 8 num_blocks bytes follow E and they do not begin with the magic, or they are something else. *Valid:*
-magic, count, reserved and seal hold. *Damaged:* the magic is there and anything else fails, a cut trailer included.
+**States.** Let R be the number of bytes that follow E.
+- *Valid:* magic, count, reserved and seal hold and R ≥ 24 + 8 num_blocks.
+- *Damaged:* the magic is there and anything else fails, a cut trailer included; or the magic is not there but the bytes are a trailer's all the same:
+  R = 24 + 8 num_blocks exactly (writers put nothing behind a trailer); or R ≥ 16 and count = num_blocks and reserved = 0; or R < 8 and the bytes are
+  the beginning of the magic. Without this rule one changed bit of the magic would switch the check of region reads off, and raw and rANS chunks
+  have no other.
+- *Absent:* R = 0, or other bytes. They are ignored, as in every release.
+
+What this cannot tell: a file cut exactly at E is an archive without a trailer. Its region reads are checked as before 5.1. Only a flag in the header
+could say that a trailer was written, and that needs a new header version.
 
 **Rules for a reader.** The trailer never weakens a check:
 - Whole decode with a check: `xxhash` decides, as without a trailer. A reader MAY check the digest of every block instead only if the
   trailer is valid. Absent or damaged: `xxhash`.
-- Region read. The trailer is present when the magic is there, and usable when also its size, the count and the reserved field hold; otherwise the read is
-  an error, because the caller would lose the check without notice. Usable: every decoded block is compared with its own digest before a byte of it
+- Region read. The trailer is usable when the magic, its size, the count and the reserved field hold. One that is neither usable nor absent makes the
+  read an error, because the caller would lose the check without notice. Usable: every decoded block is compared with its own digest before a byte of it
   is handed out; a mismatch is an error. The seal need not be compared: a changed digest refuses the reads of its own block, and damage elsewhere -
   another block's digest, the seal - does not concern a read whose blocks match their digests. So the cost of a read does not grow with the archive.
   Absent: as before 5.1, structure and the zstd frames' own checksums.
 - Region read, trailer usable: a reader MAY leave the content checksums of the zstd frames unchecked (REGION-REGR-1). A frame's checksum covers
   its whole chunk - for a 4 KiB read 66 to 90 KB were hashed -, the digest covers what is handed out. Damage in a part of a chunk that no
   requested block uses then goes unreported by that read. In every other case the frame checksums are checked.
-- A reader that knows no trailer (every release up to 2.13) reads the archive as if it were not there.
+- A reader that knows no trailer (every release up to 2.14) reads the archive as if it were not there.
 - A decode without a check stays without one.
 
 **This repository.** The C++ and C99 readers keep `xxhash` for whole decodes and use the digests for region and range reads, without the seal. The GPU
