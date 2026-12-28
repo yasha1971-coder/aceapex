@@ -4,6 +4,22 @@ Software releases are tagged `vX.Y.Z` and follow `ACEAPEX_VERSION_*` in `src/ace
 Tags `v2.0`, `v3.0`, `v4.0` and `paperN-v1` are paper artifacts, frozen (ADR-005, ADR-013).
 Every number below is reproduced by `make test && ./verify.sh` on the tagged commit.
 
+## Unreleased
+
+- **`--ra` and `--ra-gpu` archives carry the XXH3-64 of every block (BLOCKSUM-1, `docs/FORMAT_ACEPX2.md` 5.1).** An optional trailer behind the
+  command stream, 24 bytes + 8 per block (+0.03 to +0.06 %); header version 2 stays. Releases from 2.0 to 2.13 ignore it; in front of it the
+  archives are the bytes of 2.13.0. The levels without `--ra` do not change.
+  - C++ and C99: region and range reads check every block they decode (until now: structure only). 4 KiB, one thread, EPYC 4344P: +0.9 to
+    +1.5 us. Whole decodes keep the header's XXH3.
+  - GPU library: whole decodes check the digests instead of the one serial XXH3; ranges, windows and plans of blocks are checked too.
+  - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3.
+  - **Region reads as fast as before 2.10 again (REGION-REGR-1).** Since 2.10.0 every zstd frame carries a checksum, and libzstd hashed the whole
+    chunk, 66 to 90 KB, for a 4 KiB read. With a valid trailer the C++ and C99 readers leave the frame checksums to the block digests. 4 KiB
+    reads, EPYC 4344P, against archives without frame checksums: 2.14.0 +4.3 to +19.0 %; now -0.7 to +2.3 % (C99 handle) and +1.1 to +3.0 %
+    (C++, one call per read). Archives of 2.10 to 2.14 have no trailer and stay as slow; they have to be written again.
+    Claims `head_region_frame_sum`, `_c99` and controls.
+  - Claims `head_bsum_*`.
+
 ## v2.14.0 — 2026-12-27
 
 Level 27 compresses faster. No archive byte of any level changes against 2.13.0, and no decoder changes.

@@ -76,6 +76,7 @@ static size_t ax_zstd_compress(void* dst, size_t cap, const void* src, size_t n,
 #endif
 #include "ax_xxh_dispatch.h"   // xxhash.h with the AVX2 kernel chosen at run time on x86-64 (2.9.3, XXHD-293); same values
 #define OUR_CHECKSUM(buf,sz) ax_xxh3_64(buf,sz)
+#include "ax_bsum.h"           // the optional block digest trailer of version 2 (BLOCKSUM-1, FORMAT_ACEPX2 5.1)
 #include "ax_zframe.h"   // 2.6.5: only zstd v1 frames reach libzstd (no legacy v0.x decoder on archive bytes)
 // 2.8.0 (TurboBench #78): the public level numbers swap 1..10 and 11..20 - 1-8 the fast profile, 11-14 the default
 // profile - and 0 or below is 12 (= 2.7.x level 2, the bytes of a call that sets no level); 21 (CM) and above unchanged.
@@ -108,6 +109,9 @@ static const char* ax_cfg(const char* name) {
     if (!strcmp(name, "FSE_CHUNK")) return "4096";
     if (!strcmp(name, "AX_PROFILE") && g_ra == 2) return "open";
     return nullptr; }
+// who writes the block digest trailer (FORMAT_ACEPX2 5.1): --ra, --ra-gpu; in builds with ACEAPEX_ENV_TUNING also AX_BSUM=1, for block sizes --ra
+// does not write
+static bool ax_bsum_on() { if (g_ra) return true; const char* e = ax_getenv("AX_BSUM"); return e && e[0] == '1' && !e[1]; }
 extern thread_local int g_input_is_dna;
 extern thread_local int g_enc_level;
 static thread_local std::atomic<int> t_dec_err_own{0};
@@ -125,9 +129,13 @@ static inline bool ax_oom(){ return t_oom && t_oom->load(); }
 static void* ax_guard(void* (*fn)(void*), void* arg){
     try { return fn(arg); } catch (...) { if (!t_oom) throw; ax_nomem(); return nullptr; } }
 template <class F> static void ax_guarded(F&& f){ try { f(); } catch (...) { if (!t_oom) throw; ax_nomem(); } }
-struct AxSpawn { void* (*fn)(void*); void* arg; std::atomic<int>* err; std::atomic<int>* oom; size_t bs; int dna, lvl, ra; };
+// REGION-REGR-1: set for a region or ranges read that compares every block it decodes with its digest (FORMAT_ACEPX2 5.1). libzstd then
+// skips the frames' own XXH64, which covers a whole chunk (64 KiB of literals for a 4 KiB read). See zdec_ok.
+static thread_local int t_digests = 0;
+struct AxDigests { int o; explicit AxDigests(bool on) : o(t_digests) { t_digests = on; } ~AxDigests() { t_digests = o; } };
+struct AxSpawn { void* (*fn)(void*); void* arg; std::atomic<int>* err; std::atomic<int>* oom; size_t bs; int dna, lvl, ra, dig; };
 static void* ax_tramp(void* p){ AxSpawn s=*(AxSpawn*)p; delete (AxSpawn*)p;
-    t_dec_err=s.err; t_oom=s.oom; g_block_size=s.bs; g_input_is_dna=s.dna; g_enc_level=s.lvl; g_ra=s.ra; return ax_guard(s.fn,s.arg); }
+    t_dec_err=s.err; t_oom=s.oom; g_block_size=s.bs; g_input_is_dna=s.dna; g_enc_level=s.lvl; g_ra=s.ra; t_digests=s.dig; return ax_guard(s.fn,s.arg); }
 static std::atomic<long> g_ax_spawned{0};             // threads started by the codec (claim head_enc_threads)
 // The threads of one parallel step: spawn(i, ...) starts thread i, join() (or the destructor) joins those started. The
 // table is allocated without throwing; a thread that cannot be started (no memory for the table or its AxSpawn,
@@ -139,7 +147,7 @@ struct AxThreads {
     AxThreads(const AxThreads&) = delete; AxThreads& operator=(const AxThreads&) = delete;
     ~AxThreads() { join(); delete[] p; }
     void spawn(size_t i, void* (*fn)(void*), void* arg) {
-        AxSpawn* s = i < n ? new (std::nothrow) AxSpawn{fn,arg,&ax_dec_err(),t_oom,g_block_size,g_input_is_dna,g_enc_level,g_ra} : nullptr;
+        AxSpawn* s = i < n ? new (std::nothrow) AxSpawn{fn,arg,&ax_dec_err(),t_oom,g_block_size,g_input_is_dna,g_enc_level,g_ra,t_digests} : nullptr;
         if (s && pthread_create(&p[i].t, nullptr, ax_tramp, s) == 0) { p[i].ok = true; g_ax_spawned.fetch_add(1); return; }
         delete s;
         if (t_oom) ax_nomem(); else fn(arg);
@@ -1398,7 +1406,13 @@ static bool encode_file(const uint8_t* src, size_t src_size, int threads, int le
 // 2.6.3: ZSTD_decompress allocates its context; out of memory is not a corrupt frame (ax_nomem: ACEAPEX_ERR_MEMORY)
 static inline bool zdec_ok(void* dst,size_t raw,const void* src,size_t csz){
     if(!ax_zframes_ok(src,csz)) return false;   // 2.6.5: a legacy or skippable frame is a corrupt archive (ax_zframe.h)
-    size_t r=ZSTD_decompress(dst,raw,src,csz);
+    size_t r;
+    if(t_digests){ ZSTD_DCtx* x=ZSTD_createDCtx(); if(!x){ ax_nomem(); return false; }
+#ifndef AX_REGION_FRAME_SUMS   // control of head_region_frame_sum only: the frame sums are computed as well
+        (void)ZSTD_DCtx_setParameter(x,ZSTD_d_experimentalParam3,1);   // ZSTD_d_forceIgnoreChecksum; a libzstd that refuses it goes on checking
+#endif
+        r=ZSTD_decompressDCtx(x,dst,raw,src,csz); ZSTD_freeDCtx(x); }
+    else r=ZSTD_decompress(dst,raw,src,csz);
     if(ZSTD_isError(r)&&ZSTD_getErrorCode(r)==ZSTD_error_memory_allocation) ax_nomem();
     return !ZSTD_isError(r)&&r==raw; }
 
@@ -2416,6 +2430,9 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
     fwrite(boffs.data(),sizeof(BlockOffsets),num_blocks,fout);
     fwrite(zlit,1,zlit_sz,fout); fwrite(zoff,1,zoff_sz,fout);
     fwrite(zlen,1,zlen_sz,fout); fwrite(zcmd,1,zcmd_sz,fout);
+    if (ax_bsum_on()) {   // --ra, --ra-gpu: the block digest trailer (BLOCKSUM-1), as aceapex_compress_ra writes it
+        std::vector<uint8_t> t((size_t)axbs_size(num_blocks)); axbs_write(t.data(), (const uint8_t*)&hdr, src, src_size, hdr.block_size, hdr.num_blocks);
+        fwrite(t.data(),1,t.size(),fout); total_z+=t.size(); }
     if (ax_cli_close_out(fout,out_path)) return 1;
     fprintf(stderr,"  Original:   %14zu bytes\n",src_size);
     fprintf(stderr,"  Compressed: %14zu bytes\n",total_z);

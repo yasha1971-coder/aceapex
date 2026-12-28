@@ -25,7 +25,8 @@ rather than return partial or guessed bytes (fail-closed).
     [+zlen_sz]             command stream   (zcmd_sz bytes)
 
 The archive MUST be at least 68 + 64*num_blocks + zlit_sz + zoff_sz + zlen_sz + zcmd_sz
-bytes; trailing bytes after the command stream are not part of the format.
+bytes; trailing bytes after the command stream are not part of the format: a reader MUST ignore them, except that it
+MAY use the block digest trailer of 5.1. Every release from 2.0 to 2.13 ignores them (BLOCKSUM-1 and 2, 30 releases).
 
 ### 1.1 AetHeader (68 bytes, no padding)
 
@@ -296,7 +297,8 @@ does not depend on either.
 It does not cover a region read. The per-chunk zstd frames carry their own content checksum (XXH64, zstd's
 `Content_Checksum_flag`) only if the writer enabled it: the reference writer does since 2.10 for every zstd frame it makes
 (archives of 2.9 and earlier have none; both read the same, the flag is per frame). A reader whose zstd decoder checks it
-(libzstd does; nvCOMP 5.x does not) refuses a damaged frame even in a region read. Chunks that are not zstd frames (raw,
+(libzstd does; nvCOMP 5.x does not) refuses a damaged frame even in a region read (with a valid trailer the block digests may take its
+place: 5.1). Chunks that are not zstd frames (raw,
 rANS, the fast and CM profiles) have no such check. Beyond that a region reader's guarantees are: every frame decoded to
 exactly the expected length, every bound above held. An input that breaks a rule of this document (§8) MUST produce an error, never bytes. A damage that breaks no rule
 (a changed literal byte inside a raw chunk, a flipped bit inside a zstd block) decodes to the declared size with other
@@ -305,6 +307,47 @@ bytes; only `xxhash` sees it. A reader that offers a whole decode SHOULD offer i
 `ACEAPEX_STREAM_VERIFY`, the CLI and the C99 `axdec` (2.9.2) by default - and data from untrusted sources SHOULD be read only through it. The
 reference decoders are fuzzed under ASan/UBSan (every push; 1 h before a release) with no crash and no verified wrong
 output.
+
+### 5.1 Block digest trailer (optional; BLOCKSUM-1, after 2.13)
+
+`xxhash` is one serial chain over the whole original: it cannot check a region read, and on a GPU it takes longer than some decodes.
+The trailer carries one digest per block. It starts at E, the first byte after the command stream
+(E = 68 + 64 num_blocks + zlit_sz + zoff_sz + zlen_sz + zcmd_sz), and is 24 + 8 num_blocks bytes, little-endian, without padding:
+
+| offset from E | size | field | value |
+|---|---|---|---|
+| 0 | 8 | magic | ASCII `AXBSUM01` |
+| 8 | u32 | count | num_blocks |
+| 12 | u32 | reserved | 0 |
+| 16 | 8 x count | digest[b] | XXH3-64 (seed 0) of the original bytes of block b |
+| 16 + 8 count | u64 | seal | XXH3-64 (seed 0) of the 68 header bytes followed by the trailer's bytes [0, 16 + 8 count) |
+
+The seal ties the digests to this header: a trailer cut from another archive, or a header changed after writing, breaks it. Bytes
+after the trailer are ignored. The empty archive (1.2) has no trailer. `num_blocks` is already checked against `orig_size` and the
+container when a reader comes here, so the trailer's size is bounded by the bytes present.
+
+**States.** *Absent:* fewer than 24 + 8 num_blocks bytes follow E and they do not begin with the magic, or they are something else. *Valid:*
+magic, count, reserved and seal hold. *Damaged:* the magic is there and anything else fails, a cut trailer included.
+
+**Rules for a reader.** The trailer never weakens a check:
+- Whole decode with a check: `xxhash` decides, as without a trailer. A reader MAY check the digest of every block instead only if the
+  trailer is valid. Absent or damaged: `xxhash`.
+- Region read, trailer valid: every decoded block is checked against its digest before a byte of it is handed out; a mismatch is
+  an error. Absent: as before 5.1, structure and the zstd frames' own checksums. Damaged: an error, because the caller would otherwise lose
+  the check without notice.
+- Region read, trailer valid: a reader MAY leave the content checksums of the zstd frames unchecked (REGION-REGR-1). A frame's checksum covers
+  its whole chunk - for a 4 KiB read 66 to 90 KB were hashed -, the digest covers what is handed out. Damage in a part of a chunk that no
+  requested block uses then goes unreported by that read. In every other case the frame checksums are checked.
+- A reader that knows no trailer (every release up to 2.13) reads the archive as if it were not there.
+- A decode without a check stays without one.
+
+**This repository.** The C++ and C99 readers keep `xxhash` for whole decodes and use the digests for region and range reads. The GPU
+library uses them for whole decodes and for ranges. An archive whose digests are right and whose `xxhash` is wrong cannot come from
+damage (the seal covers `xxhash`), only from a faulty or malicious writer; the CPU readers refuse it, the GPU library does not
+look at `xxhash` when the trailer is valid. Neither hash protects against a malicious writer.
+
+**Who writes it.** `--ra` and `--ra-gpu` (`aceapex_compress_ra`, `aceapex_compress_ra_gpu`). The bytes of the levels without these
+options do not change.
 
 ## 6. Versioning
 

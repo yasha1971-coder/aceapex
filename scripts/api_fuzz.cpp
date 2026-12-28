@@ -41,6 +41,7 @@ static std::vector<uint8_t> gen(int kind, size_t n) {
     }
     return p;
 }
+static uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint64_t rd64(const uint8_t* p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = v << 8 | p[i]; return v; }
 static void wr64(uint8_t* p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 struct Src { const std::vector<uint8_t>* z; };
@@ -60,20 +61,21 @@ int main(int argc, char** argv) {
         free(o); return 0;
     }
     const int secs = argc > 1 ? atoi(argv[1]) : 60; if (argc > 2) rs ^= strtoull(argv[2], 0, 10) * 0x9E3779B97F4A7C15ull;
-    Stat st[7]; const time_t t0 = time(nullptr); long seeds = 0;
+    Stat st[8]; const time_t t0 = time(nullptr); long seeds = 0;
     bool bwt = false; { uint8_t a[16] = {1, 2, 3}, z[512]; bwt = aceapex_compress(a, sizeof a, z, sizeof z, 22, 1) > 0; }   // level 22 in this build?
     const int nlev = bwt ? 16 : 15;
     while (time(nullptr) - t0 < secs) {
         const bool fq = rnd() % 8 == 0;   // FQPROF-1: one seed in 8 is the FASTQ profile (header version 6)
         const bool f8 = !fq && rnd() % 8 == 0;   // FASTP7-EMBED-1: one seed in 8 is level 26 (header version 8)
         const bool f9 = bwt && !fq && !f8 && rnd() % 8 == 0;   // DENSEL-LEVEL-1: one seed in 8 is level 27 (header version 9); it needs libsais
-        const int lv = f8 ? 26 : f9 ? 27 : levels[rnd() % nlev], prof = fq ? 4 : f8 ? 5 : f9 ? 6 : lv == 22 ? 3 : lv >= 21 ? 2 : lv <= 10; size_t n = sizes[rnd() % 9];
+        const bool rg = !fq && !f8 && !f9 && rnd() % 8 == 0;   // BLOCKSUM-1: one seed in 8 is --ra-gpu (version 2 with the block digest trailer)
+        const int lv = rg ? 12 : f8 ? 26 : f9 ? 27 : levels[rnd() % nlev], prof = fq ? 4 : f8 ? 5 : f9 ? 6 : rg ? 7 : lv == 22 ? 3 : lv >= 21 ? 2 : lv <= 10; size_t n = sizes[rnd() % 9];
         if (((lv >= 5 && lv <= 9) || f8) && n > (256u << 10)) n = 256u << 10;
         if (lv >= 21 && n > (64u << 10)) n = 64u << 10;    // the CM encoder codes 5-7 model passes: a seed within the time budget under ASan   // the optimal parse (15-18) is slow on some inputs under ASan: keep a seed within the time budget
         const std::vector<uint8_t> in = gen(fq && rnd() % 4 ? 6 : (int)(rnd() % 6), n);
         std::vector<uint8_t> z(aceapex_compress_bound(n));
         const int64_t zs = fq ? aceapex_compress_fastq(in.data(), n, z.data(), z.size(), 1 + (int)(rnd() % 2))
-                              : aceapex_compress(in.data(), n, z.data(), z.size(), lv, 1 + (int)(rnd() % 2));
+                              : rg ? aceapex_compress_ra_gpu(in.data(), n, z.data(), z.size(), lv, 1 + (int)(rnd() % 2)) : aceapex_compress(in.data(), n, z.data(), z.size(), lv, 1 + (int)(rnd() % 2));
         if (zs <= 0) { printf("compress failed: level %d n %zu rc %lld\n", lv, n, (long long)zs); return 1; }
         z.resize((size_t)zs); seeds++;
         for (int m = 0; m < 60; m++) {
@@ -103,7 +105,10 @@ int main(int argc, char** argv) {
                 else s.xsilent++;
                 free(o);
             } else { s.err++; s.xerr++; }
-            if ((f8 || f9) && !in.empty()) {                      // a region of the mutant: checked by the block digests
+            // a region of the mutant: checked by the block digests. --ra-gpu: only while the magic of the trailer stands - without it there is no
+            // trailer, and a region is checked for structure only (FORMAT_ACEPX2 5.1)
+            bool tr = false; if (rg && b.size() >= 68) { uint64_t e = 68 + 64ull * rd32(&b[24]), k = 0; for (; k < 4 && e <= b.size(); k++) { const uint64_t q = rd64(&b[36 + 8 * k]); if (q > b.size() - e) break; e += q; } tr = k == 4 && b.size() - e >= 8 && !memcmp(&b[(size_t)e], "AXBSUM01", 8); }
+            if ((f8 || f9 || tr) && !in.empty()) {
                 const size_t len = 1 + rnd() % std::min<size_t>(in.size(), 4096), off = rnd() % (in.size() - len + 1); std::vector<uint8_t> w(len);
                 const int64_t q = aceapex_decompress_region(b.data(), b.size(), w.data(), len, off, len);
                 if (q < 0) s.rerr++; else if (q == (int64_t)len && !memcmp(w.data(), in.data() + off, len)) s.rok++; else s.rsilent++;
@@ -115,9 +120,9 @@ int main(int argc, char** argv) {
             else s.vsilent++;
         }
     }
-    const char* nm[7] = {"default levels 1-3", "fast levels 11-18", "CM level 21", "BWT level 22", "FASTQ profile (version 6)", "fast level 26 (version 8)", "DENSE level 27 (version 9)"}; long fail = 0;
+    const char* nm[8] = {"default levels 1-3", "fast levels 11-18", "CM level 21", "BWT level 22", "FASTQ profile (version 6)", "fast level 26 (version 8)", "DENSE level 27 (version 9)", "--ra-gpu (block digest trailer)"}; long fail = 0;
     if (!bwt) printf("api_fuzz BWT level 22: not in this build (library without AX_BWT)\n");
-    for (int p = 0; p < 7; p++) { if ((p == 3 || p == 6) && !bwt) continue; const Stat& s = st[p]; fail += s.vsilent + s.bad + s.xsilent + s.rsilent;
+    for (int p = 0; p < 8; p++) { if ((p == 3 || p == 6) && !bwt) continue; const Stat& s = st[p]; fail += s.vsilent + s.bad + s.xsilent + s.rsilent;
         if (p >= 5) printf("api_fuzz %s: regions (block digests; version 9: and plain decodes): %ld errors, %ld ok, %ld region-silent\n", nm[p], s.rerr, s.rok, s.rsilent);
         printf("api_fuzz %s: %ld mutants | decompress_mt: %ld errors, %ld ok, %ld SILENT (success + wrong bytes), %ld bad rc | stream+VERIFY: %ld errors, %ld ok, %ld verified-silent | ex+VERIFY_XXH3: %ld errors, %ld ok, %ld ex-verified-silent\n",
                nm[p], s.total, s.err, s.ok, s.silent, s.bad, s.verr, s.vok, s.vsilent, s.xerr, s.xok, s.xsilent); }
