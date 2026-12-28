@@ -152,10 +152,14 @@ AXF_INLINE void axf_cp32(uint8_t* d, const uint8_t* s) { memcpy(d, s, 32); }
 /* 16-byte copy (the V48 fast path below) */
 AXF_INLINE void axf_cp16(uint8_t* d, const uint8_t* s) { memcpy(d, s, 16); }
 /* up to AXF_COPY + 30 bytes in 32-byte steps; exact when the source lies >= 64 bytes before the destination or is disjoint */
+/* OPEN-REGR-1 (ACEAPEX): memcpy(32) in the long-copy loop below, not the 256-bit move of axf_cp32 (GCC 11 / 12 on x86-64): in
+   this loop the move made the open profile of genomes about 5 % slower to decode (chr1, t2t, one thread, EPYC 4344P), while the
+   gain of the 256-bit move sits in the per-token copies, which keep it. Other compilers: memcpy(32) is the one 256-bit move already. */
+AXF_INLINE void axf_cp32w(uint8_t* d, const uint8_t* s) { memcpy(d, s, 32); }
 AXF_INLINE void axf_cpw(uint8_t* d, const uint8_t* s, uint32_t l) {
     uint32_t k;
-    axf_cp32(d, s);
-    for (k = 32; k < l; k += 32) axf_cp32(d + k, s + k);
+    axf_cp32w(d, s);
+    for (k = 32; k < l; k += 32) axf_cp32w(d + k, s + k);
 }
 /* a length extension: bytes of 255 then one byte below 255; bad = 1 when the stream ends or the value overflows */
 AXF_INLINE uint32_t axf_ext(const uint8_t** ext, const uint8_t* eend, int* bad) {
