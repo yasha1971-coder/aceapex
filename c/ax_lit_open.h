@@ -78,6 +78,9 @@ static inline void axo_unpack_bases(const uint8_t* seq, uint8_t* dst, size_t raw
 }
 
 /* mode 2 payload (without the chunk mode byte) -> raw bytes in dst; 0 ok, -1 malformed */
+#if defined(__GNUC__)   /* OPEN-REGR-2: entry on a 64-byte boundary, as axr_decode_avx2 (code placement, not code) */
+__attribute__((aligned(64)))
+#endif
 static inline int axo_dna_decode(const uint8_t* s, size_t sz, uint8_t* dst, size_t raw) {
     if (sz < AXO_HDR || raw == 0) return -1;
     uint32_t nexc = axo_rd32(s), ncse = axo_rd32(s + 4), ngap = axo_rd32(s + 8);
