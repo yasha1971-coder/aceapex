@@ -326,8 +326,16 @@ The seal ties the digests to this header: a trailer cut from another archive, or
 after the trailer are ignored. The empty archive (1.2) has no trailer. `num_blocks` is already checked against `orig_size` and the
 container when a reader comes here, so the trailer's size is bounded by the bytes present.
 
-**States.** *Absent:* fewer than 24 + 8 num_blocks bytes follow E and they do not begin with the magic, or they are something else. *Valid:*
-magic, count, reserved and seal hold. *Damaged:* the magic is there and anything else fails, a cut trailer included.
+**States.** Let R be the number of bytes that follow E.
+- *Valid:* magic, count, reserved and seal hold and R ≥ 24 + 8 num_blocks.
+- *Damaged:* the magic is there and anything else fails, a cut trailer included; or the magic is not there but the bytes are a trailer's all the same:
+  R = 24 + 8 num_blocks exactly (writers put nothing behind a trailer); or R ≥ 16 and count = num_blocks and reserved = 0; or R < 8 and the bytes are
+  the beginning of the magic. Without this rule one changed bit of the magic would switch the check of region reads off, and raw and rANS chunks
+  have no other.
+- *Absent:* R = 0, or other bytes. They are ignored, as in every release.
+
+What this cannot tell: a file cut exactly at E is an archive without a trailer. Its region reads are checked as before 5.1. Only a flag in the header
+could say that a trailer was written, and that needs a new header version.
 
 **Rules for a reader.** The trailer never weakens a check:
 - Whole decode with a check: `xxhash` decides, as without a trailer. A reader MAY check the digest of every block instead only if the

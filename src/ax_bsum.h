@@ -18,7 +18,16 @@ static inline uint64_t axbs_digest(const uint8_t* dig, size_t b) { return axbs_r
 static inline int axbs_probe(const uint8_t* a, size_t n, size_t e, uint32_t nb, const uint8_t** t) {
     const size_t left = n - e;
     *t = a + e;
-    if (!nb || left < 8 || memcmp(*t, AXBS_MAGIC, 8) != 0) return AXBS_ABSENT;
+    if (!nb || !left) return AXBS_ABSENT;
+#ifndef AXBS_MAGIC_ONLY   /* negative control of head_bsum_magic only: the rule of BLOCKSUM-1, the magic alone tells a trailer */
+    if (left < 8) return memcmp(*t, AXBS_MAGIC, left) == 0 ? AXBS_DAMAGED : AXBS_ABSENT;   /* cut inside the magic */
+    /* a trailer whose magic is damaged must not pass for none: the region reads would lose their only check of raw and rANS chunks without notice
+     * (TRINITY-REVIEW-181). It is known by its size - the writer puts nothing behind it - or by its count and reserved field. Other bytes behind the
+     * command stream are ignored, as in every release */
+    if (memcmp(*t, AXBS_MAGIC, 8) != 0) return (uint64_t)left == axbs_size(nb) || (left >= 16 && axbs_rd(*t + 8, 4) == nb && axbs_rd(*t + 12, 4) == 0) ? AXBS_DAMAGED : AXBS_ABSENT;
+#else
+    if (left < 8 || memcmp(*t, AXBS_MAGIC, 8) != 0) return AXBS_ABSENT;
+#endif
     if ((uint64_t)left < axbs_size(nb) || axbs_rd(*t + 8, 4) != nb || axbs_rd(*t + 12, 4) != 0) return AXBS_DAMAGED;
     return AXBS_VALID;
 }

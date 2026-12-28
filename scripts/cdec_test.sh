@@ -142,12 +142,21 @@ ok=0; for k in dna txt dna-gpu txt-gpu; do env -i PATH="$PATH" $T/axdec $T/ra/ra
 # head_bsum_roundtrip, head_bsum_reject (+ 2 controls), the same for C99: the block digest trailer of --ra / --ra-gpu archives (BLOCKSUM-1,
 # FORMAT_ACEPX2 5.1; verify/repro/bsum/bsum_test.cpp). The C99 run reads the archives the C++ run wrote
 mkdir -p $T/bsum
-for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL" "-DAX_REGION_FRAME_SUMS"; do case "$v" in "") n="head_region_frame_sum head_bsum_roundtrip head_bsum_reject";; *SUMS) n=head_region_frame_sum_control;; *DIGEST) n=head_bsum_reject_control;; *) n=head_bsum_seal_control;; esac
+for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL" "-DAXBS_MAGIC_ONLY" "-DAX_REGION_FRAME_SUMS"; do case "$v" in "") n="head_region_frame_sum head_bsum_roundtrip head_bsum_reject head_bsum_magic";; *MAGIC_ONLY) n=head_bsum_magic_control;; *SUMS) n=head_region_frame_sum_control;; *DIGEST) n=head_bsum_reject_control;; *) n=head_bsum_seal_control;; esac
   if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/bs_t verify/repro/bsum/bsum_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/bs.err; then timeout 600 $T/bs_t $T/bsum 2>/dev/null || true
   else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; done; fi; done
-for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL" "-DAX_REGION_FRAME_SUMS"; do case "$v" in "") n="head_region_frame_sum_c99 head_bsum_roundtrip_c99 head_bsum_reject_c99";; *SUMS) n=head_region_frame_sum_c99_control;; *DIGEST) n=head_bsum_reject_c99_control;; *) n=head_bsum_seal_c99_control;; esac
+for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL" "-DAXBS_MAGIC_ONLY" "-DAX_REGION_FRAME_SUMS"; do case "$v" in "") n="head_region_frame_sum_c99 head_bsum_roundtrip_c99 head_bsum_reject_c99 head_bsum_magic_c99";; *MAGIC_ONLY) n=head_bsum_magic_c99_control;; *SUMS) n=head_region_frame_sum_c99_control;; *DIGEST) n=head_bsum_reject_c99_control;; *) n=head_bsum_seal_c99_control;; esac
   if ${CC:-gcc} -std=c99 -O2 $v -Ic -c c/aceapex_decode.c -o $T/bs_d.o 2>$T/bs.err && ${CXX:-g++} -std=c++17 -O2 $v -DBS_C99 -Ic -o $T/bs_c verify/repro/bsum/bsum_test.cpp $T/bs_d.o -lzstd 2>>$T/bs.err; then timeout 600 $T/bs_c $T/bsum 2>/dev/null || true
   else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; done; fi; done
+# head_bsum_magic_python (+ control): the stored input (one bit of the data and one of the trailer's magic changed) through the Python reader; the control reads
+# it with a C99 library that knows a trailer by its magic alone and must get bytes
+bm=""; for v in "" "-DAXBS_MAGIC_ONLY"; do ${CC:-gcc} -std=c99 -O2 -fPIC -shared $v -Ic -o $T/bs_m.so c/aceapex_decode.c -lzstd 2>/dev/null
+  bm="$bm $(ACEAPEX_DECODE_SO=$T/bs_m.so PYTHONPATH=python python3 -c "
+import aceapex
+try: print('bytes' if len(aceapex.open(open('verify/repro/bsum/magic_flip.aet','rb').read()).read(0,20000))==20000 else 'short')
+except Exception: print('refused')" 2>/dev/null || echo error)"; done
+[ "$bm" = " refused bytes" ] && r=pass || r=fail
+printf 'head_bsum_magic_python\t%s\tmagic_flip.aet through the Python reader, the rule of FORMAT_ACEPX2 5.1 and the magic alone (control):%s\n' "$r" "$bm"
 # head_bsum_gpu_plan: the trailer in the GPU library's plan and the lane functions of its kernels, on the CPU
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/bs_p verify/repro/bsum/bsum_plan_test.cpp -lzstd 2>$T/bs.err; then $T/bs_p $T/bsum 2>/dev/null || true
 else printf 'head_bsum_gpu_plan\tfail\tbuild failed: %s\n' "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; fi

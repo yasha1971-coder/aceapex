@@ -24,8 +24,8 @@ int main(int, char** v) {
         ok += g; if (std::string(sz) == "300000" && k == 0 && *m == 'g') big = a; }
     size_t e = 68 + 64ull * agp::rd32(&big[24]); for (int i = 0; i < 4; i++) e += agp::rd64(&big[36 + 8 * i]);
     auto st = [&](const B& a, int want) { d++; agp::Plan P, Q; const int r = agp::build(a.data(), a.size(), P, nvt), q = agp::build(a.data(), a.size(), Q, nvt, 1, 3); dok += r == 0 && P.bsum == want && P.dig.empty() == (want != AXBS_VALID) && (q == 0) == (want != AXBS_DAMAGED); };
-    st(big, AXBS_VALID); for (size_t i = e; i < big.size(); i++) { B m = big; m[i] ^= 4; st(m, i < e + 8 ? AXBS_ABSENT : AXBS_DAMAGED); }
-    for (size_t k = e; k < big.size(); k++) st(B(big.begin(), big.begin() + (long)k), k < e + 8 ? AXBS_ABSENT : AXBS_DAMAGED);
+    st(big, AXBS_VALID); for (size_t i = e; i < big.size(); i++) { B m = big; m[i] ^= 4; st(m, AXBS_DAMAGED); m.insert(m.end(), 50, 9); st(m, AXBS_DAMAGED); }
+    for (size_t k = e; k < big.size(); k++) st(B(big.begin(), big.begin() + (long)k), k == e ? AXBS_ABSENT : AXBS_DAMAGED);
     { B m(big.begin(), big.begin() + (long)e); m.insert(m.end(), 300, 0); st(m, AXBS_ABSENT); m = big; m[30] ^= 1; st(m, AXBS_DAMAGED); m = big; m.insert(m.end(), 99, 7); st(m, AXBS_VALID); }   // zeros; a changed xxhash in the header breaks the seal; bytes behind
     const bool p = ok == n && dok == d && !hb;
     printf("head_bsum_gpu_plan\t%s\tGPU plan on the CPU: %d/%d archives - trailer valid, digests and the kernels' lane functions = XXH3-64 of every block; %d/%d trailers changed, cut, foreign, or under a changed header hash: the right state, a plan of blocks refused when damaged; axh_host != XXH3 on %d of 5001 lengths\n", p ? "pass" : "fail", ok, n, dok, d, hb);
