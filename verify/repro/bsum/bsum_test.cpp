@@ -4,13 +4,15 @@
 //             independent reading of 5.1 gives (this file's own parser and XXH3 of the original), sits at the end of the command stream and
 //             ends the file; whole, checked, stream, regions, ranges give the original; with the trailer cut off the archive is what the
 //             writer made before (same bytes in front), and reads the same; the empty input is one header; levels without --ra: no trailer.
-//  reject     every byte of the trailer changed, every cut inside it: region and ranges refuse, the checked whole decode
-//             still gives the original (xxhash decides); a trailer of another archive (seal does not fit): the same; foreign bytes, zeros,
+//  reject     every byte of the trailer changed, every cut inside it: the reads of the blocks concerned are refused (a cut, the count or the reserved
+//             field: every block; a digest: its block), the checked whole decode still gives the original (xxhash decides); a trailer of another
+//             archive: refused; every bit of the header changed: no read with other bytes; foreign bytes, zeros,
 //             a second archive, bytes behind a valid trailer: read as without them; 6000 one-byte changes of the data (4500 in a --ra-gpu
 //             archive, 1500 in a --ra one): no region read returns success with other bytes; data and trailer changed together, 2000 times:
 //             other bytes only where the magic itself was hit (then there is no trailer).
-//  Controls: -DAXBS_NO_DIGEST (digests not compared): silent wrong regions appear; -DAXBS_NO_SEAL: a trailer whose digest byte changed is taken
-//             for valid and a region of an intact block is refused by the wrong digest while the foreign trailer is not recognised.
+//  Controls: -DAXBS_NO_DIGEST (digests not compared): silent wrong regions appear; -DAXBS_SEAL_IN_REGION (the rule until
+//             28.12.2026): one changed digest or the seal refuses the reads of every block.
+//  local      (head_bsum_local) another block's digest or the seal changed: the read of an intact block is right.
 //  frame sum  (REGION-REGR-1, head_region_frame_sum) the four bytes of a zstd frame's own checksum changed, last frame of each stream of the --ra
 //             archive: with the trailer the block digests decide and every read is right; with the trailer cut off the frame's checksum decides
 //             and the region is refused, as in 2.10 to 2.14. Control -DAX_REGION_FRAME_SUMS: libzstd checks the frame as well, the read with the
@@ -42,10 +44,10 @@ static bool trailer_ok(const B& a, const B& x) {   // 5.1, read independently
     B s(a.begin(), a.begin() + 68); s.insert(s.end(), a.begin() + (long)e, a.end() - 8); return XXH3_64bits(s.data(), s.size()) == rd(&a[a.size() - 8], 8); }
 static int64_t whole(const B& a, B& o, size_t n, bool v) { o.assign(n + 1, 0xA5); return v ? aceapex_decompress_ex(a.data(), a.size(), o.data(), n, 1, ACEAPEX_VERIFY_XXH3) : aceapex_decompress(a.data(), a.size(), o.data(), n); }
 // 0 error, 1 right, 2 success with other bytes; region, ranges (three ranges in one call) and, in C99, the handle
-static int reads(const B& a, const B& x, uint64_t off, uint64_t len) { B w((size_t)len); int r = 0; bool err = false;
+static int reads(const B& a, const B& x, uint64_t off, uint64_t len, bool several = true) { B w((size_t)len); int r = 0; bool err = false;
     auto add = [&](int64_t k, const unsigned char* p, uint64_t o, uint64_t l) { if (k < 0) err = true; else if (k != (int64_t)l || memcmp(p, &x[(size_t)o], (size_t)l)) r = 2; };
     add(aceapex_decompress_region(a.data(), a.size(), w.data(), w.size(), off, len), w.data(), off, len);
-    { const uint64_t l = std::min<uint64_t>(50, x.size()); B q(3 * 50 + (size_t)len); aceapex_range_t g[3] = {{0, l, &q[0], 0}, {off, len, &q[50], 0}, {x.size() - l, l, &q[50 + (size_t)len], 0}};
+    if (several) { const uint64_t l = std::min<uint64_t>(50, x.size()); B q(3 * 50 + (size_t)len); aceapex_range_t g[3] = {{0, l, &q[0], 0}, {off, len, &q[50], 0}, {x.size() - l, l, &q[50 + (size_t)len], 0}};
       const int64_t k = aceapex_decompress_ranges(a.data(), a.size(), g, 3, 1); if (k < 0) err = true; else for (auto& y : g) add(y.written, (unsigned char*)y.dst, y.offset, y.length); }
 #ifdef BS_C99
     { aceapex_dec_t* h = aceapex_dec_open(a.data(), a.size()); if (!h) err = true; else { add(aceapex_dec_region(h, w.data(), w.size(), off, len), w.data(), off, len); aceapex_dec_close(h); } }
@@ -60,7 +62,7 @@ static B load(const std::string& p) { FILE* f = fopen(p.c_str(), "rb"); B v; uns
 static void save(const std::string& p, const B& b) { FILE* f = fopen(p.c_str(), "wb"); if (f) { fwrite(b.data(), 1, b.size(), f); fclose(f); } }
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
-    const std::string dir = argv[1]; int ok = 0, n = 0; std::string bad; B A, X, A2; uint64_t q = 11;
+    const std::string dir = argv[1]; int ok = 0, n = 0; std::string bad; B A, X, A2; uint64_t q = 11; B A3;
 #ifdef BS_C99
 #define WHO "C99 decoder"
 #define SUF "_c99"
@@ -83,17 +85,22 @@ int main(int argc, char** argv) {
         for (const B* p : {(const B*)&a, (const B*)&cut}) { for (int v = 0; v < 2; v++) g = g && whole(*p, o, sz, v) == (int64_t)sz && !memcmp(o.data(), x.data(), sz) && o[sz] == 0xA5;
             for (int i = 0; i < 20 && g; i++) { const uint64_t l = 1 + rnd(q) % std::min<size_t>(sz, 70000), f0 = rnd(q) % (sz - l + 1); g = reads(*p, x, f0, l) == 1; } }
         if (g) ok++; else bad += " " + id;
-        if (sz == 300000 && kind == 0) { if (gpu) A2 = a; else { A = a; X = x; } } }
+        if (sz == 300000 && kind == 0) { if (gpu) A2 = a; else { A = a; X = x; } } if (sz == 300000 && kind == 1 && !gpu) A3 = a; }
 #ifndef BS_C99
     { n++; unsigned char e[256]; if (aceapex_compress_ra(e, 0, e, sizeof e, 12, 1) == 68) ok++; else bad += " empty"; }
 #endif
     // ---- reject, on the --ra archive of 300 000 B of text (5 blocks)
     const size_t E = streams_end(A), N = X.size(); int t_n = 0, t_ok = 0, f_n = 0, f_ok = 0, silent = 0, ref = 0, right = 0, both = 0; std::string rb; B o;
-    auto damaged = [&](const B& m, const char* w) { t_n++; const bool r = reads(m, X, 1000, 3000) == 0 && whole(m, o, N, true) == (int64_t)N && !memcmp(o.data(), X.data(), N); if (r) t_ok++; else if (rb.empty()) rb = w; };
+    // a changed trailer: the read of block 0 is refused (want 0: its own digest, the trailer's size or count) or right (want 1: another block's digest, the seal)
+    int loc_n = 0, loc_ok = 0, hd_n = 0, hd_bad = 0;
+    auto local = [&](const B& m, int want, const char* w) { if (want) { loc_n++; const bool r = reads(m, X, 1000, 3000, false) == 1; if (r) loc_ok++; else if (rb.empty()) rb = w; } };
+    auto damaged = [&](const B& m, const char* w) { t_n++; const bool r = reads(m, X, 1000, 3000, false) == 0 && reads(m, X, 1000, 3000) == 0 && whole(m, o, N, true) == (int64_t)N && !memcmp(o.data(), X.data(), N); if (r) t_ok++; else if (rb.empty()) rb = w; };
     auto same = [&](const B& m, const char* w) { f_n++; const bool r = reads(m, X, 1000, 3000) == 1 && whole(m, o, N, true) == (int64_t)N && !memcmp(o.data(), X.data(), N); if (r) f_ok++; else if (rb.empty()) rb = w; };
-    for (size_t i = E + 8; i < A.size(); i++) { B m = A; m[i] ^= (unsigned char)(1u << (i & 7)); damaged(m, "trailer byte"); }
+    for (size_t i = E + 8; i < A.size(); i++) { B m = A; m[i] ^= (unsigned char)(1u << (i & 7)); if (i < E + 24) damaged(m, "trailer byte"); else { local(m, 1, "another block's digest or the seal");
+            t_n++; if (whole(m, o, N, true) == (int64_t)N && !memcmp(o.data(), X.data(), N) && (i >= A.size() - 8 || reads(m, X, 65536 * ((i - E - 16) / 8) + 5, 100, false) == 0)) t_ok++; else if (rb.empty()) rb = "digest of the block read"; } }
+    for (int i = 0; i < 68 * 8; i++) { B m = A; m[(size_t)i / 8] ^= (unsigned char)(1u << (i & 7)); for (uint64_t f0 : {(uint64_t)0, (uint64_t)65500, (uint64_t)(N - 60)}) { hd_n++; hd_bad += reads(m, X, f0, 60) == 2; } }   // every bit of the header
     for (size_t k = E + 8; k < A.size(); k++) damaged(B(A.begin(), A.begin() + (long)k), "cut trailer");
-    { B m(A.begin(), A.begin() + (long)E); m.insert(m.end(), A2.begin() + (long)streams_end(A2), A2.end()); damaged(m, "trailer of another archive"); }
+    { B m(A.begin(), A.begin() + (long)E); m.insert(m.end(), A3.begin() + (long)streams_end(A3), A3.end()); damaged(m, "trailer of another archive"); }
     for (size_t i = E; i < E + 8; i++) { B m = A; m[i] ^= 1; same(m, "magic byte (absent)"); }
     for (size_t k = E; k < E + 8; k++) same(B(A.begin(), A.begin() + (long)k), "cut magic (absent)");
     { const B c(A.begin(), A.begin() + (long)E); for (int i = 0; i < 4; i++) { B m = i == 3 ? A : c; if (i == 0) m.insert(m.end(), 200, 0); if (i == 1) m.insert(m.end(), A2.begin(), A2.end()); if (i == 2) for (int k = 0; k < 500; k++) m.push_back((unsigned char)rnd(q)); if (i == 3) m.insert(m.end(), 77, 0xEE); same(m, "foreign bytes"); } }
@@ -102,7 +109,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 6000; i++) { const bool g = i % 4 != 0; const B& a = g ? A2 : A; B m = a; const size_t e = streams_end(a), at = rnd(q) % e; m[at] ^= (unsigned char)(1u << (rnd(q) % 8)); const uint64_t l = 1 + rnd(q) % 3000, f0 = rnd(q) % (N - l + 1); const int r = reads(m, X, f0, l);
         if (r == 2) { silent++; ra_silent += !g; } else if (r) right++; else ref++; }
     for (int i = 0; i < 2000; i++) { B m = A2; const size_t e = streams_end(A2), tb = e + rnd(q) % (m.size() - e); m[68 + rnd(q) % (e - 68)] ^= (unsigned char)(1u << (rnd(q) % 8)); m[tb] ^= (unsigned char)(1u << (rnd(q) % 8)); const uint64_t l = 1 + rnd(q) % 3000, f0 = rnd(q) % (N - l + 1); if (reads(m, X, f0, l) == 2) { both++; unexplained += tb >= e + 8; } }
-#if !defined(AXBS_NO_DIGEST) && !defined(AXBS_NO_SEAL)
+#if !defined(AXBS_NO_DIGEST) && !defined(AXBS_SEAL_IN_REGION)
     {   int fr = 0, with = 0, without = 0, lit = 0; size_t e = 68 + 64 * (size_t)rd(&A[24], 4);
         for (int s = 0; s < 4; s++) { e += (size_t)rd(&A[36 + 8 * (size_t)s], 8); if (!rd(&A[36 + 8 * (size_t)s], 8)) continue;
             for (size_t k = 1; k <= 4; k++) { B m = A; m[e - k] ^= 0x10; const B c(m.begin(), m.begin() + (long)E); const int64_t w = whole(c, o, N, false);
@@ -117,8 +124,8 @@ int main(int argc, char** argv) {
 #endif
 #if defined(AXBS_NO_DIGEST)
     printf("head_bsum_reject" SUF "_control\t%s\t" WHO ", digests not compared: %d of 6000 one-byte changes give a region with other bytes and success (%d of them in the zstd-framed --ra archive)\n", silent ? "pass" : "fail", silent, ra_silent); (void)ok; (void)both; (void)unexplained; return 0;
-#elif defined(AXBS_NO_SEAL)
-    printf("head_bsum_seal" SUF "_control\t%s\t" WHO ", seal not compared: %d of %d damaged trailers are not recognised as damaged\n", t_ok < t_n ? "pass" : "fail", t_n - t_ok, t_n); (void)ok; (void)ra_silent; (void)unexplained; return 0;
+#elif defined(AXBS_SEAL_IN_REGION)
+    printf("head_bsum_local" SUF "_control\t%s\t" WHO ", the seal compared in region reads: %d of %d reads of an intact block refused because another block's digest or the seal changed\n", loc_ok < loc_n ? "pass" : "fail", loc_n - loc_ok, loc_n); (void)ok; (void)ra_silent; (void)unexplained; return 0;
 #else
     printf("head_bsum_roundtrip" SUF "\t%s\t" WHO ": %d/%d - --ra and --ra-gpu archives of 4 kinds x 5 sizes: the trailer equals an independent reading of FORMAT_ACEPX2 5.1; whole, checked%s, regions, ranges right with it and with it cut off%s\n", ok == n ? "pass" : "fail", ok, n,
 #ifdef BS_C99
@@ -129,9 +136,10 @@ int main(int argc, char** argv) {
            bad.c_str());
     // data and trailer changed together: other bytes are possible only where the magic itself was hit - then the archive has no trailer and a
     // region is checked for structure only, as before 5.1
-    const bool p = t_ok == t_n && f_ok == f_n && silent == 0 && unexplained == 0;
-    printf("head_bsum_reject" SUF "\t%s\t" WHO ": %d/%d damaged trailers (every byte, every cut, another archive's): region and ranges refused, checked whole decode right; %d/%d foreign or absent ones: read as without; 6000 one-byte changes of the data (4500 in a --ra-gpu archive): silent %d, refused %d, right %d; data and trailer changed together (2000): silent %d, %d of them with the magic intact%s%s\n",
-           p ? "pass" : "fail", t_ok, t_n, f_ok, f_n, silent, ref, right, both, unexplained, rb.empty() ? "" : "; first: ", rb.c_str());
-    return ok == n && p ? 0 : 1;
+    const bool p = t_ok == t_n && f_ok == f_n && silent == 0 && unexplained == 0 && hd_bad == 0;
+    printf("head_bsum_local" SUF "\t%s\t" WHO ": %d/%d reads of an intact block are right although another block's digest or the seal is changed (a read depends on the blocks it hands out only)\n", loc_n && loc_ok == loc_n ? "pass" : "fail", loc_ok, loc_n);
+    printf("head_bsum_reject" SUF "\t%s\t" WHO ": %d/%d damaged trailers (every byte, every cut, another archive's): the reads of the blocks concerned refused, checked whole decode right; %d/%d foreign or absent ones: read as without; 6000 one-byte changes of the data (4500 in a --ra-gpu archive): silent %d, refused %d, right %d; data and trailer changed together (2000): silent %d, %d of them with the magic intact; every bit of the header changed (%d reads): silent %d%s%s\n",
+           p ? "pass" : "fail", t_ok, t_n, f_ok, f_n, silent, ref, right, both, unexplained, hd_n, hd_bad, rb.empty() ? "" : "; first: ", rb.c_str());
+    return ok == n && p && loc_ok == loc_n ? 0 : 1;
 #endif
 }

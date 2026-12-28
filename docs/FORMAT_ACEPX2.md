@@ -332,17 +332,19 @@ magic, count, reserved and seal hold. *Damaged:* the magic is there and anything
 **Rules for a reader.** The trailer never weakens a check:
 - Whole decode with a check: `xxhash` decides, as without a trailer. A reader MAY check the digest of every block instead only if the
   trailer is valid. Absent or damaged: `xxhash`.
-- Region read, trailer valid: every decoded block is checked against its digest before a byte of it is handed out; a mismatch is
-  an error. Absent: as before 5.1, structure and the zstd frames' own checksums. Damaged: an error, because the caller would otherwise lose
-  the check without notice.
-- Region read, trailer valid: a reader MAY leave the content checksums of the zstd frames unchecked (REGION-REGR-1). A frame's checksum covers
+- Region read. The trailer is present when the magic is there, and usable when also its size, the count and the reserved field hold; otherwise the read is
+  an error, because the caller would lose the check without notice. Usable: every decoded block is compared with its own digest before a byte of it
+  is handed out; a mismatch is an error. The seal need not be compared: a changed digest refuses the reads of its own block, and damage elsewhere -
+  another block's digest, the seal - does not concern a read whose blocks match their digests. So the cost of a read does not grow with the archive.
+  Absent: as before 5.1, structure and the zstd frames' own checksums.
+- Region read, trailer usable: a reader MAY leave the content checksums of the zstd frames unchecked (REGION-REGR-1). A frame's checksum covers
   its whole chunk - for a 4 KiB read 66 to 90 KB were hashed -, the digest covers what is handed out. Damage in a part of a chunk that no
   requested block uses then goes unreported by that read. In every other case the frame checksums are checked.
 - A reader that knows no trailer (every release up to 2.13) reads the archive as if it were not there.
 - A decode without a check stays without one.
 
-**This repository.** The C++ and C99 readers keep `xxhash` for whole decodes and use the digests for region and range reads. The GPU
-library uses them for whole decodes and for ranges. An archive whose digests are right and whose `xxhash` is wrong cannot come from
+**This repository.** The C++ and C99 readers keep `xxhash` for whole decodes and use the digests for region and range reads, without the seal. The GPU
+library uses them for whole decodes and for ranges and always compares the seal: there the digests take the place of `xxhash`. An archive whose digests are right and whose `xxhash` is wrong cannot come from
 damage (the seal covers `xxhash`), only from a faulty or malicious writer; the CPU readers refuse it, the GPU library does not
 look at `xxhash` when the trailer is valid. Neither hash protects against a malicious writer.
 

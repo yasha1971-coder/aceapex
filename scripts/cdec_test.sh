@@ -142,10 +142,10 @@ ok=0; for k in dna txt dna-gpu txt-gpu; do env -i PATH="$PATH" $T/axdec $T/ra/ra
 # head_bsum_roundtrip, head_bsum_reject (+ 2 controls), the same for C99: the block digest trailer of --ra / --ra-gpu archives (BLOCKSUM-1,
 # FORMAT_ACEPX2 5.1; verify/repro/bsum/bsum_test.cpp). The C99 run reads the archives the C++ run wrote
 mkdir -p $T/bsum
-for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL" "-DAX_REGION_FRAME_SUMS"; do case "$v" in "") n="head_region_frame_sum head_bsum_roundtrip head_bsum_reject";; *SUMS) n=head_region_frame_sum_control;; *DIGEST) n=head_bsum_reject_control;; *) n=head_bsum_seal_control;; esac
+for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_SEAL_IN_REGION" "-DAX_REGION_FRAME_SUMS"; do case "$v" in "") n="head_region_frame_sum head_bsum_roundtrip head_bsum_reject head_bsum_local";; *SUMS) n=head_region_frame_sum_control;; *DIGEST) n=head_bsum_reject_control;; *) n=head_bsum_local_control;; esac
   if ${CXX:-g++} -std=c++17 -O2 $v -Isrc -o $T/bs_t verify/repro/bsum/bsum_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/bs.err; then timeout 600 $T/bs_t $T/bsum 2>/dev/null || true
   else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; done; fi; done
-for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_NO_SEAL" "-DAX_REGION_FRAME_SUMS"; do case "$v" in "") n="head_region_frame_sum_c99 head_bsum_roundtrip_c99 head_bsum_reject_c99";; *SUMS) n=head_region_frame_sum_c99_control;; *DIGEST) n=head_bsum_reject_c99_control;; *) n=head_bsum_seal_c99_control;; esac
+for v in "" "-DAXBS_NO_DIGEST" "-DAXBS_SEAL_IN_REGION" "-DAX_REGION_FRAME_SUMS"; do case "$v" in "") n="head_region_frame_sum_c99 head_bsum_roundtrip_c99 head_bsum_reject_c99 head_bsum_local_c99";; *SUMS) n=head_region_frame_sum_c99_control;; *DIGEST) n=head_bsum_reject_c99_control;; *) n=head_bsum_local_c99_control;; esac
   if ${CC:-gcc} -std=c99 -O2 $v -Ic -c c/aceapex_decode.c -o $T/bs_d.o 2>$T/bs.err && ${CXX:-g++} -std=c++17 -O2 $v -DBS_C99 -Ic -o $T/bs_c verify/repro/bsum/bsum_test.cpp $T/bs_d.o -lzstd 2>>$T/bs.err; then timeout 600 $T/bs_c $T/bsum 2>/dev/null || true
   else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/bs.err | tr '\n\t' '  ')"; done; fi; done
 # head_bsum_gpu_plan: the trailer in the GPU library's plan and the lane functions of its kernels, on the CPU
