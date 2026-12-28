@@ -6,7 +6,7 @@ on:
   schedule:
     - cron: '41 4 * * 2'
   push:
-    branches: [ "dev" ]
+    branches: [ "main" ]
   workflow_dispatch:
 
 permissions: read-all
