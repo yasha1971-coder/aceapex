@@ -95,7 +95,7 @@ static int64_t ax_compress_impl(
 
     size_t total=sizeof(hdr)+nb*sizeof(BlockOffsets)
                  +zls+zos+zns+zcs;
-    const size_t tr = g_ra ? (size_t)axbs_size(nb) : 0;   // --ra, --ra-gpu: the block digest trailer (BLOCKSUM-1)
+    const size_t tr = ax_bsum_on() ? (size_t)axbs_size(nb) : 0;   // --ra, --ra-gpu: the block digest trailer (BLOCKSUM-1)
     if (total>dst_capacity || tr>dst_capacity-total) return ACEAPEX_ERR_BUFFER;
 
     uint8_t* p=(uint8_t*)dst;
@@ -472,6 +472,7 @@ static int64_t ax_decompress_region_impl(
     // BLOCKSUM-1 (FORMAT_ACEPX2 5.1): with a valid trailer every decoded block is checked before a byte is handed out; a damaged one is an error
     const uint8_t* dig; const int bsum = ax_bsum_of((const uint8_t*)src, src_size, zcmd + hdr.zcmd_sz, hdr.num_blocks, &dig);
     if (bsum == AXBS_DAMAGED) return ACEAPEX_ERR_DATA;
+    const AxDigests skip_frame_sums(dig != nullptr);   // every block below is compared with its digest
 
     size_t b0 = (size_t)(offset / hdr.block_size);
     size_t b1 = (size_t)((offset + length - 1) / hdr.block_size);
@@ -642,6 +643,7 @@ static int64_t ax_decompress_ranges_impl(
     const uint8_t* zcmd=zlen+hdr.zlen_sz;
     AxSizes S; if (!ax_stream_sizes(hdr, zlit, zoff, zlen, zcmd, S)) return ACEAPEX_ERR_DATA;
     const uint8_t* dig; if (ax_bsum_of((const uint8_t*)src, src_size, zcmd + hdr.zcmd_sz, hdr.num_blocks, &dig) == AXBS_DAMAGED) return ACEAPEX_ERR_DATA;   // BLOCKSUM-1
+    const AxDigests skip_frame_sums(dig != nullptr);
 
     // Проверяем каждый запрос отдельно: плохой диапазон не должен ронять батч.
     std::vector<RangeWork> w; w.reserve(count);

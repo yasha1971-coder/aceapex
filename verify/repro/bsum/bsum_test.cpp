@@ -11,6 +11,10 @@
 //             other bytes only where the magic itself was hit (then there is no trailer).
 //  Controls: -DAXBS_NO_DIGEST (digests not compared): silent wrong regions appear; -DAXBS_NO_SEAL: a trailer whose digest byte changed is taken
 //             for valid and a region of an intact block is refused by the wrong digest while the foreign trailer is not recognised.
+//  frame sum  (REGION-REGR-1, head_region_frame_sum) the four bytes of a zstd frame's own checksum changed, last frame of each stream of the --ra
+//             archive: with the trailer the block digests decide and every read is right; with the trailer cut off the frame's checksum decides
+//             and the region is refused, as in 2.10 to 2.14. Control -DAX_REGION_FRAME_SUMS: libzstd checks the frame as well, the read with the
+//             trailer is refused - so the claim sees whether the 64 KiB of a chunk are hashed for a 4 KiB read.
 // Usage: bsum_test <dir>   (C++: writes <dir>/bs_*.aet + .raw; C99: reads them)
 #ifdef BS_C99
 #include "aceapex_decode.h"
@@ -98,6 +102,19 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 6000; i++) { const bool g = i % 4 != 0; const B& a = g ? A2 : A; B m = a; const size_t e = streams_end(a), at = rnd(q) % e; m[at] ^= (unsigned char)(1u << (rnd(q) % 8)); const uint64_t l = 1 + rnd(q) % 3000, f0 = rnd(q) % (N - l + 1); const int r = reads(m, X, f0, l);
         if (r == 2) { silent++; ra_silent += !g; } else if (r) right++; else ref++; }
     for (int i = 0; i < 2000; i++) { B m = A2; const size_t e = streams_end(A2), tb = e + rnd(q) % (m.size() - e); m[68 + rnd(q) % (e - 68)] ^= (unsigned char)(1u << (rnd(q) % 8)); m[tb] ^= (unsigned char)(1u << (rnd(q) % 8)); const uint64_t l = 1 + rnd(q) % 3000, f0 = rnd(q) % (N - l + 1); if (reads(m, X, f0, l) == 2) { both++; unexplained += tb >= e + 8; } }
+#if !defined(AXBS_NO_DIGEST) && !defined(AXBS_NO_SEAL)
+    {   int fr = 0, with = 0, without = 0, lit = 0; size_t e = 68 + 64 * (size_t)rd(&A[24], 4);
+        for (int s = 0; s < 4; s++) { e += (size_t)rd(&A[36 + 8 * (size_t)s], 8); if (!rd(&A[36 + 8 * (size_t)s], 8)) continue;
+            for (size_t k = 1; k <= 4; k++) { B m = A; m[e - k] ^= 0x10; const B c(m.begin(), m.begin() + (long)E); const int64_t w = whole(c, o, N, false);
+                if (w >= 0 || s != 0) { if (w >= 0) continue; }   // not a zstd frame at the end of this stream (raw or rANS chunk)
+                fr++; lit += s == 0; without += reads(c, X, 0, N) == 0; with += reads(m, X, 0, N) == 1; } }
+#ifdef AX_REGION_FRAME_SUMS
+        printf("head_region_frame_sum" SUF "_control\t%s\t" WHO ", frame sums computed as well: %d of %d reads refused though the block digests hold\n", fr && with < fr ? "pass" : "fail", fr - with, fr); return 0;
+#else
+        printf("head_region_frame_sum" SUF "\t%s\t" WHO ": %d changed bytes of zstd frame checksums (%d in the literal stream): with the block digest trailer %d reads right (the digests decide), without it %d refused\n", fr >= 4 && lit == 4 && with == fr && without == fr ? "pass" : "fail", fr, lit, with, without);
+#endif
+    }
+#endif
 #if defined(AXBS_NO_DIGEST)
     printf("head_bsum_reject" SUF "_control\t%s\t" WHO ", digests not compared: %d of 6000 one-byte changes give a region with other bytes and success (%d of them in the zstd-framed --ra archive)\n", silent ? "pass" : "fail", silent, ra_silent); (void)ok; (void)both; (void)unexplained; return 0;
 #elif defined(AXBS_NO_SEAL)

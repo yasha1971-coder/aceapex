@@ -297,7 +297,8 @@ does not depend on either.
 It does not cover a region read. The per-chunk zstd frames carry their own content checksum (XXH64, zstd's
 `Content_Checksum_flag`) only if the writer enabled it: the reference writer does since 2.10 for every zstd frame it makes
 (archives of 2.9 and earlier have none; both read the same, the flag is per frame). A reader whose zstd decoder checks it
-(libzstd does; nvCOMP 5.x does not) refuses a damaged frame even in a region read. Chunks that are not zstd frames (raw,
+(libzstd does; nvCOMP 5.x does not) refuses a damaged frame even in a region read (with a valid trailer the block digests may take its
+place: 5.1). Chunks that are not zstd frames (raw,
 rANS, the fast and CM profiles) have no such check. Beyond that a region reader's guarantees are: every frame decoded to
 exactly the expected length, every bound above held. An input that breaks a rule of this document (§8) MUST produce an error, never bytes. A damage that breaks no rule
 (a changed literal byte inside a raw chunk, a flipped bit inside a zstd block) decodes to the declared size with other
@@ -332,7 +333,11 @@ magic, count, reserved and seal hold. *Damaged:* the magic is there and anything
 - Whole decode with a check: `xxhash` decides, as without a trailer. A reader MAY check the digest of every block instead only if the
   trailer is valid. Absent or damaged: `xxhash`.
 - Region read, trailer valid: every decoded block is checked against its digest before a byte of it is handed out; a mismatch is
-  an error. Absent: as before 5.1, structure only. Damaged: an error, because the caller would otherwise lose the check without notice.
+  an error. Absent: as before 5.1, structure and the zstd frames' own checksums. Damaged: an error, because the caller would otherwise lose
+  the check without notice.
+- Region read, trailer valid: a reader MAY leave the content checksums of the zstd frames unchecked (REGION-REGR-1). A frame's checksum covers
+  its whole chunk - for a 4 KiB read 66 to 90 KB were hashed -, the digest covers what is handed out. Damage in a part of a chunk that no
+  requested block uses then goes unreported by that read. In every other case the frame checksums are checked.
 - A reader that knows no trailer (every release up to 2.13) reads the archive as if it were not there.
 - A decode without a check stays without one.
 

@@ -13,6 +13,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     +1.5 us. Whole decodes keep the header's XXH3.
   - GPU library: whole decodes check the digests instead of the one serial XXH3; ranges, windows and plans of blocks are checked too.
   - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3.
+  - **Region reads as fast as before 2.10 again (REGION-REGR-1).** Since 2.10.0 every zstd frame carries a checksum, and libzstd hashed the whole
+    chunk, 66 to 90 KB, for a 4 KiB read. With a valid trailer the C++ and C99 readers leave the frame checksums to the block digests. 4 KiB
+    reads, EPYC 4344P, against archives without frame checksums: 2.14.0 +4.3 to +19.0 %; now -0.7 to +2.3 % (C99 handle) and +1.1 to +3.0 %
+    (C++, one call per read). Archives of 2.10 to 2.14 have no trailer and stay as slow; they have to be written again.
+    Claims `head_region_frame_sum`, `_c99` and controls.
   - Claims `head_bsum_*`.
 
 ## v2.14.0 — 2026-12-27

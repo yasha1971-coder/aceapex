@@ -247,3 +247,7 @@ head_bsum_reject_c99	always
 head_bsum_reject_c99_control	always
 head_bsum_seal_c99_control	always
 head_bsum_gpu_plan	always
+head_region_frame_sum	always
+head_region_frame_sum_control	always
+head_region_frame_sum_c99	always
+head_region_frame_sum_c99_control	always

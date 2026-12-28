@@ -146,6 +146,7 @@ typedef struct {
     struct { size_t idx; uint8_t* buf; size_t raw; unsigned age; } cc[4];   /* last decoded chunks */
     unsigned tick;
     ZSTD_DCtx* dctx;                   /* reused across chunks: one workspace per cursor */
+    int digests;                       /* REGION-REGR-1: every block made from these chunks is compared with its digest (FORMAT 5.1) */
 } Cur;
 static uint64_t fse_default_chunk(void){
     const char* e=ax_getenv("FSE_CHUNK"); uint64_t v=e?strtoull(e,0,10):0;
@@ -299,7 +300,13 @@ out:
 }
 /* decode chunk i into dst (raw bytes) */
 static int cur_chunk(Cur* c, size_t i, uint8_t* dst, size_t raw){
-    if(!c->dctx) c->dctx=ZSTD_createDCtx();   /* NULL -> fall back to one-shot decompress */
+    if(!c->dctx){ c->dctx=ZSTD_createDCtx();   /* NULL -> fall back to one-shot decompress */
+#ifndef AX_REGION_FRAME_SUMS   /* control of head_region_frame_sum_c99 only: the frame sums are computed as well */
+        /* REGION-REGR-1: the frame's XXH64 covers the whole chunk (64 KiB of literals for a 4 KiB read); the block's digest covers what is
+           handed out. A libzstd without the parameter (ZSTD_d_forceIgnoreChecksum) refuses it and goes on checking */
+        if(c->dctx && c->digests) (void)ZSTD_DCtx_setParameter(c->dctx,ZSTD_d_experimentalParam3,1);
+#endif
+    }
     uint64_t e=rd64(c->tab+8*i); const uint8_t* p=c->data+cur_coff(c,i); size_t n=cur_csize(c,i);
     if(c->kind==0){ if(e>>63){ memcpy(dst,p,raw); return 1; }
         if((e>>62)&1) return axr_decode(p,n,dst,raw)==0;
@@ -491,6 +498,7 @@ static int dec_block_x(Dec* d, size_t b, uint8_t* dst, int chk8){
     if(d->a.fast) return axf_dec_block_of(&d->a.fa,(uint32_t)b,dst) ? ACEAPEX_OK : ACEAPEX_ERR_DATA;
     if(d->a.fq) return fq_dec_block(d,b,dst);
     BO bov=bo_at(d->a.bo,b); const BO* bo=&bov; size_t sz=block_size_of(d,b); int err=0;
+    if(chk8 && d->a.dig) d->l.digests=d->o.digests=d->n.digests=d->c.digests=1;   /* compared below, before the block is handed out */
     { const uint64_t tmax=4*(uint64_t)d->a.bs+4096;   /* a block's token slices: at most 4 x block_size + 4 KiB (2.6.4, FORMAT_ACEPX2.md) */
       if(bo->off_sz>tmax || bo->len_sz>tmax || bo->cmd_sz>tmax) return ACEAPEX_ERR_DATA; }
     const uint8_t* L=cur_get(&d->l,bo->lit_off,bo->lit_sz,&err); if(err) return err;
