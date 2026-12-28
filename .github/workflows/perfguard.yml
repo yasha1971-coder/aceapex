@@ -39,6 +39,8 @@ jobs:
           import json, os
           cases = [{"label": f"level-{level}", "level": level, "control": ""}
                    for level in (1, 3, 9, 10, 13, 21, 22, 23, 27)] if os.environ["CONTROLS_ONLY"] != "true" else []
+          if cases:
+              cases.append({"label": "region", "level": 1, "control": "", "region": "yes"})   # REGION-REGR-1: 4, 16 and 64 KiB reads of a --ra archive
           cases.extend({"label": case, "level": 1, "control": case}
                        for case in ("identical", "slow-d", "archive-change"))
           print("cases=" + json.dumps({"include": cases}, separators=(",", ":")))
@@ -68,6 +70,7 @@ jobs:
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       LEVEL: ${{ matrix.level }}
       CONTROL: ${{ matrix.control }}
+      REGION: ${{ matrix.region }}
       DECLARED: ${{ inputs.archive_changes }}
       DECLARED_SPEED: ${{ inputs.speed_changes }}
       RELEASE_TAG: ${{ needs.matrix.outputs.release_tag }}
@@ -148,6 +151,7 @@ jobs:
           work="$RUNNER_TEMP/perfguard"
           control=()
           if [[ -n "$CONTROL" ]]; then control=(--control "$CONTROL"); fi
+          if [[ -n "$REGION" ]]; then control=(--region); fi
           release=()
           if [[ -n "${PERFGUARD_RELEASE_SHA:-}" ]]; then
             release=(--release-decoder "$work/release-build/aceapex" --release-tag "$RELEASE_TAG"

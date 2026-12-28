@@ -24,6 +24,9 @@ CORPUS_BYTES = 211_947_520
 # of the slow profiles takes seconds to a minute and does not show the two states: 5 rounds.
 ROUNDS = 15
 SLOW_ROUNDS = {21: 5, 22: 5, 23: 5}
+# REGION-REGR-1: reads of these sizes from a --ra archive, each side from the archive it wrote itself. 2.10.0 made them 4 to 19 % slower and no gate
+# saw it: every one of them decoded whole files only.
+REGION_BYTES = (4096, 16384, 65536)
 
 
 def sha256(path):
@@ -192,8 +195,8 @@ def compression_info(base, head):
     return {"base_mb_s": base, "head_mb_s": head, "change": head / base - 1, "aa": None, "limit": None, "state": "INFO"}
 
 
-def run_worker(executable, mode, raw, archive, number):
-    """One measurement in a process of its own: (archive bytes, MB/s)."""
+def run_worker(executable, mode, raw, archive, number, size=None):
+    """One measurement in a process of its own: (archive bytes, MB/s of the input, or of a read of size bytes)."""
     result = subprocess.run([str(executable.resolve()), mode, str(raw), str(archive), str(number)],
                             stdout=subprocess.PIPE, text=True, check=False)
     fields = result.stdout.split()
@@ -202,7 +205,7 @@ def run_worker(executable, mode, raw, archive, number):
     stored, ns = int(fields[0]), float(fields[1])
     if stored <= 0 or not math.isfinite(ns) or ns <= 0:
         raise RuntimeError("invalid benchmark worker timing")
-    return stored, raw.stat().st_size * 1000 / ns
+    return stored, (size or raw.stat().st_size) * 1000 / ns
 
 
 def round_order(index):
@@ -233,8 +236,38 @@ def check_profile(archive, level):
         raise RuntimeError("CM model for level 23 is absent in one revision; rebase on dev")
 
 
+def measure_region(args):
+    """Region reads: base and head each write a --ra archive of level 12 and read it. The speed limit is that of the decode; the archive's bytes are
+    not judged here (level 12 and --ra have their claims in the judge)."""
+    raw = args.input
+    if raw.stat().st_size != CORPUS_BYTES or sha256(raw) != CORPUS_SHA256:
+        raise RuntimeError("silesia.tar does not match the pinned corpus")
+    workers = {"b": (args.base, args.work / "base.ra"), "h": (args.head, args.work / "head.ra")}
+    sizes = {side: run_worker(worker, "compress-ra", raw, archive, 12)[0] for side, (worker, archive) in workers.items()}
+    os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+    rows = {}
+    for size in REGION_BYTES:
+        rounds = decode_rounds(ROUNDS, lambda side: run_worker(workers[side][0], "region", raw, workers[side][1], size, size)[1])
+        rows[str(size)] = speed_result([(row["b"][0], sum(row["h"]) / 2, row["b"][1]) for row in rounds])
+    receipt = {"level": 12, "control": None, "region": rows, "archive_sizes": [sizes["b"], sizes["h"]], "base": args.base_sha, "head": args.head_sha,
+               "would_fail": any(row["state"] == "FAIL" for row in rows.values())}
+    args.output.write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    print(render_region(receipt), end="")
+    return int(receipt["would_fail"])
+
+
+def render_region(row):
+    lines = ["| Region read, `--ra` | us, base → PR (paired Δ of the rate) | A/A / limit | |", "|---:|---:|---:|---|"]
+    for size, d in row["region"].items():
+        base, head = (int(size) / d[key] for key in ("base_mb_s", "head_mb_s"))
+        lines.append(f"| {int(size) >> 10} KiB | {base:.1f} → {head:.1f} ({d['change']:+.2%}) | {d['aa']:.2%} / {d['limit']:.2%} | {d['state']} |")
+    return "\n".join(lines) + "\n"
+
+
 def measure(args):
     args.work.mkdir(parents=True, exist_ok=True)
+    if args.region:
+        return measure_region(args)
     level = args.level
     case = args.control
     if case:
@@ -346,12 +379,16 @@ def render(rows):
 def summarize(args):
     files = sorted(args.input.glob("perfguard-*/perfguard-result.json"))
     rows = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+    regions = [row for row in rows if "region" in row]
+    rows = [row for row in rows if "region" not in row]
     production = [row for row in rows if row["control"] is None]
     controls = {row["control"]: row for row in rows if row["control"]}
     control_failures = 0
     print("## Performance guard\n")
     if production:
         print(render(production))
+    for row in regions:
+        print(render_region(row))
     for case in CONTROLS:
         if case in controls:
             row = controls[case]
@@ -363,7 +400,8 @@ def summarize(args):
     expected_levels = () if args.controls_only else LEVELS
     return int(tuple(sorted(r["level"] for r in production)) != expected_levels
                or tuple(sorted(controls)) != tuple(sorted(CONTROLS))
-               or control_failures or any(row["would_fail"] for row in production))
+               or len(regions) != (0 if args.controls_only else 1)
+               or control_failures or any(row["would_fail"] for row in production + regions))
 
 
 def main():
@@ -374,6 +412,7 @@ def main():
         run.add_argument(f"--{name}", type=Path, required=True)
     run.add_argument("--level", type=int, choices=LEVELS, required=True)
     run.add_argument("--control", choices=CONTROLS)
+    run.add_argument("--region", action="store_true")
     run.add_argument("--declared", default="")
     run.add_argument("--declared-speed", default="")
     run.add_argument("--release-decoder", type=Path)
