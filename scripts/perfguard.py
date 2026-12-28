@@ -1,7 +1,6 @@
-"""Pair perfguard driver runs and write GitHub Actions evidence."""
+"""Pair perfguard worker processes and write GitHub Actions evidence."""
 
 import argparse
-from contextlib import contextmanager
 from fractions import Fraction
 import filecmp
 import hashlib
@@ -16,11 +15,15 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-LEVELS = (1, 3, 9, 10, 13, 21, 22, 23)
+LEVELS = (1, 3, 9, 10, 13, 21, 22, 23, 27)
 CONTROLS = ("identical", "slow-d", "archive-change")
 CORPUS_SHA256 = "a667bac80089b3d04d5496772149e632f0758974b0579d743cd8d6e5e0d63eb2"
 CORPUS_BYTES = 211_947_520
-ROUNDS = 5
+# PERFGUARD-PAIR-1: every decode figure comes from a new process. Level 1 has two speed states about 3 % apart, picked when a process starts;
+# with 15 rounds the median settles (simulated on 140 measured processes: a 5 % slowdown is caught in 99.9 %, equal versions never fail). A decode
+# of the slow profiles takes seconds to a minute and does not show the two states: 5 rounds.
+ROUNDS = 15
+SLOW_ROUNDS = {21: 5, 22: 5, 23: 5}
 
 
 def sha256(path):
@@ -161,8 +164,11 @@ def release_round_trip(decoder, archive, raw, work):
 
 
 def speed_result(samples, *, same_invocation=False, declared=None):
+    """samples: one (base, head, base) rate triple per round, the two base rates from different processes. A/A is the change's own statistic
+    taken base against base, |median of the signed differences|: a median of absolute differences would be about 3 % on a level with two
+    speed states, the limit 6 %, and a 5 % slowdown would pass (PERFGUARD-PAIR-1)."""
     base_rates = [(a + b) / 2 for a, _, b in samples]
-    aa = median(abs(a - b) / ((a + b) / 2) for a, _, b in samples)
+    aa = abs(median((a - b) / ((a + b) / 2) for a, _, b in samples))
     change = median(new / ref - 1 for (_, new, _), ref in zip(samples, base_rates, strict=True))
     limit = max(0.03, 2 * aa)
     slower = change < -limit and not math.isclose(change, -limit, rel_tol=1e-12, abs_tol=1e-12)
@@ -182,51 +188,45 @@ def speed_result(samples, *, same_invocation=False, declared=None):
     return result
 
 
-def compression_info(rounds):
-    base = [r["C"] for row in rounds for r in (row[0], row[2]) if r["C"] is not None]
-    head = [row[1]["C"] for row in rounds if row[1]["C"] is not None]
-    if len(base) != 1 or len(head) != 1:
-        raise RuntimeError("expected one full compression per build")
-    return {"base_mb_s": base[0], "head_mb_s": head[0], "change": head[0] / base[0] - 1,
-            "aa": None, "limit": None, "state": "INFO"}
+def compression_info(base, head):
+    return {"base_mb_s": base, "head_mb_s": head, "change": head / base - 1, "aa": None, "limit": None, "state": "INFO"}
 
 
-@contextmanager
-def driver(executable, raw, archive, level, delay=0):
-    with subprocess.Popen([str(executable.resolve()), str(raw), str(archive), str(level), str(delay)],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
-        try:
-            if process.stdout.readline().strip() != "ready":
-                raise RuntimeError("benchmark worker did not start")
-            yield process
-        except BaseException:
-            process.kill()
-            raise
-        finally:
-            process.stdin.close()
-        if process.wait() != 0:
-            raise RuntimeError("benchmark worker returned an error")
-
-
-def measure_round(process, input_bytes):
-    process.stdin.write("round\n")
-    process.stdin.flush()
-    response = process.stdout.readline().split()
-    if len(response) != 3:
-        raise RuntimeError("benchmark worker returned no timing record")
-    stored, d_ns = int(response[0]), float(response[2])
-    c_ns = None if response[1] == "-" else float(response[1])
-    if stored <= 0 or not all(math.isfinite(t) and t > 0 for t in (c_ns, d_ns) if t is not None):
+def run_worker(executable, mode, raw, archive, number):
+    """One measurement in a process of its own: (archive bytes, MB/s)."""
+    result = subprocess.run([str(executable.resolve()), mode, str(raw), str(archive), str(number)],
+                            stdout=subprocess.PIPE, text=True, check=False)
+    fields = result.stdout.split()
+    if result.returncode != 0 or len(fields) != 2:
+        raise RuntimeError(f"benchmark worker failed: {mode}, exit {result.returncode}")
+    stored, ns = int(fields[0]), float(fields[1])
+    if stored <= 0 or not math.isfinite(ns) or ns <= 0:
         raise RuntimeError("invalid benchmark worker timing")
-    return {"stored": stored, "c_ns": c_ns, "d_ns": d_ns,
-            "C": None if c_ns is None else input_bytes * 1000 / c_ns, "D": input_bytes * 1000 / d_ns}
+    return stored, raw.stat().st_size * 1000 / ns
+
+
+def round_order(index):
+    """Base first in even rounds, head first in odd ones; each side runs twice and both hold the same mean place in the round."""
+    return "bhhb" if index % 2 == 0 else "hbbh"
+
+
+def decode_rounds(count, decode):
+    """decode('b' or 'h') -> MB/s of a new process. Returns per round its order and the rates of each side in the order they ran."""
+    rounds = []
+    for index in range(count):
+        row = {"order": round_order(index), "b": [], "h": []}
+        for side in row["order"]:
+            row[side].append(decode(side))
+        rounds.append(row)
+        print(f"Round {index + 1}: {row}", flush=True)
+    return rounds
 
 
 def check_profile(archive, level):
     with archive.open("rb") as stream:
         header = stream.read(50)
     # BWT-TAR-1: level 22 writes version 7 for a tar whose record cuts differ from 8 MiB blocks (silesia.tar), else version 5
-    expected = {3} if level in (1, 3, 9, 10) else {4} if level in (21, 23) else {5, 7} if level == 22 else {2}
+    expected = {3} if level in (1, 3, 9, 10) else {4} if level in (21, 23) else {5, 7} if level == 22 else {9} if level == 27 else {2}
     if header[:8] != b"ACEPX2\0\0" or int.from_bytes(header[8:12], "little") not in expected:
         raise RuntimeError(f"expected profile for level {level} is absent in one revision; rebase on dev")
     if level == 23 and (len(header) < 50 or header[48] != 4):
@@ -254,27 +254,30 @@ def measure(args):
         declared_speed = approved_speed(event, args.declared_speed)
         declared_size = approved_size(event)
 
-    # Pin both comparison workers to the first allowed logical CPU.
+    # Pin the workers (children inherit it) to the first allowed logical CPU.
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
-    size = raw.stat().st_size
     base_path, head_path = args.work / "base.ace", args.work / "head.ace"
     head_level = 3 if case == "archive-change" else level
     head_binary = args.base if case else args.head
     delay = 40 if case == "slow-d" else 0
     worker_digests = [sha256(path) for path in (args.base, head_binary)]
-    rounds = []
-    with driver(args.base, raw, base_path, level) as base, driver(head_binary, raw, head_path, head_level, delay) as head:
-        for index in range(ROUNDS):
-            values = [measure_round(p, size) for p in (base, head, base)]
-            if index % 2:
-                values[0], values[2] = values[2], values[0]
-            rounds.append(values)
-            print(f"Round {index + 1}: {values}", flush=True)
+    workers = {"b": (args.base, base_path, 0), "h": (head_binary, head_path, delay)}
+    stored, c_rates = {}, {}
+    for side, side_level in (("b", level), ("h", head_level)):
+        stored[side], c_rates[side] = run_worker(workers[side][0], "compress", raw, workers[side][1], side_level)
+
+    def decode(side):
+        executable, archive, pause = workers[side]
+        size, rate = run_worker(executable, "decode", raw, archive, pause)
+        if size != stored[side]:
+            raise RuntimeError("archive sizes differ from timed receipts")
+        return rate
+
+    rounds = decode_rounds(SLOW_ROUNDS.get(level, ROUNDS), decode)
     check_profile(base_path, level)
     check_profile(head_path, head_level)
     archive_sizes = [path.stat().st_size for path in (base_path, head_path)]
-    if any([a["stored"], h["stored"], b["stored"]] != [archive_sizes[0], archive_sizes[1], archive_sizes[0]]
-           for a, h, b in rounds):
+    if archive_sizes != [stored["b"], stored["h"]]:
         raise RuntimeError("archive sizes differ from timed receipts")
     digests = [sha256(path) for path in (base_path, head_path)]
     changed = archive_sizes[0] != archive_sizes[1] or digests[0] != digests[1]
@@ -293,8 +296,8 @@ def measure(args):
     archive_state, archive_reason = archive_verdict(changed, level in declared, archive_sizes, verify_release, new_version,
                                                    declared_size.get(level))
     same_invocation = not changed and not delay and head_level == level and worker_digests[0] == worker_digests[1]
-    speed = {"C": compression_info(rounds),
-             "D": speed_result([[r["D"] for r in triplet] for triplet in rounds], same_invocation=same_invocation,
+    speed = {"C": compression_info(c_rates["b"], c_rates["h"]),
+             "D": speed_result([(row["b"][0], sum(row["h"]) / 2, row["b"][1]) for row in rounds], same_invocation=same_invocation,
                                declared=declared_speed.get(level))}
     failed = archive_state == "FAIL" or speed["D"]["state"] == "FAIL"
     receipt = {"level": level, "control": case, "base": args.base_sha, "head": args.head_sha,
