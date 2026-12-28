@@ -133,7 +133,7 @@ if [ -x ./aceapex ]; then R=verify/repro/fastq_cli; fqn=0; fqbad=""
 else printf 'head_fastq_cli\tfail\t./aceapex missing (built by make in the judge)\nhead_fastq_cli_control\tfail\t./aceapex missing\n'; fi
 # head_ra_profile (+ control): aceapex_compress_ra - the default profile with 64 KiB blocks, same format, default bytes untouched
 # (2.10, ARCH-GPU-1C); head_ra_c99: the C99 decoder (axdec above) reads those archives byte for byte
-for v in "" "-DAX_RA_LEAK"; do n=head_ra_profile; [ -n "$v" ] && n=head_ra_profile_control
+for v in "" "-DAX_RA_LEAK" "-DAX_BSUM_NO_RULE"; do case "$v" in "") n=head_ra_profile;; *LEAK) n=head_ra_profile_control;; *) n=head_bsum_small_blocks_control;; esac
   if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING $v -Isrc -o $T/ra_test scripts/ra_profile_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/ra.err; then
     mkdir -p $T/ra; $T/ra_test $T/ra 2>/dev/null || true
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/ra.err | tr '\n\t' '  ')"; fi; done

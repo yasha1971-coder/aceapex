@@ -109,9 +109,18 @@ static const char* ax_cfg(const char* name) {
     if (!strcmp(name, "FSE_CHUNK")) return "4096";
     if (!strcmp(name, "AX_PROFILE") && g_ra == 2) return "open";
     return nullptr; }
-// who writes the block digest trailer (FORMAT_ACEPX2 5.1): --ra, --ra-gpu; in builds with ACEAPEX_ENV_TUNING also AX_BSUM=1, for block sizes --ra
-// does not write
-static bool ax_bsum_on() { if (g_ra) return true; const char* e = ax_getenv("AX_BSUM"); return e && e[0] == '1' && !e[1]; }
+// who writes the block digest trailer (FORMAT_ACEPX2 5.1): every version-2 archive with blocks of at most 64 KiB (Yakiv 28.12.2026). Such blocks are chosen
+// for region reads: --ra, --ra-gpu, or ACEAPEX_BS in builds with ACEAPEX_ENV_TUNING. No level picks them by itself (compute_block_size: 256 KiB and more),
+// so the bytes of the levels do not change. AX_BSUM=1 / 0 (tuning builds): always / never, for re-encoding the fixtures written before.
+static bool ax_bsum_on(uint64_t block_size) {
+    if (g_ra) return true;
+    const char* e = ax_getenv("AX_BSUM"); if (e && (e[0] == '0' || e[0] == '1') && !e[1]) return e[0] == '1';
+#ifdef AX_BSUM_NO_RULE   // control of head_bsum_small_blocks only
+    (void)block_size; return false;
+#else
+    return block_size <= 65536;
+#endif
+}
 extern thread_local int g_input_is_dna;
 extern thread_local int g_enc_level;
 static thread_local std::atomic<int> t_dec_err_own{0};
@@ -2430,7 +2439,7 @@ static int do_compress(const char* in_path, const char* out_path, int threads, i
     fwrite(boffs.data(),sizeof(BlockOffsets),num_blocks,fout);
     fwrite(zlit,1,zlit_sz,fout); fwrite(zoff,1,zoff_sz,fout);
     fwrite(zlen,1,zlen_sz,fout); fwrite(zcmd,1,zcmd_sz,fout);
-    if (ax_bsum_on()) {   // --ra, --ra-gpu: the block digest trailer (BLOCKSUM-1), as aceapex_compress_ra writes it
+    if (ax_bsum_on(hdr.block_size)) {   // the block digest trailer (BLOCKSUM-1), as the library writes it
         std::vector<uint8_t> t((size_t)axbs_size(num_blocks)); axbs_write(t.data(), (const uint8_t*)&hdr, src, src_size, hdr.block_size, hdr.num_blocks);
         fwrite(t.data(),1,t.size(),fout); total_z+=t.size(); }
     if (ax_cli_close_out(fout,out_path)) return 1;

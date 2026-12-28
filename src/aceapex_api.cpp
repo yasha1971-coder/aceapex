@@ -95,7 +95,7 @@ static int64_t ax_compress_impl(
 
     size_t total=sizeof(hdr)+nb*sizeof(BlockOffsets)
                  +zls+zos+zns+zcs;
-    const size_t tr = ax_bsum_on() ? (size_t)axbs_size(nb) : 0;   // --ra, --ra-gpu: the block digest trailer (BLOCKSUM-1)
+    const size_t tr = ax_bsum_on(hdr.block_size) ? (size_t)axbs_size(nb) : 0;   // blocks of at most 64 KiB (--ra, --ra-gpu): the block digest trailer (BLOCKSUM-1)
     if (total>dst_capacity || tr>dst_capacity-total) return ACEAPEX_ERR_BUFFER;
 
     uint8_t* p=(uint8_t*)dst;

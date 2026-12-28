@@ -19,6 +19,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     (C++, one call per read). Archives of 2.10 to 2.14 have no trailer and stay as slow; they have to be written again.
     Claims `head_region_frame_sum`, `_c99` and controls.
   - Claims `head_bsum_*`.
+- **The trailer goes with small blocks (Yakiv, 28.12.2026):** every version-2 archive with blocks of at most 64 KiB carries it, not only `--ra` and
+  `--ra-gpu`: `ACEAPEX_BS` ≤ 65536 in the CLI and in tuning builds. Such archives grow by 24 bytes + 8 per block (4 KiB blocks: +0.4 %, 16 KiB:
+  +0.1 %) and are read by every release from 2.0. No level cuts blocks below 256 KiB by itself, so the bytes of the levels do not change.
+  `AX_BSUM=0` writes the archives of before. Claim `head_bsum_small_blocks` and its control.
 
 ## v2.14.0 — 2026-12-27
 

@@ -346,8 +346,10 @@ library uses them for whole decodes and for ranges. An archive whose digests are
 damage (the seal covers `xxhash`), only from a faulty or malicious writer; the CPU readers refuse it, the GPU library does not
 look at `xxhash` when the trailer is valid. Neither hash protects against a malicious writer.
 
-**Who writes it.** `--ra` and `--ra-gpu` (`aceapex_compress_ra`, `aceapex_compress_ra_gpu`). The bytes of the levels without these
-options do not change.
+**Who writes it.** Every version-2 archive whose blocks are at most 64 KiB: `--ra` and `--ra-gpu` (`aceapex_compress_ra`,
+`aceapex_compress_ra_gpu`), and `ACEAPEX_BS` ≤ 65536 in the CLI and in tuning builds ([ENVIRONMENT.md](ENVIRONMENT.md)). Small blocks are chosen
+for region reads, and those need it. The levels cut blocks of 256 KiB or more by themselves: without these options no byte of any level changes.
+It costs 24 bytes + 8 per block: about 0.4 % of an archive at 4 KiB blocks, 0.1 % at 16 KiB, 0.03 to 0.05 % at 64 KiB.
 
 ## 6. Versioning
 
