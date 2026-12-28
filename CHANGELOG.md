@@ -12,7 +12,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   - C++ and C99: region and range reads check every block they decode (until now: structure only). 4 KiB, one thread, EPYC 4344P: +0.9 to
     +1.5 us. Whole decodes keep the header's XXH3.
   - GPU library: whole decodes check the digests instead of the one serial XXH3; ranges, windows and plans of blocks are checked too.
-  - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3.
+  - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3. A trailer whose magic is damaged counts as damaged, not as
+    missing: it is known by its size or by its count (TRINITY-REVIEW-181: one bit of the magic and one of the data gave a region with other bytes and
+    success). A file cut exactly in front of its trailer cannot be told from an archive that never had one. Claims `head_bsum_magic`, `_c99`,
+    `_python` and controls.
   - **Region reads as fast as before 2.10 again (REGION-REGR-1).** Since 2.10.0 every zstd frame carries a checksum, and libzstd hashed the whole
     chunk, 66 to 90 KB, for a 4 KiB read. With a valid trailer the C++ and C99 readers leave the frame checksums to the block digests. 4 KiB
     reads, EPYC 4344P, against archives without frame checksums: 2.14.0 +4.3 to +19.0 %; now -0.7 to +2.3 % (C99 handle) and +1.1 to +3.0 %

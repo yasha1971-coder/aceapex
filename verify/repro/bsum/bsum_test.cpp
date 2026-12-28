@@ -9,6 +9,8 @@
 //             a second archive, bytes behind a valid trailer: read as without them; 6000 one-byte changes of the data (4500 in a --ra-gpu
 //             archive, 1500 in a --ra one): no region read returns success with other bytes; data and trailer changed together, 2000 times:
 //             other bytes only where the magic itself was hit (then there is no trailer).
+//  magic      (head_bsum_magic, TRINITY-REVIEW-181) the magic damaged - each bit, alone and with foreign bytes behind, replaced, cut - together with one bit of raw
+//             chunks, which have no checksum of their own: no read with other bytes; magic_flip.aet, a stored one, refused. Control -DAXBS_MAGIC_ONLY.
 //  Controls: -DAXBS_NO_DIGEST (digests not compared): silent wrong regions appear; -DAXBS_NO_SEAL: a trailer whose digest byte changed is taken
 //             for valid and a region of an intact block is refused by the wrong digest while the foreign trailer is not recognised.
 //  frame sum  (REGION-REGR-1, head_region_frame_sum) the four bytes of a zstd frame's own checksum changed, last frame of each stream of the --ra
@@ -60,7 +62,7 @@ static B load(const std::string& p) { FILE* f = fopen(p.c_str(), "rb"); B v; uns
 static void save(const std::string& p, const B& b) { FILE* f = fopen(p.c_str(), "wb"); if (f) { fwrite(b.data(), 1, b.size(), f); fclose(f); } }
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
-    const std::string dir = argv[1]; int ok = 0, n = 0; std::string bad; B A, X, A2; uint64_t q = 11;
+    const std::string dir = argv[1]; int ok = 0, n = 0; std::string bad; B A, X, A2; uint64_t q = 11; B A4, X4;
 #ifdef BS_C99
 #define WHO "C99 decoder"
 #define SUF "_c99"
@@ -83,7 +85,7 @@ int main(int argc, char** argv) {
         for (const B* p : {(const B*)&a, (const B*)&cut}) { for (int v = 0; v < 2; v++) g = g && whole(*p, o, sz, v) == (int64_t)sz && !memcmp(o.data(), x.data(), sz) && o[sz] == 0xA5;
             for (int i = 0; i < 20 && g; i++) { const uint64_t l = 1 + rnd(q) % std::min<size_t>(sz, 70000), f0 = rnd(q) % (sz - l + 1); g = reads(*p, x, f0, l) == 1; } }
         if (g) ok++; else bad += " " + id;
-        if (sz == 300000 && kind == 0) { if (gpu) A2 = a; else { A = a; X = x; } } }
+        if (sz == 300000 && kind == 0) { if (gpu) A2 = a; else { A = a; X = x; } } if (sz == 300000 && kind == 2 && gpu) { A4 = a; X4 = x; } }
 #ifndef BS_C99
     { n++; unsigned char e[256]; if (aceapex_compress_ra(e, 0, e, sizeof e, 12, 1) == 68) ok++; else bad += " empty"; }
 #endif
@@ -94,15 +96,27 @@ int main(int argc, char** argv) {
     for (size_t i = E + 8; i < A.size(); i++) { B m = A; m[i] ^= (unsigned char)(1u << (i & 7)); damaged(m, "trailer byte"); }
     for (size_t k = E + 8; k < A.size(); k++) damaged(B(A.begin(), A.begin() + (long)k), "cut trailer");
     { B m(A.begin(), A.begin() + (long)E); m.insert(m.end(), A2.begin() + (long)streams_end(A2), A2.end()); damaged(m, "trailer of another archive"); }
-    for (size_t i = E; i < E + 8; i++) { B m = A; m[i] ^= 1; same(m, "magic byte (absent)"); }
-    for (size_t k = E; k < E + 8; k++) same(B(A.begin(), A.begin() + (long)k), "cut magic (absent)");
+    for (size_t i = E; i < E + 8; i++) { B m = A; m[i] ^= 1; damaged(m, "magic byte"); }
+    for (size_t k = E + 1; k < E + 8; k++) damaged(B(A.begin(), A.begin() + (long)k), "cut magic");
+    same(B(A.begin(), A.begin() + (long)E), "no trailer");
     { const B c(A.begin(), A.begin() + (long)E); for (int i = 0; i < 4; i++) { B m = i == 3 ? A : c; if (i == 0) m.insert(m.end(), 200, 0); if (i == 1) m.insert(m.end(), A2.begin(), A2.end()); if (i == 2) for (int k = 0; k < 500; k++) m.push_back((unsigned char)rnd(q)); if (i == 3) m.insert(m.end(), 77, 0xEE); same(m, "foreign bytes"); } }
+    // magic: raw chunks (A4: random bytes in the open profile) have no checksum of their own; the trailer's magic and the data damaged together
+    int mg_n = 0, mg_silent = 0, mg_ref = 0; { const size_t e4 = streams_end(A4), n4 = X4.size(); std::vector<B> bad4;
+        for (int b = 0; b < 64; b++) { B m = A4; m[e4 + (size_t)b / 8] ^= (unsigned char)(1u << (b & 7)); bad4.push_back(m); m.insert(m.end(), 100, (unsigned char)b); bad4.push_back(m); }   // every bit; the same with foreign bytes behind
+        for (int k = 0; k < 4; k++) { B m = A4; for (int i = 0; i < 8; i++) m[e4 + (size_t)i] = k == 0 ? 0 : k == 1 ? 0xFF : k == 2 ? (unsigned char)rnd(q) : (unsigned char)"AXBSUM02"[i]; bad4.push_back(m); }
+        for (size_t k = 1; k < 8; k++) bad4.push_back(B(A4.begin(), A4.begin() + (long)(e4 + k)));   // cut inside the magic
+        for (const B& w : bad4) for (int i = 0; i < 6; i++) { B m = w; m[e4 - 1 - rnd(q) % 200000] ^= (unsigned char)(1u << (rnd(q) % 8)); int r = 0; for (uint64_t f0 = 0; f0 < n4; f0 += 60000) { const int z = reads(m, X4, f0, std::min<uint64_t>(60000, n4 - f0)); mg_n++; if (z == 2) r = 2; else if (z == 0) mg_ref++; } mg_silent += r == 2; }
+#ifndef AXBS_MAGIC_ONLY
+        const B s = load("verify/repro/bsum/magic_flip.aet"), sx = make(20000, 2);   // the regression input: 20000 random bytes, one bit of the data and one of the magic changed (as example_magic_flip.aet of TRINITY-REVIEW-181)
+        if (s.size() < 20000 || reads(s, sx, 0, 16384) != 0 || reads(s, sx, 0, 20000) != 0) { mg_silent++; }
+#endif
+    }
     // the data: --ra-gpu (A2: raw and rANS pieces, no checksum of their own) and --ra (A: zstd frames, whose own checksum libzstd checks)
     int ra_silent = 0, unexplained = 0;
     for (int i = 0; i < 6000; i++) { const bool g = i % 4 != 0; const B& a = g ? A2 : A; B m = a; const size_t e = streams_end(a), at = rnd(q) % e; m[at] ^= (unsigned char)(1u << (rnd(q) % 8)); const uint64_t l = 1 + rnd(q) % 3000, f0 = rnd(q) % (N - l + 1); const int r = reads(m, X, f0, l);
         if (r == 2) { silent++; ra_silent += !g; } else if (r) right++; else ref++; }
     for (int i = 0; i < 2000; i++) { B m = A2; const size_t e = streams_end(A2), tb = e + rnd(q) % (m.size() - e); m[68 + rnd(q) % (e - 68)] ^= (unsigned char)(1u << (rnd(q) % 8)); m[tb] ^= (unsigned char)(1u << (rnd(q) % 8)); const uint64_t l = 1 + rnd(q) % 3000, f0 = rnd(q) % (N - l + 1); if (reads(m, X, f0, l) == 2) { both++; unexplained += tb >= e + 8; } }
-#if !defined(AXBS_NO_DIGEST) && !defined(AXBS_NO_SEAL)
+#if !defined(AXBS_NO_DIGEST) && !defined(AXBS_NO_SEAL) && !defined(AXBS_MAGIC_ONLY)
     {   int fr = 0, with = 0, without = 0, lit = 0; size_t e = 68 + 64 * (size_t)rd(&A[24], 4);
         for (int s = 0; s < 4; s++) { e += (size_t)rd(&A[36 + 8 * (size_t)s], 8); if (!rd(&A[36 + 8 * (size_t)s], 8)) continue;
             for (size_t k = 1; k <= 4; k++) { B m = A; m[e - k] ^= 0x10; const B c(m.begin(), m.begin() + (long)E); const int64_t w = whole(c, o, N, false);
@@ -115,7 +129,9 @@ int main(int argc, char** argv) {
 #endif
     }
 #endif
-#if defined(AXBS_NO_DIGEST)
+#if defined(AXBS_MAGIC_ONLY)
+    printf("head_bsum_magic" SUF "_control\t%s\t" WHO ", the magic alone tells a trailer (BLOCKSUM-1): %d archives with the magic and the data damaged hand out other bytes with success\n", mg_silent ? "pass" : "fail", mg_silent); (void)ok; (void)ra_silent; (void)unexplained; (void)both; return 0;
+#elif defined(AXBS_NO_DIGEST)
     printf("head_bsum_reject" SUF "_control\t%s\t" WHO ", digests not compared: %d of 6000 one-byte changes give a region with other bytes and success (%d of them in the zstd-framed --ra archive)\n", silent ? "pass" : "fail", silent, ra_silent); (void)ok; (void)both; (void)unexplained; return 0;
 #elif defined(AXBS_NO_SEAL)
     printf("head_bsum_seal" SUF "_control\t%s\t" WHO ", seal not compared: %d of %d damaged trailers are not recognised as damaged\n", t_ok < t_n ? "pass" : "fail", t_n - t_ok, t_n); (void)ok; (void)ra_silent; (void)unexplained; return 0;
@@ -127,11 +143,12 @@ int main(int argc, char** argv) {
            ", stream; none written without --ra, none for the empty input",
 #endif
            bad.c_str());
+    printf("head_bsum_magic" SUF "\t%s\t" WHO ": the trailer's magic damaged (each of 64 bits, with and without foreign bytes behind, replaced, cut) together with the data of raw chunks: %d reads, %d refused, archives with other bytes %d; the stored magic_flip.aet refused\n", mg_silent == 0 && mg_ref > 0 ? "pass" : "fail", mg_n, mg_ref, mg_silent);
     // data and trailer changed together: other bytes are possible only where the magic itself was hit - then the archive has no trailer and a
     // region is checked for structure only, as before 5.1
     const bool p = t_ok == t_n && f_ok == f_n && silent == 0 && unexplained == 0;
     printf("head_bsum_reject" SUF "\t%s\t" WHO ": %d/%d damaged trailers (every byte, every cut, another archive's): region and ranges refused, checked whole decode right; %d/%d foreign or absent ones: read as without; 6000 one-byte changes of the data (4500 in a --ra-gpu archive): silent %d, refused %d, right %d; data and trailer changed together (2000): silent %d, %d of them with the magic intact%s%s\n",
            p ? "pass" : "fail", t_ok, t_n, f_ok, f_n, silent, ref, right, both, unexplained, rb.empty() ? "" : "; first: ", rb.c_str());
-    return ok == n && p ? 0 : 1;
+    return ok == n && p && mg_silent == 0 ? 0 : 1;
 #endif
 }
