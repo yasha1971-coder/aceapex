@@ -541,9 +541,10 @@ struct BatchTask {
     std::atomic<size_t> next;
 };
 
-// Blocks b0..b1 of the batch into out (their start), with an error flag of their own: a damaged span fails here and nowhere else (RANGES-1). false: at least
+// Blocks b0..b1 of the batch into out (their start; nullptr: the thread's span buffer of need bytes, taken behind the streams' windows - taken before them it
+// moved batches on 1 MiB blocks by +1 % and -2 %), with an error flag of their own: a damaged span fails here and nowhere else (RANGES-1). false: at least
 // one block is bad, or there is no memory (then the call is marked, ax_oom).
-bool batch_span(const BatchTask* t, AxKeep& K, uint32_t b0, uint32_t b1, uint8_t* out) {
+bool batch_span(const BatchTask* t, AxKeep& K, uint32_t b0, uint32_t b1, uint8_t*& out, size_t need) {
 #ifndef AX_RANGES_GROUP                                  // negative control of head_ranges_local: as until 2.14.0, one flag for the whole call
     std::atomic<int> err{0};
     struct Flag { std::atomic<int>* o; explicit Flag(std::atomic<int>* e) : o(t_dec_err) { t_dec_err = e; } ~Flag() { t_dec_err = o; } } flag(&err);
@@ -556,6 +557,7 @@ bool batch_span(const BatchTask* t, AxKeep& K, uint32_t b0, uint32_t b1, uint8_t
     uint8_t* len = fse_range(K, AxKeep::LEN, t->zlen, (size_t)t->S->z[2], (size_t)lo[2], (size_t)hi[2], &wn);
     uint8_t* cmd = fse_range(K, AxKeep::CMD, t->zcmd, (size_t)t->S->z[3], (size_t)lo[3], (size_t)hi[3], &wc);
     if (!lit || !off || !len || !cmd || g_dec_err) return false;
+    if (!out && !(out = K.get(AxKeep::SPAN, need))) { ax_nomem(); return false; }   // the call reports ACEAPEX_ERR_MEMORY (2.6.3)
     for (uint32_t b = b0; b <= b1; b++) {
         const BlockOffsets bo = ax_bo(t->boffs, b); const uint64_t at = (uint64_t)b * h.block_size;
         const size_t bsz = (size_t)std::min<uint64_t>((uint64_t)h.orig_size - at, (uint64_t)h.block_size);
@@ -571,7 +573,8 @@ void batch_halves(const BatchTask* t, AxKeep& K, uint32_t b0, uint32_t b1, uint3
     if (b0 == b1 || ax_oom()) { memset(bad + (b0 - g0), 1, b1 - b0 + 1); return; }
     const uint32_t m = b0 + (b1 - b0) / 2;
     for (int k = 0; k < 2; k++) { const uint32_t x = k ? m + 1 : b0, y = k ? b1 : m;
-        if (!batch_span(t, K, x, y, out + (size_t)((uint64_t)(x - g0) * t->hdr->block_size))) batch_halves(t, K, x, y, g0, out, bad); }
+        uint8_t* o = out + (size_t)((uint64_t)(x - g0) * t->hdr->block_size);
+        if (!batch_span(t, K, x, y, o, 0)) batch_halves(t, K, x, y, g0, out, bad); }
 }
 
 // Один рабочий берёт группы подряд идущих запросов. Группа — это набор запросов,
@@ -591,14 +594,14 @@ void* batch_worker(void* arg) {
         const Group& G = t->g[gi];
         const uint64_t span_start = (uint64_t)G.b0 * h.block_size;   // 64-bit: wrapped a 32-bit size_t (2.6.4)
         const uint64_t span_end = std::min<uint64_t>((uint64_t)(G.b1 + 1) * h.block_size, (uint64_t)h.orig_size);
-        uint8_t* span = K.get(AxKeep::SPAN, (size_t)(span_end - span_start) + 64);
-        if (!span) ax_nomem();                             // the call reports ACEAPEX_ERR_MEMORY (2.6.3)
+        const size_t need = (size_t)(span_end - span_start) + 64; uint8_t* span = nullptr;
         // A damaged block refuses the requests that need it and no other (aceapex.h; RANGES-1). Until 2.14.0 the whole group failed with it, and through the
         // call's error flag every group decoded later
-        bool some = false, all = !span;
-        if (span && !batch_span(t, K, G.b0, G.b1, span)) {
+        bool some = false, all = false;
+        if (!batch_span(t, K, G.b0, G.b1, span, need)) {
 #ifndef AX_RANGES_GROUP
             if (G.last - G.first == 1 || ax_oom()) all = true;
+            else if (!span && !(span = K.get(AxKeep::SPAN, need))) { ax_nomem(); all = true; }
             else { bad.assign((size_t)(G.b1 - G.b0) + 1, 0); some = true; batch_halves(t, K, G.b0, G.b1, G.b0, span, bad.data()); }
 #else
             all = true;
