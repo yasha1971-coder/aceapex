@@ -131,7 +131,7 @@ static int open_arc(const void* src, size_t n, Arc* a){
           if(o.lit_off!=ex[0] || o.off_off!=ex[1] || o.len_off!=ex[2] || o.cmd_off!=ex[3]) return ACEAPEX_ERR_DATA;
           ex[0]=o.lit_off+o.lit_sz; ex[1]=o.off_off+o.off_sz; ex[2]=o.len_off+o.len_sz; ex[3]=o.cmd_off+o.cmd_sz; } }
 #endif
-    a->bsum=axbs_find(p,n,(size_t)need,a->nb,&a->dig);    /* BLOCKSUM-1 (FORMAT 5.1): region and ranges reads use it, whole decodes keep the XXH3 */
+    a->bsum=axbs_region(p,n,(size_t)need,a->nb,&a->dig);    /* BLOCKSUM-1 (FORMAT 5.1): region and ranges reads use it, whole decodes keep the XXH3 */
     return ACEAPEX_OK;
 }
 
