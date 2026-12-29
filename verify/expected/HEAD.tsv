@@ -247,6 +247,10 @@ head_bsum_reject_c99	always
 head_bsum_reject_c99_control	always
 head_bsum_seal_c99_control	always
 head_bsum_gpu_plan	always
+head_region_alloc	always
+head_region_alloc_control	always
+head_region_alloc_bound	always
+head_region_alloc_bound_control	always
 head_bsum_magic	always
 head_bsum_magic_control	always
 head_bsum_magic_c99	always

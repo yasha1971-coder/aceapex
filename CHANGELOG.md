@@ -22,6 +22,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     (C++, one call per read). Archives of 2.10 to 2.14 have no trailer and stay as slow; they have to be written again.
     Claims `head_region_frame_sum`, `_c99` and controls.
   - Claims `head_bsum_*`.
+- **C++ region and ranges reads keep their buffers from call to call (REGION-ALLOC-1).** The windows of the four streams, the blocks and libzstd's context
+  stay with the thread; until now every read allocated and freed them, and in a process whose heap had not grown each 4 KiB read made up to 3 `brk`
+  calls and 17 page faults. A buffer above 256 KiB is freed when the call ends: a thread keeps at most 1.5 MiB, until it ends. No API, ABI
+  or format change; the C99 handle has always kept its buffers. Claims `head_region_alloc`, `head_region_alloc_bound` and controls.
 
 ## v2.14.0 — 2026-12-27
 

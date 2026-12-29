@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 #include <malloc.h>
 
@@ -120,6 +121,9 @@ struct Quiet { bool w; Quiet() : w(g_arm.exchange(false)) {} ~Quiet() { g_arm = 
 template <class T> static T* quiet_new(size_t n) { Quiet q; return new T(n); }
 static int code(int64_t r, int64_t want) { g_last = r; return r == want ? 0 : r == ACEAPEX_ERR_MEMORY ? 1 : 2; }
 struct Mem { const Buf* z; };
+// REGION-ALLOC-1: a region read keeps its buffers with the thread. On a new thread it has none: every allocation of the read is a refusal point again, and
+// what the thread kept is freed when it ends (else it counts as leaked). The thread itself is started and ended with the refusals off.
+static Call fresh(const Call& c) { return [c] { const bool w = g_arm.exchange(false); int r = 2; std::thread([&] { g_arm = w; r = c(); g_arm = false; }).join(); g_arm = w; return r; }; }
 static int64_t rd(void* c, uint64_t off, void* dst, size_t n) { const Buf& z = *((Mem*)c)->z; if (off >= z.size()) return 0;
     const size_t k = (size_t)std::min<uint64_t>(n, z.size() - off); memcpy(dst, z.data() + off, k); return (int64_t)k; }
 struct Out { Buf* o; size_t at; };
@@ -158,18 +162,20 @@ int main(int argc, char** argv) {
             Buf* o = quiet_new<Buf>((size_t)N); Mem m{&ap->z}; Out w{o, 0};
             const int64_t r = aceapex_decompress_stream(rd, &m, wr, &w, t, ACEAPEX_STREAM_VERIFY);
             Quiet q; const int c = code(r, N), v = c == 0 && (w.at != (size_t)N || memcmp(o->data(), ap->src->data(), (size_t)N)) ? 2 : c; delete o; return v; }});
-        cs.push_back({"region " + a.name, [ap, N] {
+        cs.push_back({"region " + a.name, fresh([ap, N] {
             const uint64_t off = (uint64_t)N / 3, len = std::min<uint64_t>(400000, (uint64_t)N / 2); Buf* o = quiet_new<Buf>(len);
             const int64_t r = aceapex_decompress_region(ap->z.data(), ap->z.size(), o->data(), o->size(), off, len);
-            Quiet q; const int c = code(r, (int64_t)len), v = c == 0 && memcmp(o->data(), ap->src->data() + off, len) ? 2 : c; delete o; return v; }});
-        for (size_t cnt : {(size_t)40, (size_t)600}) { Case rc{"ranges x" + std::to_string(cnt) + " " + a.name, [ap, N, cnt] {
+            Quiet q; const int c = code(r, (int64_t)len), v = c == 0 && memcmp(o->data(), ap->src->data() + off, len) ? 2 : c;
+            const bool again = c != 1 || (aceapex_decompress_region(ap->z.data(), ap->z.size(), o->data(), o->size(), off, len) == (int64_t)len && !memcmp(o->data(), ap->src->data() + off, len));   // the next read of the same thread, memory there again
+            delete o; return again ? v : 2; })});
+        for (size_t cnt : {(size_t)40, (size_t)600}) { Case rc{"ranges x" + std::to_string(cnt) + " " + a.name, fresh([ap, N, cnt] {
             std::vector<aceapex_range_t>* rg = quiet_new<std::vector<aceapex_range_t>>(cnt); Buf* o = quiet_new<Buf>(cnt * 3000); uint32_t x = 5;
             for (size_t i = 0; i < cnt; i++) { x = x * 1103515245u + 12345u; (*rg)[i].offset = (x >> 4) % ((uint64_t)N - 3000);
                 (*rg)[i].length = 1 + (x >> 20) % 2999; (*rg)[i].dst = o->data() + i * 3000; (*rg)[i].written = 0; }
             const int64_t r = aceapex_decompress_ranges(ap->z.data(), ap->z.size(), rg->data(), cnt, 4);
             Quiet q; int c = r == ACEAPEX_ERR_MEMORY ? 1 : r == (int64_t)cnt ? 0 : 2;
             for (size_t i = 0; c == 0 && i < cnt; i++) if ((*rg)[i].written != (int64_t)(*rg)[i].length || memcmp((*rg)[i].dst, ap->src->data() + (*rg)[i].offset, (*rg)[i].length)) c = 2;
-            delete rg; delete o; return c; }};
+            delete rg; delete o; return c; })};
             rc.full = cnt == 40 && a.level >= 11; cs.push_back(rc); }   // x40: one lane, on the caller - every k (batch_worker span)
         if (a.level >= 11) cs.push_back({"decode_streams " + a.name, [ap] {
             aceapex_streams_t s; const int r = aceapex_decode_streams(ap->z.data(), ap->z.size(), &s);
