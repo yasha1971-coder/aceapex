@@ -539,8 +539,40 @@ struct BatchTask {
     Group*              g;
     size_t              ng;
     std::atomic<size_t> next;
-    std::atomic<int>    failed;
 };
+
+// Blocks b0..b1 of the batch into out (their start), with an error flag of their own: a damaged span fails here and nowhere else (RANGES-1). false: at least
+// one block is bad, or there is no memory (then the call is marked, ax_oom).
+bool batch_span(const BatchTask* t, AxKeep& K, uint32_t b0, uint32_t b1, uint8_t* out) {
+#ifndef AX_RANGES_GROUP                                  // negative control of head_ranges_local: as until 2.14.0, one flag for the whole call
+    std::atomic<int> err{0};
+    struct Flag { std::atomic<int>* o; explicit Flag(std::atomic<int>* e) : o(t_dec_err) { t_dec_err = e; } ~Flag() { t_dec_err = o; } } flag(&err);
+#endif
+    const AetHeader& h = *t->hdr; uint64_t lo[4], hi[4];
+    if (!ax_span_ok(t->boffs, b0, b1, h.num_blocks, *t->S, h.block_size, lo, hi)) return false;   // 2.6.4: every entry of the span inside the windows
+    size_t lit_sz = 0, wl = 0, wo = 0, wn = 0, wc = 0;
+    uint8_t* lit = lit_range(K, AxKeep::LIT, t->zlit, h.zlit_sz, lit_sz, (size_t)lo[0], (size_t)hi[0], &wl);
+    uint8_t* off = fse_range(K, AxKeep::OFF, t->zoff, (size_t)t->S->z[1], (size_t)lo[1], (size_t)hi[1], &wo);
+    uint8_t* len = fse_range(K, AxKeep::LEN, t->zlen, (size_t)t->S->z[2], (size_t)lo[2], (size_t)hi[2], &wn);
+    uint8_t* cmd = fse_range(K, AxKeep::CMD, t->zcmd, (size_t)t->S->z[3], (size_t)lo[3], (size_t)hi[3], &wc);
+    if (!lit || !off || !len || !cmd || g_dec_err) return false;
+    for (uint32_t b = b0; b <= b1; b++) {
+        const BlockOffsets bo = ax_bo(t->boffs, b); const uint64_t at = (uint64_t)b * h.block_size;
+        const size_t bsz = (size_t)std::min<uint64_t>((uint64_t)h.orig_size - at, (uint64_t)h.block_size);
+        uint8_t* const o = out + (size_t)(at - (uint64_t)b0 * h.block_size);
+        if (!decompress_streams(o, bsz, lit + (bo.lit_off - wl), bo.lit_sz, off + (bo.off_off - wo), bo.off_sz,
+                                len + (bo.len_off - wn), bo.len_sz, cmd + (bo.cmd_off - wc), bo.cmd_sz)
+            || !ax_bsum_ok(t->dig, b, o, bsz)) return false; }   // a short block (SEC-DEC-2) or a digest that differs
+    return true;
+}
+// The bad blocks of b0..b1, a span that has failed: halves until a half is right or one block is left. One bad block of 64 costs about two more decodes of the
+// span. bad[b - g0] = 1; out: the start of block g0.
+void batch_halves(const BatchTask* t, AxKeep& K, uint32_t b0, uint32_t b1, uint32_t g0, uint8_t* out, uint8_t* bad) {
+    if (b0 == b1 || ax_oom()) { memset(bad + (b0 - g0), 1, b1 - b0 + 1); return; }
+    const uint32_t m = b0 + (b1 - b0) / 2;
+    for (int k = 0; k < 2; k++) { const uint32_t x = k ? m + 1 : b0, y = k ? b1 : m;
+        if (!batch_span(t, K, x, y, out + (size_t)((uint64_t)(x - g0) * t->hdr->block_size))) batch_halves(t, K, x, y, g0, out, bad); }
+}
 
 // Один рабочий берёт группы подряд идущих запросов. Группа — это набор запросов,
 // чьи блоки перекрываются или соседствуют: для них выгодно распаковать один span.
@@ -548,6 +580,7 @@ void* batch_worker(void* arg) {
     BatchTask* t = (BatchTask*)arg;
     const AetHeader& h = *t->hdr;
     AxKeepScope keep; AxKeep& K = *keep.k;                 // REGION-ALLOC-1: the buffers go from group to group
+    std::vector<uint8_t> bad;                              // per block of a group that has failed
     for (;;) {
         // Группы нарезаны ДО запуска потоков, рабочий берёт готовую целиком.
         // Прежняя схема с захватом соседей через compare_exchange давала гонку:
@@ -556,47 +589,26 @@ void* batch_worker(void* arg) {
         size_t gi = t->next.fetch_add(1);
         if (gi >= t->ng) break;
         const Group& G = t->g[gi];
-        size_t i = G.first, grp_end = G.last;
-        RangeWork& r = t->w[i];
-
-        uint64_t lo[4], hi[4];
-        if(!ax_span_ok(t->boffs,G.b0,G.b1,h.num_blocks,*t->S,h.block_size,lo,hi)){            // 2.6.4: every entry of the span inside the windows
-            for(size_t k=G.first;k<G.last;k++) t->w[k].dst=nullptr;
-            t->failed.store(1); continue; }
-        size_t lit_sz=0, wl=0, wo=0, wn=0, wc=0;
-        uint8_t* lit=lit_range(K,AxKeep::LIT,t->zlit,h.zlit_sz,lit_sz,(size_t)lo[0],(size_t)hi[0],&wl);
-        uint8_t* off=fse_range(K,AxKeep::OFF,t->zoff,(size_t)t->S->z[1],(size_t)lo[1],(size_t)hi[1],&wo);
-        uint8_t* len=fse_range(K,AxKeep::LEN,t->zlen,(size_t)t->S->z[2],(size_t)lo[2],(size_t)hi[2],&wn);
-        uint8_t* cmd=fse_range(K,AxKeep::CMD,t->zcmd,(size_t)t->S->z[3],(size_t)lo[3],(size_t)hi[3],&wc);
-        if(!lit||!off||!len||!cmd||g_dec_err){
-            for(size_t k=G.first;k<G.last;k++) t->w[k].dst=nullptr;
-            t->failed.store(1); continue;
+        const uint64_t span_start = (uint64_t)G.b0 * h.block_size;   // 64-bit: wrapped a 32-bit size_t (2.6.4)
+        const uint64_t span_end = std::min<uint64_t>((uint64_t)(G.b1 + 1) * h.block_size, (uint64_t)h.orig_size);
+        uint8_t* span = K.get(AxKeep::SPAN, (size_t)(span_end - span_start) + 64);
+        if (!span) ax_nomem();                             // the call reports ACEAPEX_ERR_MEMORY (2.6.3)
+        // A damaged block refuses the requests that need it and no other (aceapex.h; RANGES-1). Until 2.14.0 the whole group failed with it, and through the
+        // call's error flag every group decoded later
+        bool some = false, all = !span;
+        if (span && !batch_span(t, K, G.b0, G.b1, span)) {
+#ifndef AX_RANGES_GROUP
+            if (G.last - G.first == 1 || ax_oom()) all = true;
+            else { bad.assign((size_t)(G.b1 - G.b0) + 1, 0); some = true; batch_halves(t, K, G.b0, G.b1, G.b0, span, bad.data()); }
+#else
+            all = true;
+#endif
         }
-
-        const uint64_t span_start=(uint64_t)G.b0*h.block_size;   // 64-bit: wrapped a 32-bit size_t (2.6.4)
-        const uint64_t span_end=std::min<uint64_t>((uint64_t)(G.b1+1)*h.block_size,(uint64_t)h.orig_size);
-        uint8_t* span=K.get(AxKeep::SPAN,(size_t)(span_end-span_start)+64);
-        if(!span){ ax_nomem();   // the call reports ACEAPEX_ERR_MEMORY (2.6.3)
-                   for(size_t k=G.first;k<G.last;k++) t->w[k].dst=nullptr;
-                   t->failed.store(1); continue; }
-
-        bool short_block=false;
-        for(uint32_t b=G.b0;b<=G.b1 && !short_block;b++){
-            const BlockOffsets bo=ax_bo(t->boffs,b);
-            const uint64_t bs=(uint64_t)b*h.block_size;
-            const size_t bsz=(size_t)std::min<uint64_t>((uint64_t)h.orig_size-bs,(uint64_t)h.block_size);
-            if(!decompress_streams(span+(size_t)(bs-span_start),bsz,
-                lit+(bo.lit_off-wl),bo.lit_sz, off+(bo.off_off-wo),bo.off_sz,
-                len+(bo.len_off-wn),bo.len_sz, cmd+(bo.cmd_off-wc),bo.cmd_sz)
-                || !ax_bsum_ok(t->dig,b,span+(size_t)(bs-span_start),bsz)) short_block=true;
-        }
-        if(short_block){                                         // the group's requests fail; others go on (SEC-DEC-2)
-            for(size_t k=G.first;k<G.last;k++) t->w[k].dst=nullptr;
-            t->failed.store(1); continue; }
-        for(size_t k=i;k<grp_end;k++){
-            RangeWork& q=t->w[k];
-            if(q.offset<span_start || q.offset+q.length>span_end) continue;
-            memcpy(q.dst, span+(size_t)(q.offset-span_start), (size_t)q.length);
+        for (size_t k = G.first; k < G.last; k++) {
+            RangeWork& q = t->w[k]; bool fail = all;
+            if (some) for (uint32_t b = q.b0; b <= q.b1; b++) fail |= bad[b - G.b0] != 0;
+            if (fail) { q.dst = nullptr; continue; }
+            memcpy(q.dst, span + (size_t)(q.offset - span_start), (size_t)q.length);
         }
     }
     return nullptr;
@@ -674,7 +686,7 @@ static int64_t ax_decompress_ranges_impl(
     }
 
     BatchTask t{(const uint8_t*)src,&hdr,boffs,zlit,zoff,zlen,zcmd,&S,dig,
-                w.data(),groups.data(),groups.size(),{0},{0}};
+                w.data(),groups.data(),groups.size(),{0}};
     // Порог: поднимать восемь потоков ради сотни запросов дороже, чем выполнить их
     // последовательно. Замер: при N=100 батч был вдвое медленнее цикла.
     int lanes = threads>0 ? threads : (int)std::thread::hardware_concurrency();

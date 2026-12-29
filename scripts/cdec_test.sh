@@ -221,6 +221,14 @@ else printf 'head_alloc_fail\tfail\tbuild failed: %s\n' "$(head -c 150 $T/af.err
 for v in "" "-DAX_KEEP_NONE" "-DAX_KEEP_ALL"; do case "$v" in "") n="head_region_alloc head_region_alloc_bound";; *NONE) n=head_region_alloc_control;; *) n=head_region_alloc_bound_control;; esac
   if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING $v -Isrc -o $T/ra_t verify/repro/region_alloc/region_alloc_test.cpp -lzstd -lpthread 2>$T/ra.err; then timeout 600 $T/ra_t 2>/dev/null || true
   else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/ra.err | tr '\n\t' '  ')"; done; fi; done
+# head_ranges_local (+ control), head_ranges_local_c99: a damaged block refuses the ranges of a batch that need it and no other (RANGES-1); the C99 run reads
+# the archives the C++ run wrote
+mkdir -p $T/rl
+for v in "" "-DAX_RANGES_GROUP"; do n=head_ranges_local; [ -n "$v" ] && n=head_ranges_local_control
+  if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING $v -Isrc -o $T/rl_t verify/repro/ranges_local/ranges_local_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/rl.err; then timeout 900 $T/rl_t $T/rl 2>/dev/null || true
+  else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/rl.err | tr '\n\t' '  ')"; fi; done
+if ${CC:-gcc} -std=c99 -O2 -Ic -c c/aceapex_decode.c -o $T/rl_d.o 2>$T/rl.err && ${CXX:-g++} -std=c++17 -O2 -DRL_C99 -Ic -o $T/rl_c verify/repro/ranges_local/ranges_local_test.cpp $T/rl_d.o -lzstd 2>>$T/rl.err; then timeout 900 $T/rl_c $T/rl 2>/dev/null || true
+else printf 'head_ranges_local_c99\tfail\tbuild failed: %s\n' "$(head -c 150 $T/rl.err | tr '\n\t' '  ')"; fi
 # 2.6.4: the C99 decoder (c/ = python/csrc) on the six archives of verify/repro/c99_alloc (AUDIT_ALLOC_262 #1, #3, #4,
 # #5 and the slice wrap found by fuzz_c99): every entry point refuses, no allocation above 64 MiB (malloc / calloc /
 # realloc wrapped), no read past the archive (ASan+UBSan). v2.6.3: 64 MiB .. 32 GiB requested, heap-buffer-overflow
