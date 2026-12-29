@@ -18,7 +18,7 @@ for a in $F/chr1_4MiB.zstd-*.aet; do
     "$v" "$r" "${got:0:16}" "$ZV"
 done
 if [ -f $F/chr1_4MiB.zstd-$ZV.aet ] && [ -s $T/o_$ZV ]; then
-  env -i PATH="$PATH" AX_ENC=chain AX_ZSTD_CHECKSUM=0 ACEAPEX_BS=16384 LIT_CHUNK=65536 FSE_CHUNK=4096 $B c --in $T/o_$ZV \
+  env -i PATH="$PATH" AX_ENC=chain AX_ZSTD_CHECKSUM=0 AX_BSUM=0 ACEAPEX_BS=16384 LIT_CHUNK=65536 FSE_CHUNK=4096 $B c --in $T/o_$ZV \
     --out $T/re.aet --threads 2 >/dev/null 2>&1
   cmp -s $T/re.aet $F/chr1_4MiB.zstd-$ZV.aet && r=pass || r=fail
   printf 'head_fixture_encode_determinism\t%s\tre-encode of decoded slice == fixture, libzstd %s\n' \

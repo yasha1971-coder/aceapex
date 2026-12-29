@@ -95,7 +95,7 @@ static int64_t ax_compress_impl(
 
     size_t total=sizeof(hdr)+nb*sizeof(BlockOffsets)
                  +zls+zos+zns+zcs;
-    const size_t tr = ax_bsum_on() ? (size_t)axbs_size(nb) : 0;   // --ra, --ra-gpu: the block digest trailer (BLOCKSUM-1)
+    const size_t tr = ax_bsum_on(hdr.block_size) ? (size_t)axbs_size(nb) : 0;   // blocks of at most 64 KiB (--ra, --ra-gpu): the block digest trailer (BLOCKSUM-1)
     if (total>dst_capacity || tr>dst_capacity-total) return ACEAPEX_ERR_BUFFER;
 
     uint8_t* p=(uint8_t*)dst;
@@ -401,7 +401,7 @@ static bool ax_span_ok(const BlockOffsets* t, size_t b0, size_t b1, size_t nb, c
 
 // BLOCKSUM-1 (FORMAT_ACEPX2 5.1): the block digest trailer behind the command stream. end is inside the archive (ax_header_ok).
 // AXBS_NO_DIGEST: negative control of head_bsum_reject only (the digests are not compared).
-static inline int ax_bsum_of(const uint8_t* a, size_t n, const uint8_t* end, uint32_t nb, const uint8_t** dig) { return axbs_find(a, n, (size_t)(end - a), nb, dig); }
+static inline int ax_bsum_of(const uint8_t* a, size_t n, const uint8_t* end, uint32_t nb, const uint8_t** dig) { return axbs_region(a, n, (size_t)(end - a), nb, dig); }
 static inline bool ax_bsum_ok(const uint8_t* dig, size_t b, const uint8_t* p, size_t n) {
 #ifndef AXBS_NO_DIGEST
     return !dig || ax_xxh3_64(p, n) == axbs_digest(dig, b);

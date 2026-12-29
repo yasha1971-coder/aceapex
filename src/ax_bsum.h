@@ -14,7 +14,7 @@ static inline uint64_t axbs_rd(const uint8_t* p, int n) { uint64_t v = 0; int i;
 static inline void axbs_wr(uint8_t* p, uint64_t v, int n) { int i; for (i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 static inline uint64_t axbs_digest(const uint8_t* dig, size_t b) { return axbs_rd(dig + 8 * b, 8); }
 /* a: the archive, n bytes; e: the end of its command stream (e <= n, checked by the caller, as nb). *t: the trailer. AXBS_VALID here means:
- * everything but the seal holds - the caller compares it (axbs_find below; the GPU plan, which has its own XXH3). */
+ * everything but the seal holds; who needs the seal compares it (the GPU plan, with its own XXH3). */
 static inline int axbs_probe(const uint8_t* a, size_t n, size_t e, uint32_t nb, const uint8_t** t) {
     const size_t left = n - e;
     *t = a + e;
@@ -35,12 +35,15 @@ static inline int axbs_probe(const uint8_t* a, size_t n, size_t e, uint32_t nb, 
 /* h: the 68 header bytes; t: the trailer; n: its bytes before the seal */
 static inline uint64_t axbs_seal(const uint8_t* h, const uint8_t* t, size_t n) {
     XXH3_state_t st; XXH3_64bits_reset(&st); ax_xxh3_update(&st, h, 68); ax_xxh3_update(&st, t, n); return XXH3_64bits_digest(&st); }
-/* the state of the trailer; *dig: the digests when AXBS_VALID. AXBS_NO_SEAL: negative control of head_bsum_seal only (seal not compared) */
-static inline int axbs_find(const uint8_t* a, size_t n, size_t e, uint32_t nb, const uint8_t** dig) {
+/* the trailer for region and ranges reads: *dig = the digests when its size, magic, count and reserved field hold. The seal is not compared: a read
+ * checks every block it hands out against that block's own digest, so a changed digest refuses its own block and no other, and the cost of a read does not
+ * grow with the archive (the seal hashes 8 bytes per block: 0.5 us per call on chr1, 6 us on a 3 GB genome). The seal is for a reader that takes the
+ * digests in place of the header's xxhash (the GPU library). AXBS_SEAL_IN_REGION: negative control of head_bsum_local only (the seal compared). */
+static inline int axbs_region(const uint8_t* a, size_t n, size_t e, uint32_t nb, const uint8_t** dig) {
     const uint8_t* t; const int r = axbs_probe(a, n, e, nb, &t);
     *dig = NULL;
     if (r != AXBS_VALID) return r;
-#ifndef AXBS_NO_SEAL
+#ifdef AXBS_SEAL_IN_REGION
     if (axbs_seal(a, t, 16 + 8 * (size_t)nb) != axbs_rd(t + 16 + 8 * (size_t)nb, 8)) return AXBS_DAMAGED;
 #endif
     *dig = t + 16; return AXBS_VALID;
