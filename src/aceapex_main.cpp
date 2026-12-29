@@ -154,21 +154,26 @@ struct AxDigests { int o; explicit AxDigests(bool on) : o(t_digests) { t_digests
 #define AX_UNPOISON(p, n) ((void)0)
 #endif
 static const size_t AX_KEEP_MAX = (size_t)256 << 10;
+// a buffer starts on a cache line: it stays where malloc once put it, for every read of the thread, and glibc's 16-byte alignment made 16 KiB reads from 4 KiB
+// blocks 3 % slower in some processes (a buffer allocated per read moves in and out of that state)
+static const size_t AX_KEEP_LINE = 64;
 static std::atomic<long> g_ax_keep_allocs{0};         // allocations made for region reads (claim head_region_alloc)
 struct AxKeep {
     enum { LIT, OFF, LEN, CMD, SPAN, N };
-    uint8_t* p[N]; size_t cap[N]; ZSTD_DCtx* dc; bool busy;
+    uint8_t *p[N], *raw[N]; size_t cap[N]; ZSTD_DCtx* dc; bool busy;
     // n bytes of buffer k, its content not kept; nullptr: no memory
     uint8_t* get(int k, size_t n) {
         if (!n) n = 1;
-        if (cap[k] < n) { drop(k); p[k] = (uint8_t*)malloc(n); if (!p[k]) return nullptr; cap[k] = n; g_ax_keep_allocs.fetch_add(1, std::memory_order_relaxed); }
+        if (n > SIZE_MAX - AX_KEEP_LINE) return nullptr;   // 32-bit size_t
+        if (cap[k] < n) { drop(k); raw[k] = (uint8_t*)malloc(n + AX_KEEP_LINE); if (!raw[k]) return nullptr; cap[k] = n;
+            p[k] = raw[k] + (0 - (uintptr_t)raw[k]) % AX_KEEP_LINE; g_ax_keep_allocs.fetch_add(1, std::memory_order_relaxed); }
         AX_UNPOISON(p[k], cap[k]); AX_POISON(p[k] + n, cap[k] - n); return p[k]; }
     // libzstd's context as a new one: no parameter of an earlier call is left
     ZSTD_DCtx* dctx() {
         if (dc && ZSTD_isError(ZSTD_DCtx_reset(dc, ZSTD_reset_session_and_parameters))) { ZSTD_freeDCtx(dc); dc = nullptr; }
         if (!dc) { dc = ZSTD_createDCtx(); g_ax_keep_allocs.fetch_add(1, std::memory_order_relaxed); }
         return dc; }
-    void drop(int k) { if (p[k]) AX_UNPOISON(p[k], cap[k]); free(p[k]); p[k] = nullptr; cap[k] = 0; }
+    void drop(int k) { if (p[k]) AX_UNPOISON(p[k], cap[k]); free(raw[k]); p[k] = raw[k] = nullptr; cap[k] = 0; }
     void drop() { for (int k = 0; k < N; k++) drop(k); ZSTD_freeDCtx(dc); dc = nullptr; }
     void end() {                                      // the call is over
 #if defined(AX_KEEP_NONE)                             // negative control of head_region_alloc: as until 2.14.0
@@ -177,7 +182,7 @@ struct AxKeep {
         for (int k = 0; k < N; k++) if (cap[k] > AX_KEEP_MAX) drop(k);
 #endif
     }
-    size_t bytes() const { size_t s = ZSTD_sizeof_DCtx(dc); for (int k = 0; k < N; k++) s += cap[k]; return s; }
+    size_t bytes() const { size_t s = ZSTD_sizeof_DCtx(dc); for (int k = 0; k < N; k++) if (raw[k]) s += cap[k] + AX_KEEP_LINE; return s; }
 };
 // One set per thread. A pthread key as for the origin table below; unlike free() the destructor is code of this library, so the key goes when the library
 // is unloaded: a thread that lives on then keeps its buffers and does not jump into unmapped code.

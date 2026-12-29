@@ -52,7 +52,7 @@ int main() {
         for (int i = 0; i < 500; i++) { if (i > 250) a = &as[rnd(s) % as.size()]; const uint64_t l = 1 + rnd(s) % 70000, f = rnd(s) % (N - l); tr++; tw += !right(*a, f, l); size_t b = kept(), c = tp.load(); while (b > c && !tp.compare_exchange_weak(c, b)) {} }
         sets[t] = t_keep; ready++; while (ready < 4) std::this_thread::yield(); }); for (auto& x : th) x.join(); }
     for (int i = 0; i < 4; i++) for (int j = 0; j < i; j++) tw += sets[i] && sets[i] == sets[j];
-    peak = std::max(peak, tp.load()); wrong += tw; reads += tr; ZSTD_DCtx* one = ZSTD_createDCtx(); const size_t lim = 5 * AX_KEEP_MAX + ZSTD_sizeof_DCtx(one); ZSTD_freeDCtx(one); const bool ok = wrong == 0 && bad.empty() && as.size() == 14 && dam_ref > 0;
+    peak = std::max(peak, tp.load()); wrong += tw; reads += tr; ZSTD_DCtx* one = ZSTD_createDCtx(); const size_t lim = 5 * (AX_KEEP_MAX + AX_KEEP_LINE) + ZSTD_sizeof_DCtx(one); ZSTD_freeDCtx(one); const bool ok = wrong == 0 && bad.empty() && as.size() == 14 && dam_ref > 0;
 #if defined(AX_KEEP_NONE)
     printf("head_region_alloc_control\t%s\tbuffers freed after every read (until 2.14.0): %ld allocations in 3000 reads, %ld wrong reads\n", extra > 3000 && !wrong ? "pass" : "fail", extra, wrong); (void)ok; (void)lim; return 0;
 #elif defined(AX_KEEP_ALL)
