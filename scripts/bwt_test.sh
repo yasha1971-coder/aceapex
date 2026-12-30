@@ -202,6 +202,6 @@ fi
 DM=""; [ "$(uname -m)" = x86_64 ] && DM="-march=x86-64-v2"   # SSSE3: without it the filters are the plain loops and the test compares nothing
 if [ -f $T/ls_san.o ] && $CXX -std=c++17 $SAN -Isrc -Ithird_party/libsais/include -DAX_DENSE_REF -Daxdl=axdl_ref -c -o $T/dd_ref.o verify/repro/dense_dec/dense_dec_test.cpp 2>>$T/b.err \
    && $CXX -std=c++17 $SAN -Isrc -Ithird_party/libsais/include $DM -o $T/dd verify/repro/dense_dec/dense_dec_test.cpp $T/dd_ref.o $T/ls_san.o 2>>$T/b.err; then
-  for m in "" control; do n=head_dense_dec${m:+_$m}; o=$(ASAN_OPTIONS=detect_leaks=0 $T/dd $m 2>&1); rc=$?; l=$(echo "$o" | grep -m1 "^$n	")
+  for m in "" control table table_control; do case "$m" in table*) n=head_huff_$m;; *) n=head_dense_dec${m:+_$m};; esac; o=$(ASAN_OPTIONS=detect_leaks=0 $T/dd $m 2>&1); rc=$?; l=$(echo "$o" | grep -m1 "^$n	")
     [ $rc -eq 0 ] && [ -n "$l" ] && echo "$l" || printf '%s\tfail\texit %s: %s\n' $n $rc "$(echo "$o" | grep -m1 'ERROR\|runtime error\|head_' | head -c 200)"; done
-else for c in head_dense_dec head_dense_dec_control; do printf '%s\tfail\tASan build failed: %s\n' $c "$(tail -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi
+else for c in head_dense_dec head_dense_dec_control head_huff_table head_huff_table_control; do printf '%s\tfail\tASan build failed: %s\n' $c "$(tail -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi
