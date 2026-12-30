@@ -36,6 +36,9 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 - **`aceapex_decompress_ranges`, C++: a damaged block refuses only the ranges that need it (RANGES-1),** as `aceapex.h` says and the C99 decoder does. Until now
   ranges in neighbouring blocks were decoded together and refused together, and one damaged DNA literal chunk could refuse groups decoded after it. No
   wrong bytes were returned. Claims `head_ranges_local`, its control and `head_ranges_local_c99`.
+- **Level 27 decompresses faster, the archive bytes stay (HUFTAB27-1).** The Huffman decoding tables, 2048 entries for each stream of a 256 KiB block, are
+  built by doubling. EPYC 4344P, one thread: silesia.tar 3002 -> 3057 MB/s, +1.8 % (median of 12 copies of each binary, noise 0.1 %). Level 22, which uses
+  the same decoder for one of its block methods, and level 1: -0.1 to +0.2 %. Claims `head_huff_table` and its control.
 
 ## v2.14.0 — 2026-12-27
 
