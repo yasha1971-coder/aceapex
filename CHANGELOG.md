@@ -33,6 +33,9 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   stay with the thread; until now every read allocated and freed them, and in a process whose heap had not grown each 4 KiB read made up to 3 `brk`
   calls and 17 page faults. A buffer above 256 KiB is freed when the call ends: a thread keeps at most 1.5 MiB, until it ends. No API, ABI
   or format change; the C99 handle has always kept its buffers. Claims `head_region_alloc`, `head_region_alloc_bound` and controls.
+- **`aceapex_decompress_ranges`, C++: a damaged block refuses only the ranges that need it (RANGES-1),** as `aceapex.h` says and the C99 decoder does. Until now
+  ranges in neighbouring blocks were decoded together and refused together, and one damaged DNA literal chunk could refuse groups decoded after it. No
+  wrong bytes were returned. Claims `head_ranges_local`, its control and `head_ranges_local_c99`.
 
 ## v2.14.0 — 2026-12-27
 

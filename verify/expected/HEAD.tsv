@@ -255,6 +255,9 @@ head_region_alloc	always
 head_region_alloc_control	always
 head_region_alloc_bound	always
 head_region_alloc_bound_control	always
+head_ranges_local	always
+head_ranges_local_control	always
+head_ranges_local_c99	always
 head_bsum_magic	always
 head_bsum_magic_control	always
 head_bsum_magic_c99	always
