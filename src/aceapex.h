@@ -91,7 +91,10 @@ int64_t aceapex_decompress_stream(aceapex_read_fn rd, void* rctx, aceapex_write_
    Cost is set by the block size and, for archives written with chunked literals,
    by the chunk size: the decoder touches the blocks covering the range and, in
    each of the four streams, only the compressed chunks those blocks fall into.
-   Both are recorded in the archive; nothing is read from the environment. */
+   Both are recorded in the archive; nothing is read from the environment.
+
+   Memory: the calling thread keeps its working buffers for its next region or ranges read, at
+   most 1.5 MiB, and frees them when it ends. */
 int64_t aceapex_decompress_region(
     const void* src, size_t src_size,
     void*       dst, size_t dst_capacity,

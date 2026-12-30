@@ -142,6 +142,77 @@ template <class F> static void ax_guarded(F&& f){ try { f(); } catch (...) { if 
 // skips the frames' own XXH64, which covers a whole chunk (64 KiB of literals for a 4 KiB read). See zdec_ok.
 static thread_local int t_digests = 0;
 struct AxDigests { int o; explicit AxDigests(bool on) : o(t_digests) { t_digests = on; } ~AxDigests() { t_digests = o; } };
+// REGION-ALLOC-1: the buffers of a region read - the windows of the four streams, the blocks, libzstd's context - stay with the thread for its next
+// read. Allocated and freed in every call they cost up to 3 brk calls and 17 page faults per 4 KiB read in a process whose heap had not grown yet
+// (glibc gives the top of the heap back at every free). A buffer above AX_KEEP_MAX is freed when the call ends, so a thread keeps at most
+// 5 x 256 KiB and one ZSTD_DCtx (about 160 KB), whatever the block size of the archives it has read; all of it is freed when the thread ends.
+// Under ASan the unused end of a buffer is poisoned: an access behind the requested size is found as in a buffer of its own.
+#if defined(__SANITIZE_ADDRESS__)
+#define AX_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define AX_ASAN 1
+#endif
+#endif
+#ifdef AX_ASAN
+#include <sanitizer/asan_interface.h>
+#define AX_POISON(p, n) ASAN_POISON_MEMORY_REGION(p, n)
+#define AX_UNPOISON(p, n) ASAN_UNPOISON_MEMORY_REGION(p, n)
+#else
+#define AX_POISON(p, n) ((void)0)
+#define AX_UNPOISON(p, n) ((void)0)
+#endif
+static const size_t AX_KEEP_MAX = (size_t)256 << 10;
+// a buffer starts on a cache line: it stays where malloc once put it, for every read of the thread, and glibc's 16-byte alignment made 16 KiB reads from 4 KiB
+// blocks 3 % slower in some processes (a buffer allocated per read moves in and out of that state)
+static const size_t AX_KEEP_LINE = 64;
+static std::atomic<long> g_ax_keep_allocs{0};         // allocations made for region reads (claim head_region_alloc)
+struct AxKeep {
+    enum { LIT, OFF, LEN, CMD, SPAN, N };
+    uint8_t *p[N], *raw[N]; size_t cap[N]; ZSTD_DCtx* dc; bool busy;
+    // n bytes of buffer k, its content not kept; nullptr: no memory
+    uint8_t* get(int k, size_t n) {
+        if (!n) n = 1;
+        if (n > SIZE_MAX - AX_KEEP_LINE) return nullptr;   // 32-bit size_t
+        if (cap[k] < n) { drop(k); raw[k] = (uint8_t*)malloc(n + AX_KEEP_LINE); if (!raw[k]) return nullptr; cap[k] = n;
+            p[k] = raw[k] + (0 - (uintptr_t)raw[k]) % AX_KEEP_LINE; g_ax_keep_allocs.fetch_add(1, std::memory_order_relaxed); }
+        AX_UNPOISON(p[k], cap[k]); AX_POISON(p[k] + n, cap[k] - n); return p[k]; }
+    // libzstd's context as a new one: no parameter of an earlier call is left
+    ZSTD_DCtx* dctx() {
+        if (dc && ZSTD_isError(ZSTD_DCtx_reset(dc, ZSTD_reset_session_and_parameters))) { ZSTD_freeDCtx(dc); dc = nullptr; }
+        if (!dc) { dc = ZSTD_createDCtx(); g_ax_keep_allocs.fetch_add(1, std::memory_order_relaxed); }
+        return dc; }
+    void drop(int k) { if (p[k]) AX_UNPOISON(p[k], cap[k]); free(raw[k]); p[k] = raw[k] = nullptr; cap[k] = 0; }
+    void drop() { for (int k = 0; k < N; k++) drop(k); ZSTD_freeDCtx(dc); dc = nullptr; }
+    void end() {                                      // the call is over
+#if defined(AX_KEEP_NONE)                             // negative control of head_region_alloc: as until 2.14.0
+        drop();
+#elif !defined(AX_KEEP_ALL)                           // negative control of head_region_alloc_bound: big buffers stay
+        for (int k = 0; k < N; k++) if (cap[k] > AX_KEEP_MAX) drop(k);
+#endif
+    }
+    size_t bytes() const { size_t s = ZSTD_sizeof_DCtx(dc); for (int k = 0; k < N; k++) if (raw[k]) s += cap[k] + AX_KEEP_LINE; return s; }
+};
+// One set per thread. A pthread key as for the origin table below; unlike free() the destructor is code of this library, so the key goes when the library
+// is unloaded: a thread that lives on then keeps its buffers and does not jump into unmapped code.
+static pthread_key_t ax_keep_key; static std::atomic<bool> ax_keep_key_ok{false}; static pthread_once_t ax_keep_once = PTHREAD_ONCE_INIT;
+static thread_local AxKeep* t_keep = nullptr;         // this thread's set
+static thread_local AxKeep* t_keep_cur = nullptr;     // the set of the running region read, for zdec_ok
+static void ax_keep_free(void* v) { AxKeep* k = (AxKeep*)v; t_keep = nullptr; k->drop(); free(k); }   // t_keep: a later destructor of the thread may read again
+__attribute__((destructor)) static void ax_keep_unload() { if (ax_keep_key_ok.exchange(false)) pthread_key_delete(ax_keep_key); }
+static AxKeep* ax_keep_own() {
+    if (t_keep) return t_keep;
+    pthread_once(&ax_keep_once, [] { ax_keep_key_ok = pthread_key_create(&ax_keep_key, ax_keep_free) == 0; });
+    AxKeep* k = ax_keep_key_ok ? (AxKeep*)calloc(1, sizeof(AxKeep)) : nullptr;
+    if (!k || pthread_setspecific(ax_keep_key, k) != 0) { free(k); return nullptr; }
+    return t_keep = k;
+}
+struct AxKeepScope {                                  // the thread's set, or one of this call only (no memory, no key, a read inside a read)
+    AxKeep own; AxKeep* k; AxKeep* prev;
+    AxKeepScope() : own(), k(ax_keep_own()), prev(t_keep_cur) { if (!k || k->busy) k = &own; k->busy = true; t_keep_cur = k; }
+    ~AxKeepScope() { t_keep_cur = prev; k->busy = false; if (k == &own) k->drop(); else k->end(); }
+    AxKeepScope(const AxKeepScope&) = delete; AxKeepScope& operator=(const AxKeepScope&) = delete;
+};
 struct AxSpawn { void* (*fn)(void*); void* arg; std::atomic<int>* err; std::atomic<int>* oom; size_t bs; int dna, lvl, ra, dig; };
 static void* ax_tramp(void* p){ AxSpawn s=*(AxSpawn*)p; delete (AxSpawn*)p;
     t_dec_err=s.err; t_oom=s.oom; g_block_size=s.bs; g_input_is_dna=s.dna; g_enc_level=s.lvl; g_ra=s.ra; t_digests=s.dig; return ax_guard(s.fn,s.arg); }
@@ -1416,11 +1487,11 @@ static bool encode_file(const uint8_t* src, size_t src_size, int threads, int le
 static inline bool zdec_ok(void* dst,size_t raw,const void* src,size_t csz){
     if(!ax_zframes_ok(src,csz)) return false;   // 2.6.5: a legacy or skippable frame is a corrupt archive (ax_zframe.h)
     size_t r;
-    if(t_digests){ ZSTD_DCtx* x=ZSTD_createDCtx(); if(!x){ ax_nomem(); return false; }
+    if(t_keep_cur||t_digests){ ZSTD_DCtx* x=t_keep_cur?t_keep_cur->dctx():ZSTD_createDCtx(); if(!x){ ax_nomem(); return false; }
 #ifndef AX_REGION_FRAME_SUMS   // control of head_region_frame_sum only: the frame sums are computed as well
-        (void)ZSTD_DCtx_setParameter(x,ZSTD_d_experimentalParam3,1);   // ZSTD_d_forceIgnoreChecksum; a libzstd that refuses it goes on checking
+        if(t_digests) (void)ZSTD_DCtx_setParameter(x,ZSTD_d_experimentalParam3,1);   // ZSTD_d_forceIgnoreChecksum; a libzstd that refuses it goes on checking
 #endif
-        r=ZSTD_decompressDCtx(x,dst,raw,src,csz); ZSTD_freeDCtx(x); }
+        r=ZSTD_decompressDCtx(x,dst,raw,src,csz); if(!t_keep_cur) ZSTD_freeDCtx(x); }
     else r=ZSTD_decompress(dst,raw,src,csz);
     if(ZSTD_isError(r)&&ZSTD_getErrorCode(r)==ZSTD_error_memory_allocation) ax_nomem();
     return !ZSTD_isError(r)&&r==raw; }
@@ -2005,14 +2076,14 @@ static uint8_t* lit_decompress(const uint8_t* src, size_t src_sz, size_t& orig_s
     return out;
 }
 // Partial stream unpacking for region reads: touch only the compressed chunks
-// covering [from,to). Buffers are allocated at full stream size; bytes outside
-// the requested span are left zero and are never read by the block decoder.
-static uint8_t* fse_range(const uint8_t* src, size_t orig_sz, size_t from, size_t to,
+// covering [from,to), into buffer k of the thread's set (AxKeep): valid until the next call
+// for that buffer, never freed by the caller. nullptr: a damaged stream or no memory.
+static uint8_t* fse_range(AxKeep& K, int k, const uint8_t* src, size_t orig_sz, size_t from, size_t to,
                           size_t* base_off=nullptr) {
     // Пустой диапазон: поток len не нужен 29% регионов (7478 блоков chr1 из 15 499
     // имеют len_sz=0, медиана 1 байт при таблице 16 байт на блок). Вызов ради нуля
     // байт стоит ~12 us по закону амплификации.
-    if(to<=from){ if(base_off) *base_off=from; uint8_t* e=(uint8_t*)calloc(1,1); if(!e) ax_nomem(); return e; }   // base = from: an empty slice at 'from' points into the buffer (2.6.4)
+    if(to<=from){ if(base_off) *base_off=from; uint8_t* e=K.get(k,1); if(e) *e=0; else ax_nomem(); return e; }   // base = from: an empty slice at 'from' points into the buffer (2.6.4)
     // the stream header is read only for a non-empty slice: an empty stream (0 bytes, the last one of the archive) has
     // none, and its 8 "header" bytes were read past the archive (2.6.4, ASan on cpp_alloc)
     const size_t CHUNK=fse_stream_chunk(src);
@@ -2026,7 +2097,7 @@ static uint8_t* fse_range(const uint8_t* src, size_t orig_sz, size_t from, size_
     // malloc, не calloc: распакованные чанки перезаписывают окно целиком, а вне
     // запрошенного диапазона декодер блоков не читает. Зануление 130 KB на вызов
     // было самой дорогой операцией профиля (memset_avx512, 9.75%).
-    uint8_t* out=(uint8_t*)malloc(win_hi>win_lo?win_hi-win_lo:1);
+    uint8_t* out=K.get(k,win_hi>win_lo?win_hi-win_lo:1);
     if(!out){ ax_nomem(); return nullptr; }                     // the call reports ACEAPEX_ERR_MEMORY, not a corrupt archive
     size_t p_off=8+nc*8;
     for(size_t i=0;i<nc;i++){
@@ -2035,7 +2106,7 @@ static uint8_t* fse_range(const uint8_t* src, size_t orig_sz, size_t from, size_
         size_t csz=ax_ce_raw(cs[i])?raw:ax_ce_size(cs[i]);
         if(d_off<to && d_off+raw>from){
             uint8_t* dst=out+(d_off-win_lo);
-            if(!ax_tok_chunk(cs[i],dst,raw,src+p_off,csz)){ free(out); return nullptr; }
+            if(!ax_tok_chunk(cs[i],dst,raw,src+p_off,csz)) return nullptr;
         }
         p_off+=csz;
     }
@@ -2043,9 +2114,9 @@ static uint8_t* fse_range(const uint8_t* src, size_t orig_sz, size_t from, size_
 }
 
 // Литеральный поток: новая схема — чанки LIT_CHUNK, старая — NW равных долей.
-static uint8_t* lit_range(const uint8_t* src, size_t src_sz, size_t& orig_sz,
+static uint8_t* lit_range(AxKeep& K, int k, const uint8_t* src, size_t src_sz, size_t& orig_sz,
                           size_t from, size_t to, size_t* base_off=nullptr) {
-    if(!src||src_sz<8){orig_sz=0; if(base_off) *base_off=from; uint8_t* e=(uint8_t*)malloc(1); if(!e) ax_nomem(); return e;}
+    if(!src||src_sz<8){orig_sz=0; if(base_off) *base_off=from; uint8_t* e=K.get(k,1); if(!e) ax_nomem(); return e;}
     uint64_t h; memcpy(&h,src,8);
     const bool chunked=(h&(uint64_t(1)<<61))!=0;
     const bool tagged=(h&(uint64_t(1)<<60))!=0;
@@ -2053,11 +2124,11 @@ static uint8_t* lit_range(const uint8_t* src, size_t src_sz, size_t& orig_sz,
     orig_sz=h&~((uint64_t(1)<<62)|(uint64_t(1)<<61)|(uint64_t(1)<<60));
     if(!(h&(uint64_t(1)<<62))) {   // legacy layout: table checked against the stream as in ax_lit_chunks (2.6.4)
         size_t S=0; if(!ax_fse_check(src,src_sz,&S) || S!=orig_sz){ orig_sz=0; return nullptr; }
-        return fse_range(src,orig_sz,from,to,base_off); }
+        return fse_range(K,k,src,orig_sz,from,to,base_off); }
     size_t csz=0; const long long nwc=lit_table_check(src,src_sz,chunked,orig_sz,csz);
     if(nwc<0 || nwc>INT32_MAX){ orig_sz=0; return nullptr; }
     // an empty slice, or a stream of no bytes (4-part layout with orig 0: csz = 0, the divisions below were by zero)
-    if(to<=from || !csz){ if(base_off) *base_off=from; uint8_t* e=(uint8_t*)calloc(1,1); if(!e) ax_nomem(); return e; }
+    if(to<=from || !csz){ if(base_off) *base_off=from; uint8_t* e=K.get(k,1); if(e) *e=0; else ax_nomem(); return e; }
     const int NW=(int)nwc;
     const AxU64s zsz{src+(chunked?16:8)};
     const uint8_t* p=src+(chunked?16:8)+(size_t)NW*8;
@@ -2081,7 +2152,7 @@ static uint8_t* lit_range(const uint8_t* src, size_t src_sz, size_t& orig_sz,
     // malloc, не calloc: распакованные чанки перезаписывают окно целиком, а вне
     // запрошенного диапазона декодер блоков не читает. Зануление 130 KB на вызов
     // было самой дорогой операцией профиля (memset_avx512, 9.75%).
-    uint8_t* out=(uint8_t*)malloc(win_hi>win_lo?win_hi-win_lo:1);
+    uint8_t* out=K.get(k,win_hi>win_lo?win_hi-win_lo:1);
     if(!out){ ax_nomem(); return nullptr; }
     for(int t=t_lo;t<NW;t++){
         size_t off=(size_t)t*csz; if(off>orig_sz) off=orig_sz;
@@ -2091,12 +2162,12 @@ static uint8_t* lit_range(const uint8_t* src, size_t src_sz, size_t& orig_sz,
         size_t raw=(off+csz<=orig_sz)?csz:(orig_sz-off);
         if(off<to && off+raw>from){
             uint8_t* d2=out+(off-win_lo);
-            if(!zsz[t]){ free(out); return nullptr; }                      // a chunk with bytes needs a body
-            if(!tagged)        { if(!zdec_ok(d2,raw,p,(size_t)zsz[t])){ free(out); return nullptr; } }
-            else if(p[0]==1)   { dna_decompress(p+1,(size_t)zsz[t]-1,d2,raw); if(g_dec_err){ free(out); return nullptr; } }
-            else if(p[0]==2)   { if(axo_dna_decode(p+1,(size_t)zsz[t]-1,d2,raw)){ free(out); return nullptr; } }
-            else if(p[0]==3)   { if(axo_piece_decode(p+1,(size_t)zsz[t]-1,d2,raw)){ free(out); return nullptr; } }
-            else               { if(!zdec_ok(d2,raw,p+1,(size_t)zsz[t]-1)){ free(out); return nullptr; } }
+            if(!zsz[t])return nullptr;                      // a chunk with bytes needs a body
+            if(!tagged)        { if(!zdec_ok(d2,raw,p,(size_t)zsz[t])) return nullptr; }
+            else if(p[0]==1)   { dna_decompress(p+1,(size_t)zsz[t]-1,d2,raw); if(g_dec_err) return nullptr; }
+            else if(p[0]==2)   { if(axo_dna_decode(p+1,(size_t)zsz[t]-1,d2,raw)) return nullptr; }
+            else if(p[0]==3)   { if(axo_piece_decode(p+1,(size_t)zsz[t]-1,d2,raw)) return nullptr; }
+            else               { if(!zdec_ok(d2,raw,p+1,(size_t)zsz[t]-1)) return nullptr; }
         }
         p+=(size_t)zsz[t];
     }

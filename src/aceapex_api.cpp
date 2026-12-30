@@ -481,22 +481,20 @@ static int64_t ax_decompress_region_impl(
 
     size_t lit_sz = 0, wl=0, wo=0, wn=0, wc=0;
     g_dec_err=0;
-    uint8_t* lit = lit_range(zlit, hdr.zlit_sz, lit_sz, (size_t)lo[0], (size_t)hi[0], &wl);
-    uint8_t* off = fse_range(zoff, (size_t)S.z[1], (size_t)lo[1], (size_t)hi[1], &wo);
-    uint8_t* len = fse_range(zlen, (size_t)S.z[2], (size_t)lo[2], (size_t)hi[2], &wn);
-    uint8_t* cmd = fse_range(zcmd, (size_t)S.z[3], (size_t)lo[3], (size_t)hi[3], &wc);
+    AxKeepScope keep; AxKeep& K = *keep.k;                 // REGION-ALLOC-1: this thread's buffers; nothing below frees them
+    uint8_t* lit = lit_range(K, AxKeep::LIT, zlit, hdr.zlit_sz, lit_sz, (size_t)lo[0], (size_t)hi[0], &wl);
+    uint8_t* off = fse_range(K, AxKeep::OFF, zoff, (size_t)S.z[1], (size_t)lo[1], (size_t)hi[1], &wo);
+    uint8_t* len = fse_range(K, AxKeep::LEN, zlen, (size_t)S.z[2], (size_t)lo[2], (size_t)hi[2], &wn);
+    uint8_t* cmd = fse_range(K, AxKeep::CMD, zcmd, (size_t)S.z[3], (size_t)lo[3], (size_t)hi[3], &wc);
     // A range function returns nullptr when a zstd frame fails to decode (or on malloc
     // failure); either way the caller must not read the buffers: fail closed.
-    if (!lit || !off || !len || !cmd || g_dec_err) {
-        free(lit); free(off); free(len); free(cmd);
-        return ACEAPEX_ERR_DATA;
-    }
+    if (!lit || !off || !len || !cmd || g_dec_err) return ACEAPEX_ERR_DATA;
 
     // 64-bit: (b1 + 1) x block_size wrapped a 32-bit size_t (2.6.4); the span is at most length + 2 blocks
     const uint64_t span_start = (uint64_t)b0 * hdr.block_size;
     const uint64_t span_end   = std::min<uint64_t>((uint64_t)(b1 + 1) * hdr.block_size, (uint64_t)hdr.orig_size);
-    uint8_t* span = (uint8_t*)malloc((size_t)(span_end - span_start) + 64);
-    if (!span) { free(lit); free(off); free(len); free(cmd); return ACEAPEX_ERR_MEMORY; }
+    uint8_t* span = K.get(AxKeep::SPAN, (size_t)(span_end - span_start) + 64);
+    if (!span) return ACEAPEX_ERR_MEMORY;
 
     for (size_t b = b0; b <= b1; b++) {
         const BlockOffsets bo = ax_bo(boffs,b);
@@ -506,11 +504,9 @@ static int64_t ax_decompress_region_impl(
             lit + (bo.lit_off-wl), bo.lit_sz, off + (bo.off_off-wo), bo.off_sz,
             len + (bo.len_off-wn), bo.len_sz, cmd + (bo.cmd_off-wc), bo.cmd_sz)
             || !ax_bsum_ok(dig, b, span + (size_t)(bstart - span_start), bsize)) {   // a short block (SEC-DEC-2) or a digest that differs: no output
-            free(lit); free(off); free(len); free(cmd); free(span); return ACEAPEX_ERR_DATA; }
+            return ACEAPEX_ERR_DATA; }
     }
     memcpy(dst, span + (size_t)(offset - span_start), (size_t)length);
-
-    free(lit); free(off); free(len); free(cmd); free(span);
     return (int64_t)length;
 }
 
@@ -551,6 +547,7 @@ struct BatchTask {
 void* batch_worker(void* arg) {
     BatchTask* t = (BatchTask*)arg;
     const AetHeader& h = *t->hdr;
+    AxKeepScope keep; AxKeep& K = *keep.k;                 // REGION-ALLOC-1: the buffers go from group to group
     for (;;) {
         // Группы нарезаны ДО запуска потоков, рабочий берёт готовую целиком.
         // Прежняя схема с захватом соседей через compare_exchange давала гонку:
@@ -567,20 +564,19 @@ void* batch_worker(void* arg) {
             for(size_t k=G.first;k<G.last;k++) t->w[k].dst=nullptr;
             t->failed.store(1); continue; }
         size_t lit_sz=0, wl=0, wo=0, wn=0, wc=0;
-        uint8_t* lit=lit_range(t->zlit,h.zlit_sz,lit_sz,(size_t)lo[0],(size_t)hi[0],&wl);
-        uint8_t* off=fse_range(t->zoff,(size_t)t->S->z[1],(size_t)lo[1],(size_t)hi[1],&wo);
-        uint8_t* len=fse_range(t->zlen,(size_t)t->S->z[2],(size_t)lo[2],(size_t)hi[2],&wn);
-        uint8_t* cmd=fse_range(t->zcmd,(size_t)t->S->z[3],(size_t)lo[3],(size_t)hi[3],&wc);
+        uint8_t* lit=lit_range(K,AxKeep::LIT,t->zlit,h.zlit_sz,lit_sz,(size_t)lo[0],(size_t)hi[0],&wl);
+        uint8_t* off=fse_range(K,AxKeep::OFF,t->zoff,(size_t)t->S->z[1],(size_t)lo[1],(size_t)hi[1],&wo);
+        uint8_t* len=fse_range(K,AxKeep::LEN,t->zlen,(size_t)t->S->z[2],(size_t)lo[2],(size_t)hi[2],&wn);
+        uint8_t* cmd=fse_range(K,AxKeep::CMD,t->zcmd,(size_t)t->S->z[3],(size_t)lo[3],(size_t)hi[3],&wc);
         if(!lit||!off||!len||!cmd||g_dec_err){
-            free(lit);free(off);free(len);free(cmd);
             for(size_t k=G.first;k<G.last;k++) t->w[k].dst=nullptr;
             t->failed.store(1); continue;
         }
 
         const uint64_t span_start=(uint64_t)G.b0*h.block_size;   // 64-bit: wrapped a 32-bit size_t (2.6.4)
         const uint64_t span_end=std::min<uint64_t>((uint64_t)(G.b1+1)*h.block_size,(uint64_t)h.orig_size);
-        uint8_t* span=(uint8_t*)malloc((size_t)(span_end-span_start)+64);
-        if(!span){ free(lit);free(off);free(len);free(cmd); ax_nomem();   // the call reports ACEAPEX_ERR_MEMORY (2.6.3)
+        uint8_t* span=K.get(AxKeep::SPAN,(size_t)(span_end-span_start)+64);
+        if(!span){ ax_nomem();   // the call reports ACEAPEX_ERR_MEMORY (2.6.3)
                    for(size_t k=G.first;k<G.last;k++) t->w[k].dst=nullptr;
                    t->failed.store(1); continue; }
 
@@ -595,7 +591,6 @@ void* batch_worker(void* arg) {
                 || !ax_bsum_ok(t->dig,b,span+(size_t)(bs-span_start),bsz)) short_block=true;
         }
         if(short_block){                                         // the group's requests fail; others go on (SEC-DEC-2)
-            free(lit);free(off);free(len);free(cmd);free(span);
             for(size_t k=G.first;k<G.last;k++) t->w[k].dst=nullptr;
             t->failed.store(1); continue; }
         for(size_t k=i;k<grp_end;k++){
@@ -603,7 +598,6 @@ void* batch_worker(void* arg) {
             if(q.offset<span_start || q.offset+q.length>span_end) continue;
             memcpy(q.dst, span+(size_t)(q.offset-span_start), (size_t)q.length);
         }
-        free(lit);free(off);free(len);free(cmd);free(span);
     }
     return nullptr;
 }

@@ -29,6 +29,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   `--ra-gpu`: `ACEAPEX_BS` ≤ 65536 in the CLI and in tuning builds. Such archives grow by 24 bytes + 8 per block (4 KiB blocks: +0.4 %, 16 KiB:
   +0.1 %); every release from 2.1.0 reads them as it reads the same archive without the trailer (1416 of 1416 calls). No level cuts blocks below 256 KiB by itself, so the bytes of the levels do not change.
   `AX_BSUM=0` writes the archives of before. Claim `head_bsum_small_blocks` and its control.
+- **C++ region and ranges reads keep their buffers from call to call (REGION-ALLOC-1).** The windows of the four streams, the blocks and libzstd's context
+  stay with the thread; until now every read allocated and freed them, and in a process whose heap had not grown each 4 KiB read made up to 3 `brk`
+  calls and 17 page faults. A buffer above 256 KiB is freed when the call ends: a thread keeps at most 1.5 MiB, until it ends. No API, ABI
+  or format change; the C99 handle has always kept its buffers. Claims `head_region_alloc`, `head_region_alloc_bound` and controls.
 
 ## v2.14.0 — 2026-12-27
 

@@ -217,6 +217,10 @@ else printf 'head_stream_alloc\tfail\tbuild failed: %s\n' "$(head -c 150 $T/sat.
 if ${CXX:-g++} -std=c++17 -O2 -Isrc -o $T/af_test verify/repro/alloc_fail/alloc_fail_test.cpp src/aceapex_api.cpp -lzstd -lpthread 2>$T/af.err; then
   $T/af_test 2>/dev/null; rc=$?; [ $rc -gt 1 ] && printf 'head_alloc_fail\tfail\taborted (exit %s)\n' "$rc"
 else printf 'head_alloc_fail\tfail\tbuild failed: %s\n' "$(head -c 150 $T/af.err | tr '\n\t' '  ')"; fi
+# head_region_alloc, head_region_alloc_bound (+ a control each): the buffers of a C++ region read stay with the thread, up to a limit (REGION-ALLOC-1)
+for v in "" "-DAX_KEEP_NONE" "-DAX_KEEP_ALL"; do case "$v" in "") n="head_region_alloc head_region_alloc_bound";; *NONE) n=head_region_alloc_control;; *) n=head_region_alloc_bound_control;; esac
+  if ${CXX:-g++} -std=c++17 -O2 -DACEAPEX_ENV_TUNING $v -Isrc -o $T/ra_t verify/repro/region_alloc/region_alloc_test.cpp -lzstd -lpthread 2>$T/ra.err; then timeout 600 $T/ra_t 2>/dev/null || true
+  else for k in $n; do printf '%s\tfail\tbuild failed: %s\n' $k "$(head -c 150 $T/ra.err | tr '\n\t' '  ')"; done; fi; done
 # 2.6.4: the C99 decoder (c/ = python/csrc) on the six archives of verify/repro/c99_alloc (AUDIT_ALLOC_262 #1, #3, #4,
 # #5 and the slice wrap found by fuzz_c99): every entry point refuses, no allocation above 64 MiB (malloc / calloc /
 # realloc wrapped), no read past the archive (ASan+UBSan). v2.6.3: 64 MiB .. 32 GiB requested, heap-buffer-overflow
