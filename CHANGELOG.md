@@ -12,7 +12,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   - C++ and C99: region and range reads check every block they decode (until now: structure only). 4 KiB, one thread, EPYC 4344P: +0.9 to
     +1.5 us. Whole decodes keep the header's XXH3.
   - GPU library: whole decodes check the digests instead of the one serial XXH3; ranges, windows and plans of blocks are checked too.
-  - A damaged trailer refuses region reads; whole decodes fall back to the header's XXH3. A trailer whose magic is damaged counts as damaged, not as
+  - A region read depends on the digests of the blocks it returns, not on the rest of the trailer: a changed digest refuses the reads of its block, a cut
+    trailer all of them; damage to another block's digest or to the seal does not. The cost of a read no longer grows with the archive. Whole decodes fall
+    back to the header's XXH3. Claims `head_bsum_local`, `_c99` and controls.
+  - A trailer whose magic is damaged counts as damaged, not as
     missing: it is known by its size or by its count (TRINITY-REVIEW-181: one bit of the magic and one of the data gave a region with other bytes and
     success). A file cut exactly in front of its trailer cannot be told from an archive that never had one. Claims `head_bsum_magic`, `_c99`,
     `_python` and controls.
@@ -22,6 +25,10 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
     (C++, one call per read). Archives of 2.10 to 2.14 have no trailer and stay as slow; they have to be written again.
     Claims `head_region_frame_sum`, `_c99` and controls.
   - Claims `head_bsum_*`.
+- **The trailer goes with small blocks (Yakiv, 28.12.2026):** every version-2 archive with blocks of at most 64 KiB carries it, not only `--ra` and
+  `--ra-gpu`: `ACEAPEX_BS` ≤ 65536 in the CLI and in tuning builds. Such archives grow by 24 bytes + 8 per block (4 KiB blocks: +0.4 %, 16 KiB:
+  +0.1 %); every release from 2.1.0 reads them as it reads the same archive without the trailer (1416 of 1416 calls). No level cuts blocks below 256 KiB by itself, so the bytes of the levels do not change.
+  `AX_BSUM=0` writes the archives of before. Claim `head_bsum_small_blocks` and its control.
 
 ## v2.14.0 — 2026-12-27
 
