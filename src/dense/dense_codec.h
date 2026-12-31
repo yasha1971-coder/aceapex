@@ -11,7 +11,6 @@
 #include <cstring>
 #include <functional>
 #include <queue>
-#include <type_traits>
 #include <utility>
 #include <vector>
 #include "libsais.h"
@@ -365,6 +364,33 @@ inline void e8_inv(uint8_t* q, uint32_t k) { for (uint32_t i = 0; i + 5 <= k;) {
 inline void unfilter(uint8_t* b, uint64_t n, const uint8_t* fl) {
     for (uint64_t o = 0, c = 0; o < n; o += CHUNK, ++c) { const uint32_t k = (uint32_t)std::min<uint64_t>(n - o, CHUNK); const uint8_t f = fl[c];
         if (f == 1) e8_inv(b + o, k); else if (f >= 2) d_inv(b + o, k, f - 1u); } }
+#if defined(AX_RV_COPY)
+// RV27-5: decode_frame's command loops on RISC-V, one choice of the form per E block. RV: copies by length in steps of 16 bytes with ld / sd (a match
+// source ends at w - d + 32 <= w - 1, d >= 33: written before it is read, as with 32 bytes at once); else 32 bytes by memcpy, a call. A function of its own
+// with the cursors as locals: byte stores may alias whatever is reached through a pointer; noinline: inside decode_frame it ran out of registers. wl: out + lim. false: a source before the frame
+struct RvCur { const uint8_t *cs, *li, *q0, *q1, *q2; uint8_t* w; uint32_t rr; };
+template <bool RV> __attribute__((noinline)) static bool rv_cmds(RvCur& cur, const uint8_t* const ct, const uint8_t* const le, uint8_t* const ob, uint8_t* const wl, const FT* const FTB) {
+    const uint8_t *cs = cur.cs, *li = cur.li, *q0 = cur.q0, *q1 = cur.q1, *q2 = cur.q2; uint8_t* w = cur.w; uint32_t rr = cur.rr;
+    const auto c32 = [](uint8_t* a, const uint8_t* b) { if constexpr (RV) axrv::cp32(a, b); else cp32(a, b); };
+    const auto upto32 = [](uint8_t* a, const uint8_t* b, uint32_t n) { if constexpr (RV) { axrv::cp16(a, b); if (n > 16) axrv::cp16(a + 16, b + 16); } else { (void)n; cp32(a, b); } };
+    while (cs != ct) { const uint64_t nb = std::min<uint64_t>(std::min<uint64_t>((uint64_t)(ct - cs), w <= wl ? (uint64_t)(wl - w) / 1152 : 0), (uint64_t)(le - li) / 128);
+        if (nb < 8) break; const uint8_t* const ce = cs + nb;
+        do { const uint32_t c = *cs++; const FA& A = FTB->a[c]; const FB& Bm = FTB->b[c];
+            const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & Bm.mask; const uint32_t L = A.lit, n = A.len, fl = A.fl; q0 += A.i0; q1 += A.i1; q2 += A.i2;
+            const uint32_t d = (rr & Bm.rm) + v + A.mn; rr = d;
+            if (__builtin_expect(fl & 2, 0)) { for (uint32_t k = 0; k < L; k += 32) c32(w + k, li + k); w += L; li += L; if ((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob)) return false;
+                const uint8_t* const sp = w - d; for (uint32_t k = 0; k < n; k += 32) c32(w + k, sp + k); w += n; continue; }
+            upto32(w, li, L); w += L; li += L; if (__builtin_expect((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob), 0)) return false;
+            upto32(w, w - d, n); w += n; } while (cs != ce); }
+    // the commands left near a bound (6 % of silesia.tar's), as in the loop behind the batches in decode_frame: every one checked
+    for (; cs != ct; ++cs) { const FA& A = FTB->a[*cs]; const FB& Bm = FTB->b[*cs]; const uint32_t L = A.lit, n = A.len;
+        if (((uint64_t)(w - ob) + L + n > (uint64_t)(wl - ob)) | (L > (uint64_t)(le - li))) return false;   // the token ends <= n - 32: its 32-byte writes stay below n
+        for (uint32_t k = 0; k < L; k += 32) c32(w + k, li + k); w += L; li += L;
+        const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & Bm.mask; q0 += A.i0; q1 += A.i1; q2 += A.i2; const uint32_t d = (rr & Bm.rm) + v + A.mn; rr = d;
+        if (n != 0 && (uint64_t)d - 1 >= (uint64_t)(w - ob)) return false;   // the source inside the frame, before the copy reads
+        if (n) { const uint8_t* const sp = w - d; for (uint32_t k = 0; k < n; k += 32) c32(w + k, sp + k); w += n; } }
+    cur = {cs, li, q0, q1, q2, w, rr}; return true; }
+#endif
 // frame [f, f + fsz) -> exactly n bytes at out (n: the size the container expects). scratch_max: largest decoder buffer set of one E block.
 // work: the caller's buffer for the E-block streams, kept over the frames one thread decodes (none: a buffer of this call).
 // dig (with xxh): FORMAT_DENSE 2.1 - the XXH3-64 of the list of the E blocks' XXH3-64 (their output before the inverse filters, taken while it is
@@ -401,24 +427,8 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
 #ifndef AX_DENSE_REF
         { const FT* const FTB = ftab(); uint8_t* const ob = out; uint8_t* w = out + o; uint32_t rr = r; bool bad = false;
 #if defined(AX_RV_COPY)
-          // RV27-5: the loop below in two forms, one choice per E block. RV: copies by length in steps of 16 bytes with ld / sd (a match source ends at
-          // w - d + 32 <= w - 1, d >= 33: written before it is read, as with 32 bytes at once); else 32 bytes by memcpy, a call. Its own copies of the
-          // cursors: they stay in registers
-          const uint8_t* Q[4] = {q0, q1, q2, li}; uint8_t* W = w; uint32_t T = t;
-          const auto run = [&](auto RV) { const uint8_t *q0 = Q[0], *q1 = Q[1], *q2 = Q[2], *li = Q[3]; uint8_t* w = W; uint32_t rr = r, t = T; while (t < tc) { const uint64_t room = lim - (uint64_t)(w - out), nb = std::min<uint64_t>(std::min<uint64_t>(tc - t, (uint64_t)(w - out) <= lim ? room / 1152 : 0), (uint64_t)(le - li) / 128);
-            if (nb < 8) break; const uint8_t* cs = sc + t; const uint8_t* const ce = cs + nb; t += (uint32_t)nb;
-            const auto c32 = [](uint8_t* a, const uint8_t* b) { if constexpr (decltype(RV)::value) axrv::cp32(a, b); else cp32(a, b); };
-            const auto upto32 = [&](uint8_t* a, const uint8_t* b, uint32_t n) { if constexpr (decltype(RV)::value) { axrv::cp16(a, b); if (n > 16) axrv::cp16(a + 16, b + 16); } else { (void)n; cp32(a, b); } };
-            do { const uint32_t c = *cs++; const FA& A = FTB->a[c]; const FB& Bm = FTB->b[c];
-                const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & Bm.mask; const uint32_t L = A.lit, fl = A.fl; q0 += A.i0; q1 += A.i1; q2 += A.i2;
-                const uint32_t d = (rr & Bm.rm) + v + A.mn; rr = d;
-                if (__builtin_expect(fl & 2, 0)) { for (uint32_t k = 0; k < L; k += 32) c32(w + k, li + k); w += L; li += L; if ((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob)) return false;
-                    const uint8_t* sp = w - d; for (uint32_t k = 0; k < A.len; k += 32) c32(w + k, sp + k); w += A.len; continue; }
-                upto32(w, li, L); w += L; li += L; if (__builtin_expect((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob), 0)) return false;
-                upto32(w, w - d, A.len); w += A.len; } while (cs != ce); }
-            Q[0] = q0; Q[1] = q1; Q[2] = q2; Q[3] = li; W = w; T = t; r = rr; return true; };
-          bad = !(axrv::fast() ? run(std::true_type{}) : run(std::false_type{})); if (bad) return -2;
-          q0 = sc + (Q[0] - sc); q1 = sc + (Q[1] - sc); q2 = sc + (Q[2] - sc); li = Q[3]; w = W; t = T; rr = r;
+          RvCur c{sc + t, li, q0, q1, q2, w, rr}; bad = !(axrv::fast() ? rv_cmds<true>(c, sc + tc, le, ob, out + lim, FTB) : rv_cmds<false>(c, sc + tc, le, ob, out + lim, FTB)); if (bad) return -2;
+          t = (uint32_t)(c.cs - sc); li = c.li; q0 = sc + (c.q0 - sc); q1 = sc + (c.q1 - sc); q2 = sc + (c.q2 - sc); w = c.w; rr = c.rr;
 #else
           while (t < tc) { const uint64_t room = lim - (uint64_t)(w - out), nb = std::min<uint64_t>(std::min<uint64_t>(tc - t, (uint64_t)(w - out) <= lim ? room / 1152 : 0), (uint64_t)(le - li) / 128);
             if (nb < 8) break; const uint8_t* cs = sc + t; const uint8_t* const ce = cs + nb; t += (uint32_t)nb;

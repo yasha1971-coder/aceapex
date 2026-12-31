@@ -73,6 +73,7 @@ head_gpu_plan_empty	always
 head_gpu_plan_empty_control	always
 head_c99_xxh	always
 head_xxh_dispatch	always
+head_xxh_rv	always
 head_xxh_dispatch_control	always
 head_c99_xxh_control	always
 head_dna_err	always

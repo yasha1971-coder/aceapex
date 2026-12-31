@@ -41,9 +41,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
   the same decoder for one of its block methods, and level 1: -0.1 to +0.2 %. Claims `head_huff_table` and its control.
 - **RISC-V (64 bit, no `__riscv_misaligned_fast`): decoding without a call to `memcpy` per copy (RV27-5).** With `-march=rv64gc` every 32-byte copy was a call
   to the C library. The decoders are now compiled in two forms, with these calls and with `ld` / `sd` at any address; a process times both once, on its first
-  decode, and takes the faster one, because some cores emulate misaligned accesses; where the kernel says so, or refuses them, none is made. Level 27 also reads its Huffman streams by aligned words and counts
-  the bits without `clz`. Scaleway EM-RV1 (TH1520), silesia.tar, one thread, level 27 in a research build of the same loop: 63.8 -> 150.9 MB/s. The C99
-  decoder and the Python package take the aligned words in XXH3 only. Archives and the objects for x86-64 and AArch64 stay the same. Claims `head_dense_dec_rv`, `head_rv_probe`.
+  decode, and takes the faster one, because some cores emulate misaligned accesses; where the kernel says so, or refuses them, none is made. Level 27
+  also reads its Huffman streams by aligned words and counts the bits without `clz`, and XXH3 reads aligned words at every address (C99 decoder and
+  Python package too). Scaleway EM-RV1 (TH1520), silesia.tar, one thread, 2.14.0's decoders -> now: level 1 262 -> 1014 MB/s, 26 164 -> 709, 27 64 -> 141,
+  12 67 -> 78, 13 50 -> 51, 22 unchanged. Archives and the objects for x86-64 and AArch64 stay the same. Claims `head_dense_dec_rv`,
+  `head_rv_probe`, `head_xxh_rv`.
 
 ## v2.14.0 — 2026-12-27
 
