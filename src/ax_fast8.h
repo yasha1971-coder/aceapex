@@ -7,6 +7,15 @@
 #pragma once
 #include <array>
 
+#ifdef AX_RV_COPY   // RISC-V, ld / sd in place of the calls to memcpy (ax_fast_rv.h)
+static inline uint32_t ax_rv_dec_block8(const uint8_t* src, size_t ssz, uint8_t* dst, uint32_t n) { return axrv::fast() ? axfrv::axf8_dec_block(src, ssz, dst, n) : axf8_dec_block(src, ssz, dst, n); }
+static inline uint32_t ax_rv_dec_block8_of(const axf8_arc_t* a, uint32_t b, uint8_t* dst) { const uint64_t o = axf8_boff(a, b), e = axf8_boff(a, b + 1); return ax_rv_dec_block8(a->data + o, (size_t)(e - o), dst, axf8_block_len(a, b)); }
+#define AX_F8_DEC ax_rv_dec_block8
+#define AX_F8_DEC_OF ax_rv_dec_block8_of
+#else
+#define AX_F8_DEC axf8_dec_block
+#define AX_F8_DEC_OF axf8_dec_block_of
+#endif
 static const int AX_FAST8_LEVEL = 26;   // the public level (and the internal one: ax_level_internal keeps numbers above 20)
 
 namespace axf8 {
@@ -129,7 +138,7 @@ static void* ax_fast8_dec_worker(void* arg) {
         uint8_t* d = j->dst + (size_t)(b - j->b0) * j->a.bs; const uint32_t len = axf8_block_len(&j->a, b);
         const uint64_t o = axf8_boff(&j->a, b), e = axf8_boff(&j->a, b + 1);
         const uint8_t* z = j->gbase ? j->gbase + (o - j->gz0) : j->a.data + o;
-        if (!axf8_dec_block(z, (size_t)(e - o), d, len)) { j->err = 1; break; }
+        if (!AX_F8_DEC(z, (size_t)(e - o), d, len)) { j->err = 1; break; }
 #ifndef AX_FAST8_NO_SUM
         if (j->verify && ax_xxh3_64(d, len) != axf8_bsum(&j->a, b)) { j->err = 1; break; }
 #endif
@@ -178,7 +187,7 @@ static void* ax_fast8_rg_worker(void* arg) {
             while (pos < end) {
                 const uint64_t b = pos / a.bs;
                 if (b != cur) { cur = ~0ull; const uint32_t len = axf8_block_len(&a, (uint32_t)b);
-                    if (!axf8_dec_block_of(&a, (uint32_t)b, blk.data()) || ax_xxh3_64(blk.data(), len) != axf8_bsum(&a, (uint32_t)b)) { st = -2; break; }
+                    if (!AX_F8_DEC_OF(&a, (uint32_t)b, blk.data()) || ax_xxh3_64(blk.data(), len) != axf8_bsum(&a, (uint32_t)b)) { st = -2; break; }
                     cur = b; }
                 const uint64_t bst = b * a.bs; uint64_t take = bst + a.bs - pos; if (take > end - pos) take = end - pos;
                 memcpy(out, blk.data() + (pos - bst), (size_t)take); out += take; pos += take;

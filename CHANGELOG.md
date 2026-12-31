@@ -39,6 +39,11 @@ Every number below is reproduced by `make test && ./verify.sh` on the tagged com
 - **Level 27 decompresses faster, the archive bytes stay (HUFTAB27-1).** The Huffman decoding tables, 2048 entries for each stream of a 256 KiB block, are
   built by doubling. EPYC 4344P, one thread: silesia.tar 3002 -> 3057 MB/s, +1.8 % (median of 12 copies of each binary, noise 0.1 %). Level 22, which uses
   the same decoder for one of its block methods, and level 1: -0.1 to +0.2 %. Claims `head_huff_table` and its control.
+- **RISC-V (64 bit, no `__riscv_misaligned_fast`): decoding without a call to `memcpy` per copy (RV27-5).** With `-march=rv64gc` every 32-byte copy was a call
+  to the C library. The decoders are now compiled in two forms, with these calls and with `ld` / `sd` at any address; a process times both once, on its first
+  decode, and takes the faster one, because some cores emulate misaligned accesses. Level 27 also reads its Huffman streams by aligned words and counts
+  the bits without `clz`. Scaleway EM-RV1 (TH1520), silesia.tar, one thread, level 27 in a research build of the same loop: 63.8 -> 150.9 MB/s. Archives,
+  the C99 decoder and the objects for x86-64 and AArch64 stay the same. Claims `head_dense_dec_rv`, `head_rv_probe`.
 
 ## v2.14.0 — 2026-12-27
 

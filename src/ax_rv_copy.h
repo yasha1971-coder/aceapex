@@ -7,19 +7,29 @@
 // process, on the first decode, and every decoder is compiled in both forms; which one runs is decided once per frame or block, never per command.
 // The probe takes some 0.3 ms where ld / sd are fast and a few ms where they are emulated (calculated).
 // AX_RV_COPY is defined only for 64-bit RISC-V without __riscv_misaligned_fast: everywhere else this file is empty and the decoders are as before.
-// AX_RV_COPY_FORCE=0 / 1: tests only, no probe. AX_NO_RV_COPY: the calls to memcpy, as until 2.14.0.
+// AX_RV_COPY_FORCE=0 / 1: tests only, no probe. AX_RV_COPY_TEST: tests only, the RISC-V code on any host, ld / sd as 8-byte memcpy (sanitizers).
+// AX_NO_RV_COPY: the calls to memcpy, as until 2.14.0.
 #pragma once
-#if defined(__riscv) && __riscv_xlen == 64 && !defined(__riscv_misaligned_fast) && defined(__GNUC__) && !defined(AX_NO_RV_COPY)
+#if (defined(__riscv) && __riscv_xlen == 64 && !defined(__riscv_misaligned_fast) && defined(__GNUC__) && !defined(AX_NO_RV_COPY)) || defined(AX_RV_COPY_TEST)
 #define AX_RV_COPY 1
 #include <cstdint>
 #include <cstring>
 #include <time.h>
 namespace axrv {
 #define AXRV_INL static inline __attribute__((always_inline))
+#ifndef AX_RV_COPY_TEST
 typedef unsigned char B4[4]; typedef unsigned char B8[8];   // the operands tell the compiler which bytes are read and written
 AXRV_INL uint32_t lw(const void* p) { uint32_t v; __asm__("lw %0, %1" : "=r"(v) : "m"(*(const B4*)p)); return v; }
 AXRV_INL uint64_t ld(const void* p) { uint64_t v; __asm__("ld %0, %1" : "=r"(v) : "m"(*(const B8*)p)); return v; }
 AXRV_INL void sd(void* p, uint64_t v) { __asm__("sd %1, %0" : "=m"(*(B8*)p) : "r"(v)); }
+#else
+#ifndef AX_RV_COPY_TRAP
+#define AX_RV_COPY_TRAP() ((void)0)   // the probe's test puts the time of an emulated access here
+#endif
+AXRV_INL uint32_t lw(const void* p) { uint32_t v; __builtin_memcpy(&v, p, 4); return v; }
+AXRV_INL uint64_t ld(const void* p) { AX_RV_COPY_TRAP(); uint64_t v; __builtin_memcpy(&v, p, 8); return v; }
+AXRV_INL void sd(void* p, uint64_t v) { AX_RV_COPY_TRAP(); __builtin_memcpy(p, &v, 8); }
+#endif
 // all words are read before one is written, as with a vector register: the source may end where the destination starts
 AXRV_INL void cp16(uint8_t* d, const uint8_t* s) { const uint64_t a = ld(s), b = ld(s + 8); sd(d, a); sd(d + 8, b); }
 AXRV_INL void cp32(uint8_t* d, const uint8_t* s) { const uint64_t a = ld(s), b = ld(s + 8), c = ld(s + 16), e = ld(s + 24); sd(d, a); sd(d + 8, b); sd(d + 16, c); sd(d + 24, e); }

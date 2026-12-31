@@ -60,7 +60,7 @@ inline void put24(std::vector<uint8_t>& a, uint32_t v) { a.push_back((uint8_t)v)
 inline uint64_t ld64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }   // little-endian hosts only (the container checks)
 #if defined(__riscv_misaligned_fast)
 inline uint64_t ldw(const uint8_t* p, const uint8_t*, const uint8_t*) { return ld64(p); }
-#elif defined(__riscv)
+#elif defined(__riscv) || defined(AX_RV_COPY_TEST)
 // RV27-2: the 8 bytes at p from two aligned words when both lie in [s, e): with -march=rv64gc an unaligned memcpy(8) is 8 byte loads. No byte outside [s, e)
 inline uint64_t ldw(const uint8_t* p, const uint8_t* s, const uint8_t* e) {
     const uintptr_t a = (uintptr_t)p & ~(uintptr_t)7;
@@ -283,7 +283,7 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
     if (nm >= 5 && ae - p >= 32) { const uint8_t* const PL = ae - 16; const uint64_t TOP = 1ull << 63;
         uint8_t* const o0 = oo[0]; uint8_t* const o1 = oo[1]; uint8_t* const o2 = oo[2]; uint8_t* const o3 = oo[3];   // locals: a byte store may alias oo[]
         const uint8_t *P0 = b0, *P1 = b1, *P2 = b2, *P3 = b3;
-#if defined(__riscv)
+#if defined(__riscv) || defined(AX_RV_COPY_TEST)
         // RV27-3: rv64gc has no count of leading zeros (a library call): the bits consumed are summed from the table entries instead - their low 8 bits,
         // 7 + 5 * 11 = 62 at most; the symbols add above them. RV27-2: a refill reads two aligned words where both lie inside the sub-stream (ldw)
         if ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)) { uint64_t B0 = ld64(P0), B1 = ld64(P1), B2 = ld64(P2), B3 = ld64(P3); uint32_t k0 = 0, k1 = 0, k2 = 0, k3 = 0; (void)TOP;
