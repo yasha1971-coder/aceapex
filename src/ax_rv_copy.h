@@ -3,8 +3,10 @@
 // With -march=rv64gc (TurboBench, distributions) the compiler must not assume that misaligned accesses are fast: memcpy(d, s, 32) at an unknown
 // alignment becomes a call to the C library, twice per command of a decoder. The base ISA allows a misaligned ld and sd, but who completes them differs:
 // a TH1520 (C910) does it in hardware, 2.3 times faster decoding of level 27; on other cores (SiFive U74) the kernel or the firmware emulates every
-// access, far slower than the call. Neither the ISA string nor, on the measured machine, riscv_hwprobe (-1) tells. So the two copies are timed once per
-// process, on the first decode, and every decoder is compiled in both forms; which one runs is decided once per frame or block, never per command.
+// access, far slower than the call. The ISA string does not tell, and riscv_hwprobe only where the kernel knows it (-1 on the measured machine). So the two
+// copies are timed once per process, on the first decode, and every decoder is compiled in both forms; which one runs is decided once per frame or block,
+// never per command. Before that the kernel is asked whether a misaligned access may be made at all (TRINITY-RV27-6): where it answers "emulated" or "not
+// supported", where the process has asked for SIGBUS (prctl), and on a system other than Linux, the calls are taken and no misaligned access is ever made.
 // The probe takes some 0.3 ms where ld / sd are fast and a few ms where they are emulated (calculated).
 // AX_RV_COPY is defined only for 64-bit RISC-V without __riscv_misaligned_fast: everywhere else this file is empty and the decoders are as before.
 // AX_RV_COPY_FORCE=0 / 1: tests only, no probe. AX_RV_COPY_TEST: tests only, the RISC-V code on any host, ld / sd as 8-byte memcpy (sanitizers).
@@ -15,6 +17,11 @@
 #include <cstdint>
 #include <cstring>
 #include <time.h>
+#if defined(__linux__) && !defined(AX_RV_COPY_TEST)
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 namespace axrv {
 #define AXRV_INL static inline __attribute__((always_inline))
 #ifndef AX_RV_COPY_TEST
@@ -43,6 +50,25 @@ AXRV_INL void* copy(void* d, const void* s, size_t n) {
     return __builtin_memcpy(d, s, n); }
 #ifndef AX_RV_COPY_FORCE
 inline uint64_t now_ns() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec; }
+// false: misaligned ld / sd must not be made, or the kernel completes them one trap at a time. Linux's user ABI supports scalar misaligned accesses unless
+// riscv_hwprobe says otherwise; a kernel without that call (before 6.4) or without an answer leaves it to the clock.
+inline bool allowed() {
+#if defined(AX_RV_COPY_TEST)
+#ifdef AX_RV_COPY_KERNEL
+    return AX_RV_COPY_KERNEL();
+#else
+    return true;
+#endif
+#elif defined(__linux__)
+    unsigned long u = 0; if (prctl(5 /* PR_GET_UNALIGN */, &u, 0, 0, 0) == 0 && (u & 2 /* PR_UNALIGN_SIGBUS */)) return false;
+    struct { int64_t key; uint64_t value; } q[2] = {{9 /* MISALIGNED_SCALAR_PERF */, 0}, {5 /* CPUPERF_0, the same values in bits 0-2 */, 0}};
+    if (syscall(258 /* riscv_hwprobe */, q, 2, 0, nullptr, 0) != 0) return true;
+    for (const auto& x : q) { const uint64_t v = x.value & 7; if (x.key >= 0 && (v == 1 /* emulated */ || v == 4 /* unsupported */)) return false; }
+    return true;
+#else
+    return false;
+#endif
+}
 // true: 32 bytes by ld / sd at misaligned addresses take no longer than the call. Rounds grow until the clock (3 MHz on a TH1520) resolves them; the best of
 // three, so that one interruption does not decide. The first round already ends it where the accesses are emulated.
 __attribute__((noinline)) inline bool measure() {
@@ -59,7 +85,7 @@ inline bool fast() {
 #ifdef AX_RV_COPY_FORCE
     return AX_RV_COPY_FORCE;
 #else
-    static const bool v = measure(); return v;
+    static const bool v = allowed() && measure(); return v;
 #endif
 }
 }   // namespace axrv
