@@ -43,9 +43,27 @@ XXH_TARGET_AVX2 static inline XXH_errorcode ax_xxh3_update_avx2(XXH3_state_t* s,
     return XXH3_update(s, (const xxh_u8*)p, n, XXH3_accumulate_avx2, XXH3_scrambleAcc_avx2); }
 #endif
 
+#if defined(__riscv) && !defined(__riscv_misaligned_fast) && defined(XXH_INLINE_ALL)
+/* RV27-2: with -march=rv64gc, gcc builds xxhash.h's unaligned memcpy(8) reads from 8 byte loads. This is XXH3's scalar accumulate
+   (XXH3_scalarRound) with one change: when the stripes and the secret of a call are 8-aligned, each 8-byte read is one word - the
+   same bytes, the same hash. A call that is not aligned (the last stripe: input + len - 64, secret + 121) reads as before. */
+#define AX_XXH_RV_WORDS 1
+static inline xxh_u64 ax_xxh_rd64a(const xxh_u8* p) { xxh_u64 v; memcpy(&v, __builtin_assume_aligned(p, 8), 8); return v; }
+static void ax_xxh3_acc_rv(xxh_u64* XXH_RESTRICT acc, const xxh_u8* XXH_RESTRICT input, const xxh_u8* XXH_RESTRICT secret, size_t nbStripes) {
+    const int al = !(((uintptr_t)input | (uintptr_t)secret) & 7);
+    for (size_t n = 0; n < nbStripes; n++) {
+        const xxh_u8* const in = input + n * XXH_STRIPE_LEN; const xxh_u8* const sec = secret + n * XXH_SECRET_CONSUME_RATE;
+        for (size_t lane = 0; lane < XXH_ACC_NB; lane++) {
+            const xxh_u64 v = al ? ax_xxh_rd64a(in + lane * 8) : XXH_readLE64(in + lane * 8);
+            const xxh_u64 k = v ^ (al ? ax_xxh_rd64a(sec + lane * 8) : XXH_readLE64(sec + lane * 8));
+            acc[lane ^ 1] += v; acc[lane] = XXH_mult32to64_add64(k, k >> 32, acc[lane]); } } }
+#endif
 static inline XXH64_hash_t ax_xxh3_64(const void* p, size_t n) {
 #ifdef AX_XXH_HAVE_AVX2
     if (n > XXH3_MIDSIZE_MAX && ax_xxh_avx2()) return ax_xxh3_long_avx2(p, n);
+#endif
+#ifdef AX_XXH_RV_WORDS
+    if (n > XXH3_MIDSIZE_MAX && !((uintptr_t)p & 7)) return XXH3_hashLong_64b_internal(p, n, XXH3_kSecret, sizeof(XXH3_kSecret), ax_xxh3_acc_rv, XXH3_scrambleAcc);
 #endif
     return XXH3_64bits(p, n); }
 static inline XXH_errorcode ax_xxh3_update(XXH3_state_t* s, const void* p, size_t n) {
