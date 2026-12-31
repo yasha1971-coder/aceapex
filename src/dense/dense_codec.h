@@ -11,9 +11,11 @@
 #include <cstring>
 #include <functional>
 #include <queue>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include "libsais.h"
+#include "../ax_rv_copy.h"   // RISC-V only: AX_RV_COPY
 #if defined(__AVX__)
 #include <immintrin.h>
 #elif defined(__SSSE3__)
@@ -56,8 +58,11 @@ inline void wr32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (u
 inline uint32_t get24(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16; }
 inline void put24(std::vector<uint8_t>& a, uint32_t v) { a.push_back((uint8_t)v); a.push_back((uint8_t)(v >> 8)); a.push_back((uint8_t)(v >> 16)); }
 inline uint64_t ld64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }   // little-endian hosts only (the container checks)
-#if defined(__riscv) && !defined(__riscv_misaligned_fast)
-inline uint64_t ldw(const uint8_t* p, const uint8_t* s, const uint8_t* e) {   // RV27-2: the 8 bytes at p from two aligned words when both lie in [s, e)
+#if defined(__riscv_misaligned_fast)
+inline uint64_t ldw(const uint8_t* p, const uint8_t*, const uint8_t*) { return ld64(p); }
+#elif defined(__riscv)
+// RV27-2: the 8 bytes at p from two aligned words when both lie in [s, e): with -march=rv64gc an unaligned memcpy(8) is 8 byte loads. No byte outside [s, e)
+inline uint64_t ldw(const uint8_t* p, const uint8_t* s, const uint8_t* e) {
     const uintptr_t a = (uintptr_t)p & ~(uintptr_t)7;
     if (a < (uintptr_t)s || a + 16 > (uintptr_t)e) return ld64(p);
     const uint8_t* const w = p - ((uintptr_t)p & 7); uint64_t lo, hi; memcpy(&lo, __builtin_assume_aligned(w, 8), 8); memcpy(&hi, __builtin_assume_aligned(w + 8, 8), 8);
@@ -278,26 +283,31 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
     if (nm >= 5 && ae - p >= 32) { const uint8_t* const PL = ae - 16; const uint64_t TOP = 1ull << 63;
         uint8_t* const o0 = oo[0]; uint8_t* const o1 = oo[1]; uint8_t* const o2 = oo[2]; uint8_t* const o3 = oo[3];   // locals: a byte store may alias oo[]
         const uint8_t *P0 = b0, *P1 = b1, *P2 = b2, *P3 = b3;
+#if defined(__riscv)
+        // RV27-3: rv64gc has no count of leading zeros (a library call): the bits consumed are summed from the table entries instead - their low 8 bits,
+        // 7 + 5 * 11 = 62 at most; the symbols add above them. RV27-2: a refill reads two aligned words where both lie inside the sub-stream (ldw)
+        if ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)) { uint64_t B0 = ld64(P0), B1 = ld64(P1), B2 = ld64(P2), B3 = ld64(P3); uint32_t k0 = 0, k1 = 0, k2 = 0, k3 = 0; (void)TOP;
+#define AXDL_HD(B, K, O) { const uint32_t e = tab[B & m]; B >>= e & 63; K += e; O = (uint8_t)(e >> 8); }
+#define AXDL_H4(j) AXDL_HD(B0, k0, o0[i + j]) AXDL_HD(B1, k1, o1[i + j]) AXDL_HD(B2, k2, o2[i + j]) AXDL_HD(B3, k3, o3[i + j])
+#define AXDL_RF(P, B, K, S, E) { P += (K & 255) >> 3; K &= 7; B = ldw(P, S, E) >> K; }
+            for (; i + 5 <= nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 5) { AXDL_H4(0) AXDL_H4(1) AXDL_H4(2) AXDL_H4(3) AXDL_H4(4) AXDL_RF(P0, B0, k0, b0, b1) AXDL_RF(P1, B1, k1, b1, b2) AXDL_RF(P2, B2, k2, b2, b3) AXDL_RF(P3, B3, k3, b3, e3) }
+#undef AXDL_RF
+#undef AXDL_H4
+#undef AXDL_HD
+            bp[0] = (uint64_t)(P0 - b0) * 8 + (k0 & 255); bp[1] = (uint64_t)(P1 - b1) * 8 + (k1 & 255); bp[2] = (uint64_t)(P2 - b2) * 8 + (k2 & 255); bp[3] = (uint64_t)(P3 - b3) * 8 + (k3 & 255); } }
+#else
         if ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)) { uint64_t B0 = ld64(P0) | TOP, B1 = ld64(P1) | TOP, B2 = ld64(P2) | TOP, B3 = ld64(P3) | TOP;
 #define AXDL_HD(B, O) { const uint32_t e = tab[B & m]; B >>= e & 63; O = (uint8_t)(e >> 8); }
 #define AXDL_H4(j) AXDL_HD(B0, o0[i + j]) AXDL_HD(B1, o1[i + j]) AXDL_HD(B2, o2[i + j]) AXDL_HD(B3, o3[i + j])
-#if defined(__riscv) && !defined(__riscv_misaligned_fast)
-            // RV27-2: with -march=rv64gc, gcc builds an unaligned memcpy(8) from 8 byte loads. When both aligned words around P lie
-            // inside P's sub-stream [rs, re) (its 8 pad bytes included), the refill takes those two words and a shift instead - the same
-            // 64 bits, no byte outside the sub-stream; near its edges the byte loads stay. x86 and ARM do not take this path.
-            const uint8_t* const rs0 = b0; const uint8_t* const rs1 = b1; const uint8_t* const rs2 = b2; const uint8_t* const rs3 = b3;
-            const uint8_t* const re0 = b1; const uint8_t* const re1 = b2; const uint8_t* const re2 = b3; const uint8_t* const re3 = e3;
-#define AXDL_RF(P, B, S, E) { const uint32_t z = (uint32_t)__builtin_clzll(B); P += z >> 3; B = (ldw(P, S, E) | TOP) >> (z & 7); }
-#else
-#define AXDL_RF(P, B, S, E) { const uint32_t z = (uint32_t)__builtin_clzll(B); P += z >> 3; B = (ld64(P) | TOP) >> (z & 7); }
-#endif
+#define AXDL_RF(P, B) { const uint32_t z = (uint32_t)__builtin_clzll(B); P += z >> 3; B = (ld64(P) | TOP) >> (z & 7); }
             // the first words hold 63 bits; every later one at least 56
-            for (; i + 5 <= nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 5) { AXDL_H4(0) AXDL_H4(1) AXDL_H4(2) AXDL_H4(3) AXDL_H4(4) AXDL_RF(P0, B0, rs0, re0) AXDL_RF(P1, B1, rs1, re1) AXDL_RF(P2, B2, rs2, re2) AXDL_RF(P3, B3, rs3, re3) }
+            for (; i + 5 <= nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 5) { AXDL_H4(0) AXDL_H4(1) AXDL_H4(2) AXDL_H4(3) AXDL_H4(4) AXDL_RF(P0, B0) AXDL_RF(P1, B1) AXDL_RF(P2, B2) AXDL_RF(P3, B3) }
 #undef AXDL_RF
 #undef AXDL_H4
 #undef AXDL_HD
             bp[0] = (uint64_t)(P0 - b0) * 8 + (uint64_t)__builtin_clzll(B0); bp[1] = (uint64_t)(P1 - b1) * 8 + (uint64_t)__builtin_clzll(B1);
             bp[2] = (uint64_t)(P2 - b2) * 8 + (uint64_t)__builtin_clzll(B2); bp[3] = (uint64_t)(P3 - b3) * 8 + (uint64_t)__builtin_clzll(B3); } }
+#endif
 #endif
     for (int j = 0; j < 4; ++j) { uint64_t b = bp[j]; const uint8_t* const s = st[j]; const uint64_t mx = (uint64_t)(en[j] - s) * 8;   // the rest one symbol at a time, bounded reads
         for (uint32_t t = i; t < nn[j]; ++t) { if (b > mx) return false; const uint32_t e = tab[(ld64s(s + (b >> 3), ae) >> (b & 7)) & m]; oo[j][t] = (uint8_t)(e >> 8); b += e & 63; }
@@ -390,6 +400,26 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
         // the distance is still checked before every copy reads. The loop below takes the commands that are left near a bound.
 #ifndef AX_DENSE_REF
         { const FT* const FTB = ftab(); uint8_t* const ob = out; uint8_t* w = out + o; uint32_t rr = r; bool bad = false;
+#if defined(AX_RV_COPY)
+          // RV27-5: the loop below in two forms, one choice per E block. RV: copies by length in steps of 16 bytes with ld / sd (a match source ends at
+          // w - d + 32 <= w - 1, d >= 33: written before it is read, as with 32 bytes at once); else 32 bytes by memcpy, a call. Its own copies of the
+          // cursors: they stay in registers
+          const uint8_t* Q[4] = {q0, q1, q2, li}; uint8_t* W = w; uint32_t T = t;
+          const auto run = [&](auto RV) { const uint8_t *q0 = Q[0], *q1 = Q[1], *q2 = Q[2], *li = Q[3]; uint8_t* w = W; uint32_t rr = r, t = T; while (t < tc) { const uint64_t room = lim - (uint64_t)(w - out), nb = std::min<uint64_t>(std::min<uint64_t>(tc - t, (uint64_t)(w - out) <= lim ? room / 1152 : 0), (uint64_t)(le - li) / 128);
+            if (nb < 8) break; const uint8_t* cs = sc + t; const uint8_t* const ce = cs + nb; t += (uint32_t)nb;
+            const auto c32 = [](uint8_t* a, const uint8_t* b) { if constexpr (decltype(RV)::value) axrv::cp32(a, b); else cp32(a, b); };
+            const auto upto32 = [&](uint8_t* a, const uint8_t* b, uint32_t n) { if constexpr (decltype(RV)::value) { axrv::cp16(a, b); if (n > 16) axrv::cp16(a + 16, b + 16); } else { (void)n; cp32(a, b); } };
+            do { const uint32_t c = *cs++; const FA& A = FTB->a[c]; const FB& Bm = FTB->b[c];
+                const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & Bm.mask; const uint32_t L = A.lit, fl = A.fl; q0 += A.i0; q1 += A.i1; q2 += A.i2;
+                const uint32_t d = (rr & Bm.rm) + v + A.mn; rr = d;
+                if (__builtin_expect(fl & 2, 0)) { for (uint32_t k = 0; k < L; k += 32) c32(w + k, li + k); w += L; li += L; if ((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob)) return false;
+                    const uint8_t* sp = w - d; for (uint32_t k = 0; k < A.len; k += 32) c32(w + k, sp + k); w += A.len; continue; }
+                upto32(w, li, L); w += L; li += L; if (__builtin_expect((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob), 0)) return false;
+                upto32(w, w - d, A.len); w += A.len; } while (cs != ce); }
+            Q[0] = q0; Q[1] = q1; Q[2] = q2; Q[3] = li; W = w; T = t; r = rr; return true; };
+          bad = !(axrv::fast() ? run(std::true_type{}) : run(std::false_type{})); if (bad) return -2;
+          q0 = sc + (Q[0] - sc); q1 = sc + (Q[1] - sc); q2 = sc + (Q[2] - sc); li = Q[3]; w = W; t = T; rr = r;
+#else
           while (t < tc) { const uint64_t room = lim - (uint64_t)(w - out), nb = std::min<uint64_t>(std::min<uint64_t>(tc - t, (uint64_t)(w - out) <= lim ? room / 1152 : 0), (uint64_t)(le - li) / 128);
             if (nb < 8) break; const uint8_t* cs = sc + t; const uint8_t* const ce = cs + nb; t += (uint32_t)nb;
             do { const uint32_t c = *cs++; const FA& A = FTB->a[c]; const FB& Bm = FTB->b[c];
@@ -400,6 +430,7 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
                 w += L; li += L; if (__builtin_expect((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob), 0)) { bad = true; break; }
                 cp32(w, w - d); w += A.len; } while (cs != ce);
             if (bad) return -2; }
+#endif
           o = (uint64_t)(w - out); r = rr; }
 #endif
         for (; t < tc; ++t) { const PE en = TP[sc[t]];
