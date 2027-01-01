@@ -14,6 +14,7 @@
 // ax_fast_dec_block is axf_dec_block.
 #pragma once
 #include "ax_fast.h"
+#include "ax_fast_rv.h"   // RISC-V only: axfrv, the decoders with ld / sd
 #include "ax_env.h"
 #include <cstdlib>
 #include <cstring>
@@ -115,6 +116,9 @@ static inline int use() {
 static inline uint32_t ax_fast_dec_block(const uint8_t* src, size_t ssz, uint8_t* dst, uint32_t n, uint32_t mm) {
 #ifdef AXF_WIDE
     if (mm == axw::MM && axw::use()) return axw::dec_block(src, ssz, dst, n);
+#endif
+#ifdef AX_RV_COPY
+    if (axrv::fast()) return axfrv::axf_dec_block(src, ssz, dst, n, mm);
 #endif
     return axf_dec_block(src, ssz, dst, n, mm);
 }

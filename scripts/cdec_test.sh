@@ -98,6 +98,8 @@ for v in "" "-DAX_GPU_EMPTY_NO_ACCEPT"; do n=head_gpu_plan_empty; [ -n "$v" ] &&
 for v in "" "-DAX_XXH_BAD_AVX2"; do n=head_xxh_dispatch; [ -n "$v" ] && n=head_xxh_dispatch_control
   if ${CC:-gcc} -std=c99 -O2 $v -Isrc -o $T/xxh_dispatch scripts/xxh_dispatch_test.c 2>$T/xxd.err; then $T/xxh_dispatch || true
   else printf '%s\tfail\tbuild failed: %s\n' $n "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi; done
+if ${CC:-gcc} -std=c99 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DAX_XXH_RV_TEST -Isrc -o $T/xxh_rv scripts/xxh_dispatch_test.c 2>$T/xxd.err; then o=$($T/xxh_rv 2>&1) && echo "$o" || printf 'head_xxh_rv\tfail\t%s\n' "$(echo "$o" | grep -m1 'ERROR\|runtime error\|head_' | head -c 200 | tr '\t' ' ')"
+else printf 'head_xxh_rv\tfail\tbuild failed: %s\n' "$(head -c 150 $T/xxd.err | tr '\n\t' '  ')"; fi
 # head_c99_xxh (+ control): axdec checks the archive's XXH3 by default - no silent wrong output, same result as the C++ verified decode (2.9.2)
 bash scripts/c99_xxh_test.sh . 2>/dev/null || true
 # head_fastq_roundtrip, head_fastq_reject (+ control): the FASTQ record-block profile, header version 6 (FQPROF-1)

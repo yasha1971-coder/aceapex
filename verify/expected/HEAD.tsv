@@ -73,6 +73,7 @@ head_gpu_plan_empty	always
 head_gpu_plan_empty_control	always
 head_c99_xxh	always
 head_xxh_dispatch	always
+head_xxh_rv	always
 head_xxh_dispatch_control	always
 head_c99_xxh_control	always
 head_dna_err	always
@@ -191,6 +192,8 @@ head_cld2_chunk_edge	always
 head_cld2_chunk_edge_control	always
 head_dense_dec	always
 head_dense_dec_control	always
+head_dense_dec_rv	always
+head_rv_probe	always
 head_huff_table	always
 head_huff_table_control	always
 head_san_multiblock	always

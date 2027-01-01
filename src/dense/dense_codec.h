@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 #include "libsais.h"
+#include "../ax_rv_copy.h"   // RISC-V only: AX_RV_COPY
 #if defined(__AVX__)
 #include <immintrin.h>
 #elif defined(__SSSE3__)
@@ -56,6 +57,16 @@ inline void wr32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (u
 inline uint32_t get24(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16; }
 inline void put24(std::vector<uint8_t>& a, uint32_t v) { a.push_back((uint8_t)v); a.push_back((uint8_t)(v >> 8)); a.push_back((uint8_t)(v >> 16)); }
 inline uint64_t ld64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }   // little-endian hosts only (the container checks)
+#if defined(__riscv_misaligned_fast)
+inline uint64_t ldw(const uint8_t* p, const uint8_t*, const uint8_t*) { return ld64(p); }
+#elif defined(__riscv) || defined(AX_RV_COPY_TEST)
+// RV27-2: the 8 bytes at p from two aligned words when both lie in [s, e): with -march=rv64gc an unaligned memcpy(8) is 8 byte loads. No byte outside [s, e)
+inline uint64_t ldw(const uint8_t* p, const uint8_t* s, const uint8_t* e) {
+    const uintptr_t a = (uintptr_t)p & ~(uintptr_t)7;
+    if (a < (uintptr_t)s || a + 16 > (uintptr_t)e) return ld64(p);
+    const uint8_t* const w = p - ((uintptr_t)p & 7); uint64_t lo, hi; memcpy(&lo, __builtin_assume_aligned(w, 8), 8); memcpy(&hi, __builtin_assume_aligned(w + 8, 8), 8);
+    const unsigned sh = (unsigned)((uintptr_t)p & 7) * 8; return sh ? (lo >> sh) | (hi << (64 - sh)) : lo; }
+#endif
 inline uint64_t ld64s(const uint8_t* p, const uint8_t* ae) { if (ae - p >= 8) return ld64(p); uint64_t v = 0; for (int k = 0; k < 8 && p + k < ae; ++k) v |= (uint64_t)p[k] << (8 * k); return v; }
 #if defined(__AVX__)
 inline void cp32(uint8_t* d, const uint8_t* s) { _mm256_storeu_si256((__m256i*)d, _mm256_loadu_si256((const __m256i*)s)); }   // GCC 11 and 12 split memcpy(32) in two (V3COPY-1)
@@ -271,6 +282,19 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
     if (nm >= 5 && ae - p >= 32) { const uint8_t* const PL = ae - 16; const uint64_t TOP = 1ull << 63;
         uint8_t* const o0 = oo[0]; uint8_t* const o1 = oo[1]; uint8_t* const o2 = oo[2]; uint8_t* const o3 = oo[3];   // locals: a byte store may alias oo[]
         const uint8_t *P0 = b0, *P1 = b1, *P2 = b2, *P3 = b3;
+#if defined(__riscv) || defined(AX_RV_COPY_TEST)
+        // RV27-3: rv64gc has no count of leading zeros (a library call): the bits consumed are summed from the table entries instead - their low 8 bits,
+        // 7 + 5 * 11 = 62 at most; the symbols add above them. RV27-2: a refill reads two aligned words where both lie inside the sub-stream (ldw)
+        if ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)) { uint64_t B0 = ld64(P0), B1 = ld64(P1), B2 = ld64(P2), B3 = ld64(P3); uint32_t k0 = 0, k1 = 0, k2 = 0, k3 = 0; (void)TOP;
+#define AXDL_HD(B, K, O) { const uint32_t e = tab[B & m]; B >>= e & 63; K += e; O = (uint8_t)(e >> 8); }
+#define AXDL_H4(j) AXDL_HD(B0, k0, o0[i + j]) AXDL_HD(B1, k1, o1[i + j]) AXDL_HD(B2, k2, o2[i + j]) AXDL_HD(B3, k3, o3[i + j])
+#define AXDL_RF(P, B, K, S, E) { P += (K & 255) >> 3; K &= 7; B = ldw(P, S, E) >> K; }
+            for (; i + 5 <= nm && ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)); i += 5) { AXDL_H4(0) AXDL_H4(1) AXDL_H4(2) AXDL_H4(3) AXDL_H4(4) AXDL_RF(P0, B0, k0, b0, b1) AXDL_RF(P1, B1, k1, b1, b2) AXDL_RF(P2, B2, k2, b2, b3) AXDL_RF(P3, B3, k3, b3, e3) }
+#undef AXDL_RF
+#undef AXDL_H4
+#undef AXDL_HD
+            bp[0] = (uint64_t)(P0 - b0) * 8 + (k0 & 255); bp[1] = (uint64_t)(P1 - b1) * 8 + (k1 & 255); bp[2] = (uint64_t)(P2 - b2) * 8 + (k2 & 255); bp[3] = (uint64_t)(P3 - b3) * 8 + (k3 & 255); } }
+#else
         if ((P0 <= PL) & (P1 <= PL) & (P2 <= PL) & (P3 <= PL)) { uint64_t B0 = ld64(P0) | TOP, B1 = ld64(P1) | TOP, B2 = ld64(P2) | TOP, B3 = ld64(P3) | TOP;
 #define AXDL_HD(B, O) { const uint32_t e = tab[B & m]; B >>= e & 63; O = (uint8_t)(e >> 8); }
 #define AXDL_H4(j) AXDL_HD(B0, o0[i + j]) AXDL_HD(B1, o1[i + j]) AXDL_HD(B2, o2[i + j]) AXDL_HD(B3, o3[i + j])
@@ -282,6 +306,7 @@ inline bool huff_dec(const uint8_t* p, uint32_t psz, uint8_t* out, uint32_t n, c
 #undef AXDL_HD
             bp[0] = (uint64_t)(P0 - b0) * 8 + (uint64_t)__builtin_clzll(B0); bp[1] = (uint64_t)(P1 - b1) * 8 + (uint64_t)__builtin_clzll(B1);
             bp[2] = (uint64_t)(P2 - b2) * 8 + (uint64_t)__builtin_clzll(B2); bp[3] = (uint64_t)(P3 - b3) * 8 + (uint64_t)__builtin_clzll(B3); } }
+#endif
 #endif
     for (int j = 0; j < 4; ++j) { uint64_t b = bp[j]; const uint8_t* const s = st[j]; const uint64_t mx = (uint64_t)(en[j] - s) * 8;   // the rest one symbol at a time, bounded reads
         for (uint32_t t = i; t < nn[j]; ++t) { if (b > mx) return false; const uint32_t e = tab[(ld64s(s + (b >> 3), ae) >> (b & 7)) & m]; oo[j][t] = (uint8_t)(e >> 8); b += e & 63; }
@@ -339,6 +364,33 @@ inline void e8_inv(uint8_t* q, uint32_t k) { for (uint32_t i = 0; i + 5 <= k;) {
 inline void unfilter(uint8_t* b, uint64_t n, const uint8_t* fl) {
     for (uint64_t o = 0, c = 0; o < n; o += CHUNK, ++c) { const uint32_t k = (uint32_t)std::min<uint64_t>(n - o, CHUNK); const uint8_t f = fl[c];
         if (f == 1) e8_inv(b + o, k); else if (f >= 2) d_inv(b + o, k, f - 1u); } }
+#if defined(AX_RV_COPY)
+// RV27-5: decode_frame's command loops on RISC-V, one choice of the form per E block. RV: copies by length in steps of 16 bytes with ld / sd (a match
+// source ends at w - d + 32 <= w - 1, d >= 33: written before it is read, as with 32 bytes at once); else 32 bytes by memcpy, a call. A function of its own
+// with the cursors as locals: byte stores may alias whatever is reached through a pointer; noinline: inside decode_frame it ran out of registers. wl: out + lim. false: a source before the frame
+struct RvCur { const uint8_t *cs, *li, *q0, *q1, *q2; uint8_t* w; uint32_t rr; };
+template <bool RV> __attribute__((noinline)) static bool rv_cmds(RvCur& cur, const uint8_t* const ct, const uint8_t* const le, uint8_t* const ob, uint8_t* const wl, const FT* const FTB) {
+    const uint8_t *cs = cur.cs, *li = cur.li, *q0 = cur.q0, *q1 = cur.q1, *q2 = cur.q2; uint8_t* w = cur.w; uint32_t rr = cur.rr;
+    const auto c32 = [](uint8_t* a, const uint8_t* b) { if constexpr (RV) axrv::cp32(a, b); else cp32(a, b); };
+    const auto upto32 = [](uint8_t* a, const uint8_t* b, uint32_t n) { if constexpr (RV) { axrv::cp16(a, b); if (n > 16) axrv::cp16(a + 16, b + 16); } else { (void)n; cp32(a, b); } };
+    while (cs != ct) { const uint64_t nb = std::min<uint64_t>(std::min<uint64_t>((uint64_t)(ct - cs), w <= wl ? (uint64_t)(wl - w) / 1152 : 0), (uint64_t)(le - li) / 128);
+        if (nb < 8) break; const uint8_t* const ce = cs + nb;
+        do { const uint32_t c = *cs++; const FA& A = FTB->a[c]; const FB& Bm = FTB->b[c];
+            const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & Bm.mask; const uint32_t L = A.lit, n = A.len, fl = A.fl; q0 += A.i0; q1 += A.i1; q2 += A.i2;
+            const uint32_t d = (rr & Bm.rm) + v + A.mn; rr = d;
+            if (__builtin_expect(fl & 2, 0)) { for (uint32_t k = 0; k < L; k += 32) c32(w + k, li + k); w += L; li += L; if ((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob)) return false;
+                const uint8_t* const sp = w - d; for (uint32_t k = 0; k < n; k += 32) c32(w + k, sp + k); w += n; continue; }
+            upto32(w, li, L); w += L; li += L; if (__builtin_expect((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob), 0)) return false;
+            upto32(w, w - d, n); w += n; } while (cs != ce); }
+    // the commands left near a bound (6 % of silesia.tar's), as in the loop behind the batches in decode_frame: every one checked
+    for (; cs != ct; ++cs) { const FA& A = FTB->a[*cs]; const FB& Bm = FTB->b[*cs]; const uint32_t L = A.lit, n = A.len;
+        if (((uint64_t)(w - ob) + L + n > (uint64_t)(wl - ob)) | (L > (uint64_t)(le - li))) return false;   // the token ends <= n - 32: its 32-byte writes stay below n
+        for (uint32_t k = 0; k < L; k += 32) c32(w + k, li + k); w += L; li += L;
+        const uint32_t v = ((uint32_t)q0[0] | (uint32_t)q1[0] << 8 | (uint32_t)q2[0] << 16) & Bm.mask; q0 += A.i0; q1 += A.i1; q2 += A.i2; const uint32_t d = (rr & Bm.rm) + v + A.mn; rr = d;
+        if (n != 0 && (uint64_t)d - 1 >= (uint64_t)(w - ob)) return false;   // the source inside the frame, before the copy reads
+        if (n) { const uint8_t* const sp = w - d; for (uint32_t k = 0; k < n; k += 32) c32(w + k, sp + k); w += n; } }
+    cur = {cs, li, q0, q1, q2, w, rr}; return true; }
+#endif
 // frame [f, f + fsz) -> exactly n bytes at out (n: the size the container expects). scratch_max: largest decoder buffer set of one E block.
 // work: the caller's buffer for the E-block streams, kept over the frames one thread decodes (none: a buffer of this call).
 // dig (with xxh): FORMAT_DENSE 2.1 - the XXH3-64 of the list of the E blocks' XXH3-64 (their output before the inverse filters, taken while it is
@@ -374,6 +426,10 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
         // the distance is still checked before every copy reads. The loop below takes the commands that are left near a bound.
 #ifndef AX_DENSE_REF
         { const FT* const FTB = ftab(); uint8_t* const ob = out; uint8_t* w = out + o; uint32_t rr = r; bool bad = false;
+#if defined(AX_RV_COPY)
+          RvCur c{sc + t, li, q0, q1, q2, w, rr}; bad = !(axrv::fast() ? rv_cmds<true>(c, sc + tc, le, ob, out + lim, FTB) : rv_cmds<false>(c, sc + tc, le, ob, out + lim, FTB)); if (bad) return -2;
+          t = (uint32_t)(c.cs - sc); li = c.li; q0 = sc + (c.q0 - sc); q1 = sc + (c.q1 - sc); q2 = sc + (c.q2 - sc); w = c.w; rr = c.rr;
+#else
           while (t < tc) { const uint64_t room = lim - (uint64_t)(w - out), nb = std::min<uint64_t>(std::min<uint64_t>(tc - t, (uint64_t)(w - out) <= lim ? room / 1152 : 0), (uint64_t)(le - li) / 128);
             if (nb < 8) break; const uint8_t* cs = sc + t; const uint8_t* const ce = cs + nb; t += (uint32_t)nb;
             do { const uint32_t c = *cs++; const FA& A = FTB->a[c]; const FB& Bm = FTB->b[c];
@@ -384,6 +440,7 @@ inline int decode_frame(const uint8_t* f, size_t fsz, uint8_t* out, uint64_t n, 
                 w += L; li += L; if (__builtin_expect((uint64_t)d - (fl & 1) >= (uint64_t)(w - ob), 0)) { bad = true; break; }
                 cp32(w, w - d); w += A.len; } while (cs != ce);
             if (bad) return -2; }
+#endif
           o = (uint64_t)(w - out); r = rr; }
 #endif
         for (; t < tc; ++t) { const PE en = TP[sc[t]];

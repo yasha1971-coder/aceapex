@@ -43,7 +43,32 @@ XXH_TARGET_AVX2 static inline XXH_errorcode ax_xxh3_update_avx2(XXH3_state_t* s,
     return XXH3_update(s, (const xxh_u8*)p, n, XXH3_accumulate_avx2, XXH3_scrambleAcc_avx2); }
 #endif
 
+#if ((defined(__riscv) && !defined(__riscv_misaligned_fast)) || defined(AX_XXH_RV_TEST)) && defined(XXH_INLINE_ALL)
+/* RV27-2, RV27-5: with -march=rv64gc, gcc builds xxhash.h's unaligned memcpy(8) reads from 8 byte loads. This is XXH3's scalar accumulate
+   (XXH3_scalarRound) reading aligned words only - the same bytes, the same hash. Input at an address that is not a multiple of 8: every word is put
+   together from the two aligned words it lies in, the lower one kept from the lane before; the first is started from the input's own 8 bytes and the last
+   stripe of a call is read by bytes, so nothing outside the input is touched. A call with an unaligned secret (the last stripe: input + len - 64,
+   secret + 121) reads as before. Little-endian, as every RISC-V Linux. AX_XXH_RV_TEST: tests only, this path on any little-endian host */
+#define AX_XXH_RV_WORDS 1
+static inline xxh_u64 ax_xxh_rd64a(const xxh_u8* p) { xxh_u64 v; memcpy(&v, __builtin_assume_aligned(p, 8), 8); return v; }
+static void ax_xxh3_acc_rv(xxh_u64* XXH_RESTRICT acc, const xxh_u8* XXH_RESTRICT input, const xxh_u8* XXH_RESTRICT secret, size_t nbStripes) {
+    const unsigned off = (unsigned)((uintptr_t)input & 7); const int al = !((uintptr_t)secret & 7);
+    size_t n = 0, lane;
+#define AX_XXH_RV_ROUND(v, sec) { const xxh_u64 v_ = (v), k_ = v_ ^ (sec); acc[lane ^ 1] += v_; acc[lane] = XXH_mult32to64_add64(k_, k_ >> 32, acc[lane]); }
+    if (al && !off) for (; n < nbStripes; n++) { const xxh_u8* const in = input + n * XXH_STRIPE_LEN; const xxh_u8* const sec = secret + n * XXH_SECRET_CONSUME_RATE;
+        for (lane = 0; lane < XXH_ACC_NB; lane++) AX_XXH_RV_ROUND(ax_xxh_rd64a(in + lane * 8), ax_xxh_rd64a(sec + lane * 8)) }
+    else if (al && nbStripes > 1) { const unsigned sh = off * 8; xxh_u64 lo = XXH_readLE64(input) << sh;   /* the aligned word input lies in; its bytes before input are 0 and shifted out */
+        for (; n + 1 < nbStripes; n++) { const xxh_u8* const in = input + n * XXH_STRIPE_LEN + (8 - off); const xxh_u8* const sec = secret + n * XXH_SECRET_CONSUME_RATE;
+            for (lane = 0; lane < XXH_ACC_NB; lane++) { const xxh_u64 hi = ax_xxh_rd64a(in + lane * 8); AX_XXH_RV_ROUND((lo >> sh) | (hi << (64 - sh)), ax_xxh_rd64a(sec + lane * 8)) lo = hi; } } }
+    for (; n < nbStripes; n++) { const xxh_u8* const in = input + n * XXH_STRIPE_LEN; const xxh_u8* const sec = secret + n * XXH_SECRET_CONSUME_RATE;
+        for (lane = 0; lane < XXH_ACC_NB; lane++) AX_XXH_RV_ROUND(XXH_readLE64(in + lane * 8), XXH_readLE64(sec + lane * 8)) }
+#undef AX_XXH_RV_ROUND
+}
+#endif
 static inline XXH64_hash_t ax_xxh3_64(const void* p, size_t n) {
+#ifdef AX_XXH_RV_WORDS
+    if (n > XXH3_MIDSIZE_MAX) return XXH3_hashLong_64b_internal(p, n, XXH3_kSecret, sizeof(XXH3_kSecret), ax_xxh3_acc_rv, XXH3_scrambleAcc);
+#endif
 #ifdef AX_XXH_HAVE_AVX2
     if (n > XXH3_MIDSIZE_MAX && ax_xxh_avx2()) return ax_xxh3_long_avx2(p, n);
 #endif

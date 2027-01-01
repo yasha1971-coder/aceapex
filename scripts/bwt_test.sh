@@ -198,10 +198,16 @@ else
       || printf 'head_bwt_no_libbsc_control\tfail\tthe stand-in bsc_ object was not caught (%s hits)\n' $hc
   else printf 'head_bwt_no_libbsc\tfail\tlink failed: %s\n' "$(head -c 150 $T/l.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; printf 'head_bwt_no_libbsc_control\tfail\tlink failed\n'; fi
 fi
+# RV27-5: which copy a RISC-V process takes (src/ax_rv_copy.h), with accesses or calls made slow
+if $CXX -std=c++17 -O2 -Isrc -o $T/rvp verify/repro/rv_copy/rv_probe_test.cpp 2>>$T/b.err; then $T/rvp || true; else printf 'head_rv_probe\tfail\tbuild failed\n'; fi
 # DENSEL-PATH-1 (23.12): verify/repro/dense_dec - compiled twice, once as the reference (AX_DENSE_REF: plain loops, another namespace)
 DM=""; [ "$(uname -m)" = x86_64 ] && DM="-march=x86-64-v2"   # SSSE3: without it the filters are the plain loops and the test compares nothing
 if [ -f $T/ls_san.o ] && $CXX -std=c++17 $SAN -Isrc -Ithird_party/libsais/include -DAX_DENSE_REF -Daxdl=axdl_ref -c -o $T/dd_ref.o verify/repro/dense_dec/dense_dec_test.cpp 2>>$T/b.err \
    && $CXX -std=c++17 $SAN -Isrc -Ithird_party/libsais/include $DM -o $T/dd verify/repro/dense_dec/dense_dec_test.cpp $T/dd_ref.o $T/ls_san.o 2>>$T/b.err; then
   for m in "" control table table_control; do case "$m" in table*) n=head_huff_$m;; *) n=head_dense_dec${m:+_$m};; esac; o=$(ASAN_OPTIONS=detect_leaks=0 $T/dd $m 2>&1); rc=$?; l=$(echo "$o" | grep -m1 "^$n	")
     [ $rc -eq 0 ] && [ -n "$l" ] && echo "$l" || printf '%s\tfail\texit %s: %s\n' $n $rc "$(echo "$o" | grep -m1 'ERROR\|runtime error\|head_' | head -c 200)"; done
-else for c in head_dense_dec head_dense_dec_control head_huff_table head_huff_table_control; do printf '%s\tfail\tASan build failed: %s\n' $c "$(tail -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi
+  # head_dense_dec_rv: the RISC-V forms of the Huffman refill and of the command loop (RV27-5, ax_rv_copy.h) on this host, against the same reference
+  if $CXX -std=c++17 $SAN -Isrc -Ithird_party/libsais/include $DM -DAX_RV_COPY_TEST -DAX_RV_COPY_FORCE=1 -o $T/dd_rv verify/repro/dense_dec/dense_dec_test.cpp $T/dd_ref.o $T/ls_san.o 2>>$T/b.err; then
+    o=$(ASAN_OPTIONS=detect_leaks=0 $T/dd_rv 2>&1); rc=$?; l=$(echo "$o" | grep -m1 "^head_dense_dec	"); [ $rc -eq 0 ] && [ -n "$l" ] && printf '%s, the RISC-V code (ld / sd as memcpy)\n' "${l/head_dense_dec/head_dense_dec_rv}" || printf 'head_dense_dec_rv\tfail\texit %s: %s\n' $rc "$(echo "$o" | grep -m1 'ERROR\|runtime error\|head_' | head -c 200)"
+  else printf 'head_dense_dec_rv\tfail\tASan build failed\n'; fi
+else for c in head_dense_dec head_dense_dec_control head_dense_dec_rv head_huff_table head_huff_table_control; do printf '%s\tfail\tASan build failed: %s\n' $c "$(tail -c 150 $T/b.err | tr -cd '\11\12\40-\176' | tr '\n\t' '  ')"; done; fi
